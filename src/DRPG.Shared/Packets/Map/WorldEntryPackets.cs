@@ -1,3 +1,4 @@
+using System.Buffers.Binary;
 using DRPG.Shared.Protocol;
 
 namespace DRPG.Shared.Packets.Map;
@@ -141,4 +142,66 @@ public sealed record Unknown121Request : ITwoWayPacket<Unknown121Request>
     }
 
     public void Write(PacketWriter w) => w.WriteZeros(14);
+}
+
+/// <summary>
+/// ✅ 0xE6 S2C (32 B, v322 <c>0x00ac0093</c> / <c>0x00aef8b0</c>): EXP bonus event badge, encrypted in AES-128-ECB with the key
+/// derived from the map connection's <c>0x0E</c> seed (<see cref="GlobalSessionCipher.DeriveKey"/>).
+/// </summary>
+public sealed record ExpEventRawPacket(byte[] Data) : ITwoWayPacket<ExpEventRawPacket>
+{
+    public const int PayloadLength = 32;
+
+    public static ushort Opcode => (ushort)MapOpcode.ExpEvent;
+    public static PacketLength Length => PacketLength.Exact(PayloadLength);
+
+    public static ExpEventRawPacket Read(PacketReader r) => new(r.ReadBytes(PayloadLength));
+
+    public void Write(PacketWriter w)
+    {
+        if (Data.Length != PayloadLength)
+            throw new InvalidOperationException($"EXP event has {Data.Length} bytes, expected {PayloadLength}");
+        w.WriteBytes(Data);
+    }
+}
+
+/// <summary>
+/// ✅ Decoded plaintext of S2C <c>0xE6</c> (<c>0x00ac0093</c> → <c>0x00aef8b0</c>): u8 spriteIndex (25% steps; 0 turns off),
+/// u32 year (+4; 0x7F6 = 2038 is ignored), u32 month (+8), u32 day (+12), u8 isHotTime (+16), u8 mode (+17: 0 date <c>0xE63</c>,
+/// 1 expired <c>0xE62</c>).
+/// </summary>
+public sealed record ExpEventState(bool Active, byte SpriteIndex, bool IsHotTime, uint Year, uint Month, uint Day, bool Expired)
+{
+    /// <summary>✅ <c>0x00ac00b6</c>: packets with year 2038 (<c>0x7F6</c>) are ignored.</summary>
+    public const uint IgnoredYear = 0x7F6;
+
+    /// <summary>
+    /// Decrypts <paramref name="payload"/> with <paramref name="mapSeed"/> (if 16 bytes) and applies the update on top of
+    /// <paramref name="current"/> as <c>0x00ac0093</c> / <c>0x00aef8b0</c> do. Returns <paramref name="current"/> when ignored.
+    /// </summary>
+    public static ExpEventState? Apply(ExpEventState? current, ReadOnlySpan<byte> payload, ReadOnlySpan<byte> mapSeed)
+    {
+        if (payload.Length != ExpEventRawPacket.PayloadLength)
+            return current;
+        var plain = mapSeed.Length == GlobalSessionCipher.BlockSize
+            ? GlobalSessionCipher.DecryptBlocks(GlobalSessionCipher.DeriveKey(mapSeed), payload)
+            : payload.ToArray();
+        uint year = BinaryPrimitives.ReadUInt32LittleEndian(plain.AsSpan(4, 4));
+        if (year == IgnoredYear)
+            return current;
+        byte spriteIndex = plain[0];
+        if (spriteIndex == 0)
+            return new ExpEventState(Active: false, 0, false, 0, 0, 0, false);
+        byte mode = plain[17];
+        if (mode == 1)
+            return new ExpEventState(Active: true, current?.SpriteIndex ?? 0, current?.IsHotTime ?? false, 0, 0, 0, Expired: true);
+        if (mode == 0)
+        {
+            uint month = BinaryPrimitives.ReadUInt32LittleEndian(plain.AsSpan(8, 4));
+            uint day = BinaryPrimitives.ReadUInt32LittleEndian(plain.AsSpan(12, 4));
+            bool isHotTime = plain[16] != 0;
+            return new ExpEventState(Active: true, spriteIndex, isHotTime, year, month, day, Expired: false);
+        }
+        return current;
+    }
 }

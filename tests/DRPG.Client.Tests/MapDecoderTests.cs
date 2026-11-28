@@ -36,6 +36,22 @@ public sealed class MapDecoderTests
         Assert.Throws<PacketFormatException>(() => MapDecoder.Map(Frame(0xC4, 1)));
     }
 
+    [Fact]
+    public void The_exit_answer_is_an_empty_0x2b()
+    {
+        Assert.IsType<ExitAllowedPacket>(MapDecoder.Map(Frame(0x2B, 0)));
+        Assert.Throws<PacketFormatException>(() => MapDecoder.Map(Frame(0x2B, 14)));
+    }
+
+    [Fact]
+    public void The_exp_event_is_a_32_byte_0xe6()
+    {
+        var packet = Assert.IsType<ExpEventRawPacket>(MapDecoder.Map(Frame(0xE6, 32)));
+        Assert.Equal(32, packet.Data.Length);
+        Assert.Throws<PacketFormatException>(() => MapDecoder.Map(Frame(0xE6, 31)));
+        Assert.Throws<PacketFormatException>(() => MapDecoder.Map(Frame(0xE6, 33)));
+    }
+
     [Theory]
     [InlineData(0x33, 504)]
     [InlineData(0x05, 164)]
@@ -45,7 +61,6 @@ public sealed class MapDecoderTests
     [InlineData(0x152, 7048)]
     [InlineData(0xB4, 696)]
     [InlineData(0x73, 280)]
-    [InlineData(0xE6, 32)]
     [InlineData(0x10, 204)]
     [InlineData(0xF0, 28)]
     [InlineData(0x121, 10304)]

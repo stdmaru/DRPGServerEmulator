@@ -129,8 +129,9 @@ public sealed class StartupLoader(GameInstall install, PackArchive resource, Loa
         }
         if (path.EndsWith(".ani", StringComparison.OrdinalIgnoreCase))
         {
-            var ani = AniFile.Parse(resource.ReadEntry(path));
-            return Preload(path[..(path.LastIndexOf('\\') + 1)] + ani.SpriteName + ".spr", scratch);
+            AniFile.Parse(resource.ReadEntry(path));
+            // ✅ 0x0086e8c0 lines 25–37: the matching sprite is the .ani path with ".spr", not the header's SpriteName.
+            return Preload(path[..^4] + ".spr", scratch);
         }
         var data = resource.ReadEntry(path);
         var sprite = SpriteFile.Parse(data);

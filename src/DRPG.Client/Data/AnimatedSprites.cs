@@ -7,7 +7,7 @@ using DRPG.Shared.Formats.Sprite;
 namespace DRPG.Client.Data;
 
 /// <summary>Opens the <c>.ani</c> + <c>.spr</c> pairs of the pack for the scenes. A missing or broken pair is null, never an error.</summary>
-public sealed class AnimatedSprites(PackArchive resource, SpriteStore sprites, Action<string> log)
+public sealed class AnimatedSprites(PackArchive resource, SpriteStore sprites, Action<string> log) : IFieldSprites
 {
     /// <summary>✅ <c>0x00b46120</c>: the file used when a species has no animation of its own.</summary>
     public const string FallbackDigimon = "Sprite\\065_1.ani";
@@ -23,8 +23,12 @@ public sealed class AnimatedSprites(PackArchive resource, SpriteStore sprites, A
         try
         {
             var ani = AniFile.Parse(resource.ReadEntry(aniPath));
-            var folder = aniPath[..(aniPath.LastIndexOf('\\') + 1)];
-            var frames = sprites.LoadLazy(folder + ani.SpriteName + ".spr");
+            // ✅ 0x0086e8c0 lines 25–37: the original strips ".ani" and appends ".spr", ignoring the .ani header's SpriteName
+            // (many v322 .ani files keep stale template names like "npc_doruphin.spr" in npc_princemamemon.ani or "1111.spr" in 401_1.ani).
+            var sprPath = aniPath.EndsWith(".ani", StringComparison.OrdinalIgnoreCase)
+                ? aniPath[..^4] + ".spr"
+                : aniPath + ".spr";
+            var frames = sprites.LoadLazy(sprPath);
             return new SpriteAnimator(ani, frames, frames.Shadow, frames.Edge);
         }
         catch (Exception e) when (e is AniFormatException or SpriteFormatException or PackFormatException or InvalidDataException)
@@ -43,6 +47,17 @@ public sealed class AnimatedSprites(PackArchive resource, SpriteStore sprites, A
         int id = SpeciesTables.SpriteId(species);
         var path = id == TamerSpriteId ? TamerBody : $"Sprite\\{id:000}_1.ani";
         return Open(path) ?? Open(FallbackDigimon);
+    }
+
+    /// <summary>
+    /// ✅ <c>0x00b40d30</c>: opens an NPC animation <c>Sprite\&lt;name&gt;.ani</c>, falling back to <see cref="FallbackDigimon"/>
+    /// (<c>Sprite\065_1.ani</c>) when missing or malformed.
+    /// </summary>
+    public SpriteAnimator? OpenNpc(string spriteName)
+    {
+        if (string.IsNullOrWhiteSpace(spriteName))
+            return Open(FallbackDigimon);
+        return Open($"Sprite\\{spriteName}.ani") ?? Open(FallbackDigimon);
     }
 
     /// <summary>
@@ -74,6 +89,8 @@ public sealed class AnimatedSprites(PackArchive resource, SpriteStore sprites, A
         }
         return new TamerDoll(body, layers);
     }
+
+    public IReadOnlyList<ITexture>? OpenEffect(string path) => OpenSprite(path);
 
     private IReadOnlyList<ITexture>? OpenSprite(string path)
     {

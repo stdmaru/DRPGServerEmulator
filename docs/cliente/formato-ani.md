@@ -6,7 +6,7 @@ Arquivos `Sprite\*.ani` no `resource.hf`. Um `.ani` descreve as animações de u
 | Offset | Tipo | Campo |
 |---|---|---|
 | `0x00` | char[14] | assinatura `DCANIMATION0.5` (sem terminador) |
-| `0x0e` | char[24] | nome do sprite (terminado em zero); o sprite é `<nome>.spr` na mesma pasta ❓ (confere com o nome do `.ani` nos exemplos vistos) |
+| `0x0e` | char[24] | nome de sprite no cabeçalho (terminado em zero). ✅ **`0x0086e8c0` ignora este campo** e sempre carrega o caminho do `.ani` trocando `.ani` por `.spr` (vários arquivos da v322 mantêm nomes antigos de template, ex.: `npc_princemamemon.ani` traz `npc_doruphin.spr`, `401_1.ani` traz `1111.spr`) |
 | `0x26` | u32 | `n` = número de quadros |
 | `0x2a` | `n` × 12 | por quadro: i32 duração (lida como i16, `0x00873140`; em passos de lógica), i32 `cx`, i32 `cy` (âncora do quadro) |
 | `0x2a + 12n` | 0x3c0 | tabela de animações: **20 animações × 8 direções** × {u16 início, u16 fim, u16 contagem} |

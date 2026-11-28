@@ -32,7 +32,10 @@ public sealed class AniFile
         _ranges = ranges;
     }
 
-    /// <summary>Name of the sprite the animations index, without the folder or the <c>.spr</c> (❓ read from the header).</summary>
+    /// <summary>
+    /// Name stored in the <c>.ani</c> header, without the folder or <c>.spr</c>. ✅ <c>0x0086e8c0</c> ignores this field and
+    /// opens <c>&lt;aniPath without .ani&gt;.spr</c> instead (many v322 files carry stale template names).
+    /// </summary>
     public string SpriteName { get; }
 
     public IReadOnlyList<AniFrame> Frames { get; }

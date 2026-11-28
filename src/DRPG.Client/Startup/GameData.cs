@@ -24,7 +24,21 @@ public sealed class GameData(
     /// <summary>Rows of each table by lower case name (<c>textattach</c>, <c>map</c>, …); a table the pack lacks is absent.</summary>
     public IReadOnlyDictionary<string, IReadOnlyList<string[]>> Tables { get; } = tables;
 
-    /// <summary>Raw <c>Language\*_US.bin</c> files by file name. ❓ Only <c>TextAttach</c> and <c>ProhibitedWords</c> are applied so far.</summary>
+    /// <summary>The NPCs of <c>npc_info_us</c>, checked when the tables load.</summary>
+    public NpcTable Npcs { get; } = NpcTable.From(tables);
+
+    /// <summary>✅ The wild digimon's full names of <c>monsterregen_us</c> with <c>Language\MonsterRegen_US.bin</c> applied (<c>0x007cbdb0</c>).</summary>
+    public MonsterRegenTable MonsterRegen { get; } = language.TryGetValue(TableList.LanguageFile("MonsterRegen"), out var regenLang)
+        ? MonsterRegenTable.From(tables).WithLanguage(regenLang)
+        : MonsterRegenTable.From(tables);
+
+    /// <summary>✅ Enabled quest notice panels of <c>pop-upwindow_us</c> (<c>0x007b49f0</c>).</summary>
+    public PopUpWindowTable PopUpWindows { get; } = PopUpWindowTable.From(tables);
+
+    /// <summary>✅ Digimon title sprites of <c>digimon_title_us</c> (<c>0x00739c60</c> / <c>0x00a097e0</c>).</summary>
+    public DigimonTitleTable DigimonTitles { get; } = DigimonTitleTable.From(tables);
+
+    /// <summary>Raw <c>Language\*_US.bin</c> files by file name. ❓ Only <c>TextAttach</c>, <c>ProhibitedWords</c> and <c>MonsterRegen</c> are applied so far.</summary>
     public IReadOnlyDictionary<string, byte[]> Language { get; } = language;
 
     public TextAttach Texts { get; } = texts;
@@ -46,6 +60,29 @@ public sealed class GameData(
     /// </summary>
     public string? MapFile(int mapId) => MapRow(mapId) is { Length: >= 5 } row && row[4].Length > 0 ? $"map\\{row[4]}.map" : null;
 
+    /// <summary>
+    /// ✅ The four portals of the map's <c>Map</c> row (<c>+0x84</c>, step 0x24; columns 16 + 4·n: destination name, on, x, y), which
+    /// the minimap marks (<c>0x00b9b930</c>). A row without those columns has none.
+    /// </summary>
+    public IReadOnlyList<MapPortalInfo> MapPortals(int mapId)
+    {
+        if (MapRow(mapId) is not { Length: >= FirstPortalColumn + PortalCount * PortalColumns } row)
+            return [];
+        var portals = new List<MapPortalInfo>(PortalCount);
+        for (int i = 0; i < PortalCount; i++)
+        {
+            int column = FirstPortalColumn + i * PortalColumns;
+            portals.Add(new MapPortalInfo(row[column], Int(row[column + 1]) != 0, Int(row[column + 2]), Int(row[column + 3])));
+        }
+        return portals;
+
+        // ✅ atoi, as the row parser (0x0078e480) reads the numbers: anything else is 0
+        static int Int(string text) => int.TryParse(text, out int value) ? value : 0;
+    }
+
+    /// <summary>✅ The portal columns of <c>map_us</c>: 4 portals of 4 columns from column 16.</summary>
+    public const int FirstPortalColumn = 16, PortalCount = 4, PortalColumns = 4;
+
     private string[]? MapRow(int mapId)
     {
         if (!Tables.TryGetValue("map", out var rows))
@@ -56,3 +93,6 @@ public sealed class GameData(
         return null;
     }
 }
+
+/// <summary>✅ A portal of a <c>Map</c> row: the destination's name (the minimap's tooltip), on, and its cell.</summary>
+public sealed record MapPortalInfo(string Name, bool Enabled, int X, int Y);
