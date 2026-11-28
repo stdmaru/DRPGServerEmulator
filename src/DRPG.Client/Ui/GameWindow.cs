@@ -22,6 +22,43 @@ public abstract class GameWindow(int id)
     public int Width { get; protected set; }
     public int Height { get; protected set; }
 
+    /// <summary>✅ <c>+9</c> (<c>0x00b6273b</c>): true when dragging the window's background moves it across the 800×600 screen.</summary>
+    public virtual bool Movable => false;
+
+    private bool _dragging;
+    private int _dragLastX, _dragLastY;
+
+    internal bool Dragging => _dragging;
+
+    /// <summary>✅ <c>0x00b62700</c> (vtable <c>+8</c>): starts a drag on left-button press over the window background.</summary>
+    internal void BeginDrag(int mouseX, int mouseY)
+    {
+        if (!Movable)
+            return;
+        _dragging = true;
+        (_dragLastX, _dragLastY) = (mouseX, mouseY);
+    }
+
+    /// <summary>✅ <c>0x00b641b0</c> lines 10–11: clears <c>+0xc</c> when the mouse button is not down.</summary>
+    internal void EndDrag() => _dragging = false;
+
+    /// <summary>
+    /// ✅ <c>0x00b62710</c> (vtable <c>+0</c>): moves the window by the mouse delta, clamped to <c>0..800 − Width</c> and
+    /// <c>0..600 − Height</c>, and calls <see cref="OnMoved"/> (vtable <c>+0x24</c>) to reposition its controls.
+    /// </summary>
+    internal void DragTo(int mouseX, int mouseY)
+    {
+        if (!_dragging || !Movable)
+            return;
+        int dx = mouseX - _dragLastX, dy = mouseY - _dragLastY;
+        (_dragLastX, _dragLastY) = (mouseX, mouseY);
+        if (dx == 0 && dy == 0)
+            return;
+        X = Math.Clamp(X + dx, 0, Math.Max(0, IRenderer.FrameWidth - Width));
+        Y = Math.Clamp(Y + dy, 0, Math.Max(0, IRenderer.FrameHeight - Height));
+        OnMoved();
+    }
+
     /// <summary>✅ vtable <c>+0x18</c>: the base (<c>0x00b63b10</c>) sets <c>+8</c>; each window then places and loads what it draws.</summary>
     public void Open()
     {
@@ -33,6 +70,7 @@ public abstract class GameWindow(int id)
     public void Close()
     {
         Visible = false;
+        _dragging = false;
         OnClose();
     }
 
@@ -41,6 +79,11 @@ public abstract class GameWindow(int id)
     }
 
     protected virtual void OnClose()
+    {
+    }
+
+    /// <summary>✅ vtable <c>+0x24</c> (e.g. <c>0x00b18a30</c> on Options): repositions child controls after a drag.</summary>
+    protected virtual void OnMoved()
     {
     }
 

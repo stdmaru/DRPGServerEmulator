@@ -54,6 +54,8 @@ public sealed class GameScene(GameContext game, Random random) : IScene
     private Tooltips _tooltips = null!;                        // set in Init
     private MiniMapWindow? _miniMap;
     private readonly ChatLog _chat = new();
+    private ChatHandlers? _chatHandlers;
+    private ChatActions _chatActions = null!;                  // set in Init
     private ExitWindow _exit = null!;                          // set in Init
     private MessageBox _box = null!;                           // set in Init
     private LoadingScreen _screen = null!;                     // set in Init
@@ -102,9 +104,10 @@ public sealed class GameScene(GameContext game, Random random) : IScene
         _view = new FieldView(_sprites, game.SpriteOptions);
         _windows = new WindowManager(game.Sounds);
         _ui = new UiSprites(game);
-        _plates = new EntityPlates(_ui, game.Text, Data.MonsterRegen);
+        _plates = new EntityPlates(_ui, game.Text, Data.MonsterRegen, Data.DigimonTitles);
         _tooltips = new Tooltips(_ui.Load(Tooltips.PanelSprite), new MessageBox(_ui.Load(BoxSprite), game.Text), game.Text);
-        _hud = new FieldHud(game, _ui, _windows, _tooltips);
+        _chatActions = new ChatActions(game.World.Session);
+        _hud = new FieldHud(game, _ui, _windows, _tooltips, _chat);
         RegisterWindows(game.World.Session);
         _box = new MessageBox(game.Sprites.Load("gui\\dr2_in_000_003.spr"), game.Text);
         _screen = new LoadingScreen(game);
@@ -133,9 +136,13 @@ public sealed class GameScene(GameContext game, Random random) : IScene
     /// </summary>
     public void Handle(InputEvent input)
     {
-        if (_aborted || _lost || _windows is null || _windows.Locked || input is not KeyEvent { Key: GameKey.Escape })
+        if (_aborted || _lost || _windows is null || _windows.Locked)
             return;
         if (_map is null || _loading.Showing)
+            return;
+        if (_hud.HandleChatInput(input, game.Mouse, _chatActions.Send))
+            return;
+        if (input is not KeyEvent { Key: GameKey.Escape })
             return;
         if (!_windows.CloseTopmost())
             _windows.Open(WindowManager.ExitWindow);
@@ -233,10 +240,16 @@ public sealed class GameScene(GameContext game, Random random) : IScene
         _state = state;
         _actions = actions;
         _handlers = new FieldHandlers(state, actions, Data.Npcs);
+        _chatHandlers = new ChatHandlers(_chat, character.Name, state.TamerBubble);
         // ✅ the minimap is open when the field first shows (the capture); ❓ who opens it is not read
         _miniMap = new MiniMapWindow(game, _ui, _tooltips, state, Data.Npcs, Data.MapPortals);
         _windows.Register(_miniMap);
         _windows.Open(MiniMapWindow.WindowId);
+        // ✅ 0x00abbd04 → 0x0098bed0: quest notice panels (window 0x17B) open when the player holds any Pop-UpWindow item
+        var questNotice = new QuestNoticeWindow(game, _ui, _tooltips, Data.PopUpWindows);
+        _windows.Register(questNotice);
+        if (questNotice.Refresh(session.Inventory))
+            _windows.Open(QuestNoticeWindow.WindowId);
         return true;
     }
 
@@ -304,7 +317,7 @@ public sealed class GameScene(GameContext game, Random random) : IScene
         {
             if (packet is ExitAllowedPacket)
                 _exit.AllowExit();                                                 // ✅ 0xabe26d: window 6, 0x00b816e0(1)
-            else if (!_handlers!.Handle(packet))
+            else if (!_handlers!.Handle(packet) && !(_chatHandlers?.Handle(packet) ?? false))
                 game.Log($"map: {packet.GetType().Name} has no handler");
         }
 
@@ -314,13 +327,13 @@ public sealed class GameScene(GameContext game, Random random) : IScene
             if (!mouse.Down)
                 _actions!.ReleaseGround();
             if ((mouse.Pressed || mouse.Down) && GroundCellUnderMouse() is { } cell)
-                _actions!.PressGround(cell);
+                _actions!.PressGround(cell, mouse.Pressed);
             _actions!.Update(nowMs);
         }
 
         RunLogic(nowMs);
         _state.Hover(GroundCellUnderMouse());
-        UpdateCursor();
+        UpdateCursor(session.Character!);
     }
 
     private void StartLogic(ulong nowMs)
@@ -349,9 +362,14 @@ public sealed class GameScene(GameContext game, Random random) : IScene
         _view.Step();
     }
 
-    /// <summary>✅ <c>0x00b4e550</c> lines 604-606: <see cref="CursorKind.Portal"/> while the mouse is over a portal cell.</summary>
-    private void UpdateCursor() =>
-        _cursor = GroundCellUnderMouse() is { } cell && FieldView.IsPortal(_state!, cell) ? CursorKind.Portal : CursorKind.Normal;
+    /// <summary>
+    /// ✅ <c>0x00b4e550</c> lines 254 and 604-606: <see cref="CursorKind.Portal"/> over portal cells (overrides the attack cursor set in
+    /// <c>0x00a0d340</c>), otherwise <see cref="EntityPlates.HoverCursor"/> (1..7 over digimon, 0 elsewhere).
+    /// </summary>
+    private void UpdateCursor(CharacterDataPacket character) =>
+        _cursor = GroundCellUnderMouse() is { } cell && FieldView.IsPortal(_state!, cell)
+            ? CursorKind.Portal
+            : EntityPlates.HoverCursor(_state!, character);
 
     /// <summary>✅ <c>0x00b91ec0</c>: the map cell under the mouse, or null when the mouse is off the frame, over the HUD or off the map.</summary>
     private Cell? GroundCellUnderMouse()
@@ -369,12 +387,14 @@ public sealed class GameScene(GameContext game, Random random) : IScene
         _view.Draw(renderer, map, state, game.SpriteOptions);
         var character = session.Character!;
         var (cameraX, cameraY) = map.Camera(state.Party.Tamer.WorldX, state.Party.Tamer.WorldY);
-        _plates.Draw(renderer, state, character, cameraX, cameraY, game.SpriteOptions, game.Options.Language);
+        _plates.Draw(renderer, state, character, cameraX, cameraY, game.SpriteOptions, game.Options.Language, nowMs);
+        _plates.DrawAlwaysNames(renderer, state, Data.Npcs, cameraX, cameraY, game.SpriteOptions);
         var leader = character.Party[0];
         var tamer = state.Party.Tamer.Cell;
         _hud.Frame(renderer, new HudValues(
             character.Name, character.TamerId, character.TamerClass, character.Level, game.ChannelName, state.Area.MapId, Data.MapName(state.Area.MapId),
-            tamer.X, tamer.Y, leader.IsEmpty ? null : leader, DateTime.UtcNow + _clockOffset, _miniMap is { ShowsMap: true, Collapsed: false }), game.Mouse);
+            tamer.X, tamer.Y, leader.IsEmpty ? null : leader, DateTime.UtcNow + _clockOffset, _miniMap is { ShowsMap: true, Collapsed: false },
+            session.ExpEvent), game.Mouse, nowMs);
         _windows.Frame(renderer, game.Mouse, nowMs);
         if (_exit.LeaveRequested)
             LeaveWorld();
@@ -421,6 +441,7 @@ public sealed class GameScene(GameContext game, Random random) : IScene
     {
         if (_stats.Count > 0)
             game.Log($"game scene: {_stats}");
+        _hud?.Dispose();
         _map?.Dispose();
     }
 }

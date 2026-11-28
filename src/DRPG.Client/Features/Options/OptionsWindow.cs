@@ -89,6 +89,12 @@ public sealed class OptionsWindow : GameWindow
     /// <summary>✅ <c>0x00b181c0</c>: every control goes back to its place from the window's corner when it opens.</summary>
     protected override void OnOpen() => Place();
 
+    /// <summary>✅ <c>0x00b161b0</c> / <c>0x00b62710</c>: the options window can be dragged by its background.</summary>
+    public override bool Movable => true;
+
+    /// <summary>✅ <c>0x00b18a30</c> (vtable <c>+0x24</c>): moves all controls to follow the window's corner.</summary>
+    protected override void OnMoved() => Place();
+
     private void Place()
     {
         Move(_close, CloseLeft, CloseTop);

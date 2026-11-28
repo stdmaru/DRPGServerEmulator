@@ -1,6 +1,8 @@
+using DRPG.Client.Data;
 using DRPG.Client.Net;
 using DRPG.Client.Startup;
 using DRPG.Client.World;
+using DRPG.Shared.Formats.Pack;
 using DRPG.Shared.Packets.Map;
 using DRPG.Shared.Protocol;
 
@@ -141,5 +143,35 @@ public sealed class FieldNpcsTests
 
         var shortFrame = new IncomingFrame(new PacketHeader((ushort)MapOpcode.FieldNpcUpdate, (uint)(PacketHeader.Length + 9), 0, 0), new byte[9]);
         Assert.Throws<PacketFormatException>(() => MapDecoder.Map(shortFrame));
+    }
+
+    [Fact]
+    public void Opening_an_ani_loads_the_matching_spr_path_and_ignores_a_stale_header_sprite_name()
+    {
+        var dir = Path.Combine(Path.GetTempPath(), "drpg-ani-test-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dir);
+        try
+        {
+            var packPath = Path.Combine(dir, "resource.hf");
+            PackWriter.Create(packPath, new (string, byte[])[]
+            {
+                ("sprite\\npc_princemamemon.ani", FakeInstall.Ani("npc_doruphin.spr", 16)),
+                ("sprite\\npc_princemamemon.spr", FakeInstall.Sprite(77, 88, 16)),
+                ("sprite\\npc_doruphin.spr", FakeInstall.Sprite(11, 22, 16)),
+            });
+            var pack = PackArchive.Open(packPath);
+            using var renderer = new FakeRenderer();
+            var sprites = new AnimatedSprites(pack, new DRPG.Engine.Assets.SpriteStore(pack, renderer), _ => { });
+
+            var animator = sprites.OpenNpc("npc_princemamemon");
+
+            Assert.NotNull(animator);
+            Assert.NotNull(animator.Texture);
+            Assert.Equal((77, 88), (animator.Texture.Width, animator.Texture.Height));
+        }
+        finally
+        {
+            Directory.Delete(dir, recursive: true);
+        }
     }
 }

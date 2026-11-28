@@ -23,8 +23,12 @@ public sealed class AnimatedSprites(PackArchive resource, SpriteStore sprites, A
         try
         {
             var ani = AniFile.Parse(resource.ReadEntry(aniPath));
-            var folder = aniPath[..(aniPath.LastIndexOf('\\') + 1)];
-            var frames = sprites.LoadLazy(folder + ani.SpriteName + ".spr");
+            // ✅ 0x0086e8c0 lines 25–37: the original strips ".ani" and appends ".spr", ignoring the .ani header's SpriteName
+            // (many v322 .ani files keep stale template names like "npc_doruphin.spr" in npc_princemamemon.ani or "1111.spr" in 401_1.ani).
+            var sprPath = aniPath.EndsWith(".ani", StringComparison.OrdinalIgnoreCase)
+                ? aniPath[..^4] + ".spr"
+                : aniPath + ".spr";
+            var frames = sprites.LoadLazy(sprPath);
             return new SpriteAnimator(ani, frames, frames.Shadow, frames.Edge);
         }
         catch (Exception e) when (e is AniFormatException or SpriteFormatException or PackFormatException or InvalidDataException)

@@ -27,10 +27,18 @@ public sealed class GameData(
     /// <summary>The NPCs of <c>npc_info_us</c>, checked when the tables load.</summary>
     public NpcTable Npcs { get; } = NpcTable.From(tables);
 
-    /// <summary>✅ The wild digimon's full names of <c>monsterregen_us</c>, checked when the tables load.</summary>
-    public MonsterRegenTable MonsterRegen { get; } = MonsterRegenTable.From(tables);
+    /// <summary>✅ The wild digimon's full names of <c>monsterregen_us</c> with <c>Language\MonsterRegen_US.bin</c> applied (<c>0x007cbdb0</c>).</summary>
+    public MonsterRegenTable MonsterRegen { get; } = language.TryGetValue(TableList.LanguageFile("MonsterRegen"), out var regenLang)
+        ? MonsterRegenTable.From(tables).WithLanguage(regenLang)
+        : MonsterRegenTable.From(tables);
 
-    /// <summary>Raw <c>Language\*_US.bin</c> files by file name. ❓ Only <c>TextAttach</c> and <c>ProhibitedWords</c> are applied so far.</summary>
+    /// <summary>✅ Enabled quest notice panels of <c>pop-upwindow_us</c> (<c>0x007b49f0</c>).</summary>
+    public PopUpWindowTable PopUpWindows { get; } = PopUpWindowTable.From(tables);
+
+    /// <summary>✅ Digimon title sprites of <c>digimon_title_us</c> (<c>0x00739c60</c> / <c>0x00a097e0</c>).</summary>
+    public DigimonTitleTable DigimonTitles { get; } = DigimonTitleTable.From(tables);
+
+    /// <summary>Raw <c>Language\*_US.bin</c> files by file name. ❓ Only <c>TextAttach</c>, <c>ProhibitedWords</c> and <c>MonsterRegen</c> are applied so far.</summary>
     public IReadOnlyDictionary<string, byte[]> Language { get; } = language;
 
     public TextAttach Texts { get; } = texts;

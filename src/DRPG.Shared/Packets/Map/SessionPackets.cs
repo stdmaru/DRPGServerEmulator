@@ -221,3 +221,28 @@ public sealed record ExitAllowedPacket : ITwoWayPacket<ExitAllowedPacket>
     {
     }
 }
+
+/// <summary>
+/// ✅ 0x61 C2S (34 B, v322; <c>0x00ae9210</c>): request to engage a wild digimon group in battle.
+/// <c>i32</c> (0), 16 B wild serial, 14 zero bytes.
+/// </summary>
+public sealed record StartBattleRequest(Serial Wild) : ITwoWayPacket<StartBattleRequest>
+{
+    public static ushort Opcode => (ushort)MapOpcode.BattleStartReq;
+    public static PacketLength Length => PacketLength.Exact(4 + Serial.Length + 14);
+
+    public static StartBattleRequest Read(PacketReader r)
+    {
+        r.ReadI32();
+        var wild = Serial.Read(r);
+        r.Skip(14);
+        return new(wild);
+    }
+
+    public void Write(PacketWriter w)
+    {
+        w.WriteI32(0);
+        Wild.Write(w);
+        w.WriteZeros(14);
+    }
+}

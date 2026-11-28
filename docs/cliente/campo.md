@@ -65,6 +65,7 @@ Cada passo chama, nesta ordem:
   - **4, 5, 0xf** (andando): a mais de **6 células** da posição do comando → **teleporta** (`+0x44`, `0x0085e890(x, y)`, animação 1) e para; senão o destino passa a ser o do comando.
   - **6** e os seguintes (batalha, por espécie): fora deste passo.
 - Implementação no cliente novo: cada selvagem é uma entidade com essa fila. O `0x11` empilha (`FieldHandlers`), e a entidade só lê o próximo comando quando chega ao centro de uma célula (`FieldWilds.Step`). Por isso o selvagem termina o passo de célula antes de virar. Direção fora de `0..7` no pacote não é aplicada (o selvagem novo nasce virado para o sul).
+- ✅ **Clique em selvagem (alvo de batalha)** (`0x00b4c1a0` linhas 447–472, `0x00ae9210`, `0x00ad4a50` linha 41, `0x00a121f0` caso 4): ao clicar em um selvagem a distância Chebyshev ≤ 2 com o tamer parado (`state <= 3`) e o selvagem fora de batalha (`state != 11`), guarda o serial em `[DAT_01158504]+0xca0` (`FieldState.TargetWild`), envia **C2S `0x61`** (`StartBattleRequest`, 34 B: `i32 0`, serial, 14 zeros) e desenha `Effect\effect_turn.spr` quadro 0 centrado nos pés do selvagem na camada de chão (alfa 16/32). Se estiver a mais de 2 células, anda na direção dele; clicar fora ou o selvagem sumir limpa o alvo.
 
 ## Tamer do jogador e digimon seguidor (etapa 1 ✅)
 - ✅ **Vtable do tamer** (`0x0102fccc`, ctor `0x00b58eb0` / base `0x00863ff0`): `+0x24` atualização `0x008671c0`, `+0x30` estado → animação `0x00867790`, `+0x34` passo da animação `0x00867a60`, `+0x38` fila `0x00b5a890`.

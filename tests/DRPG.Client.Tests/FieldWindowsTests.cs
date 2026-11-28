@@ -221,6 +221,50 @@ public sealed class WindowManagerTests
         fixture.Windows.Frame(fixture.Renderer, fixture.Game.Mouse, 0);
         Assert.Same(window, fixture.Game.Mouse.Hot);
     }
+
+    private sealed class MovableTestWindow(int id) : GameWindow(id)
+    {
+        public int MoveNotifications { get; private set; }
+        public override bool Movable => true;
+        public void Place(int x, int y, int w, int h) => (X, Y, Width, Height) = (x, y, w, h);
+        protected override void OnMoved() => MoveNotifications++;
+        public override void Frame(IRenderer renderer, MouseState mouse, ulong nowMs) { }
+    }
+
+    [Fact]
+    public void A_movable_window_drags_with_the_mouse_and_clamps_to_the_screen()
+    {
+        using var fixture = new SceneFixture();
+        var window = new MovableTestWindow(0xf);
+        window.Place(100, 100, 200, 150);
+        fixture.Windows.Register(window);
+        fixture.Windows.Open(0xf);
+        var mouse = fixture.Game.Mouse;
+
+        mouse.Press(150, 120);                                                // grab at (+50, +20) inside window
+        fixture.Windows.Frame(fixture.Renderer, mouse, 0);
+        mouse.EndFrame();
+
+        mouse.Move(250, 200);                                                 // drag by (+100, +80)
+        fixture.Windows.Frame(fixture.Renderer, mouse, 16);
+        mouse.EndFrame();
+        Assert.Equal((200, 180), (window.X, window.Y));
+        Assert.True(window.MoveNotifications > 0);
+
+        mouse.Move(900, 700);                                                 // clamped to 800-200=600, 600-150=450
+        fixture.Windows.Frame(fixture.Renderer, mouse, 32);
+        mouse.EndFrame();
+        Assert.Equal((600, 450), (window.X, window.Y));
+
+        mouse.Release(900, 700);                                              // release stops dragging
+        fixture.Windows.Frame(fixture.Renderer, mouse, 48);
+        mouse.EndFrame();
+
+        mouse.Move(10, 10);
+        fixture.Windows.Frame(fixture.Renderer, mouse, 64);
+        mouse.EndFrame();
+        Assert.Equal((600, 450), (window.X, window.Y));
+    }
 }
 
 public sealed class ExitWindowTests : IDisposable

@@ -197,11 +197,11 @@ Só fora dos canais BATTLE ZONE (`0x00b39760`) e com `[DAT_01158504]+0x80` = 1 (
 ### Painéis de missão (`CWindow_QuestNotice`, janela `0x17B`)
 - ✅ **Não vêm de um pacote próprio**: o handler do S2C `0x03` (`0x00abbd04`) chama a vtable `+0x20` (`0x0098bed0`) da janela, fora das linhas 7..18 e dos mapas de `0x00b38b30`. Ela percorre os registros de **`pop-upwindow_us`** (lista `+0x20..+0x24` do `CTableClass_QuestDialog`, tabela do grupo 21, registros de 0x48 bytes; [tabelas](#tabelas-usadas-pelo-minimapa-e-pelos-painéis)) e cria um painel para cada um cujo **item** (coluna 0) o jogador tem (`0x00ad30f0(item, 1)`: id em +4 e quantidade em +0xc de cada espaço de 108 bytes da **bolsa de itens do próprio `0x03`** (`[jogador]+0x1ed8`, 24 espaços) ou das 7 bolsas extras em `+0x76fc` (0xa90 bytes cada, as páginas do **S2C `0x7F`**). Sem nenhum painel a janela fecha. Na captura: os itens 22008, 24171 e 24172 (cartas de apresentação do tutorial) → Nyang (embaixo), Matsuda Takato & Guilmon, GM. Mitsuo Yamaki (em cima).
 - ✅ **Desenho** (`0x0098b0e0`): base (x, y) = (2, 398); painel n (n = 0 é o primeiro registro da tabela, embaixo) com deslocamento n × 61 para cima:
-  - `GUI\QuestNoticeUI.spr` quadro 1 (misturado, `0x00b569f0`) e quadro 0 em (2, 398 − 61n);
-  - retrato `Sprite\QuestNoticeIcon.spr` quadro `registro+0xc` (coluna 3) em y = 398 − 61n + 19;
-  - textos brancos com sombra em x = 2 + 47: título (`registro+0x18`, coluna 6) e lugar (`registro+0x30`, coluna 7), cortados com "..." acima de 25 e 20 caracteres (`+0x180`/`+0x184` da janela); mouse em cima do texto → texto inteiro;
+  - `GUI\QuestNoticeUI.spr` quadro 1 (misturado a `0x10` = 16/32, `0x0098b158`) e quadro 0 em (2, 398 − 61n);
+  - retrato `Sprite\QuestNoticeIcon.spr` quadro `registro+0xc` (coluna 3) em (2 + 8, 398 − 61n + 19) (`0x0098b41e`);
+  - textos brancos com sombra em x = 2 + 47: título (`registro+0x18`, coluna 6) em y + 21 (`0x0098b7e2`) e lugar (`registro+0x30`, coluna 7) em y + 38 (`0x0098ba5e`), cortados com "..." acima de 25 e 20 caracteres (`+0x180`/`+0x184` da janela); mouse em cima do texto → texto inteiro;
   - botão "Progress" `GUI\win052_1_go` em (2 + 169, 398 − 61(n+1) + 99); o clique (fora do tutorial `0x4F`) manda um C2S (fora do marco).
-  ❓ Posições exatas do retrato e do título/mapa no eixo y (ler os `push` em `0x0098b44e`…`0x0098ba75`).
+  - Código: `Startup/PopUpWindowTable.cs`, `Features/Field/QuestNoticeWindow.cs`.
 - O `0x7E` (7 páginas, índices `0x29..0x2F`, 0x790 bytes cada, gravadas em `[jogador]+0x4190 + 0x790·(índice − 0x29)`) é outra bolsa (24 espaços de 0x4c bytes = registros de card, como a bolsa de cards do `0x03`; ❓ quais), não os painéis.
 
 ### Tabelas usadas pelo minimapa e pelos painéis

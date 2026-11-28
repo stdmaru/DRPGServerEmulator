@@ -22,15 +22,25 @@ public sealed class FieldState
 
     public FieldArea Area { get; private set; }
     public FieldParty Party { get; }
+    public SpeechBubble TamerBubble { get; } = new();
     public QuestNpcs QuestNpcs { get; } = new();
     public MapTransition Transition { get; } = new();
 
     /// <summary>
     /// ✅ <c>DAT_0135b254</c>: the entity under the mouse, set each frame by <c>0x00b4dd90</c> (<see cref="Hover"/>); none
-    /// (<c>default</c>) when the mouse is off the ground. Its name plate and the leader's HP bar are <see cref="EntityPlates"/>; ❓ the
-    /// attack cursor the original picks for it (<c>0x00a0d340</c>, <c>+0x25c</c>) comes with its step.
+    /// (<c>default</c>) when the mouse is off the ground. Its name plate, leader HP bar and attack cursor (<c>+0x25c</c>) are in
+    /// <see cref="EntityPlates"/>.
     /// </summary>
     public Serial Hovered { get; private set; }
+
+    /// <summary>
+    /// ✅ <c>[DAT_01158504]+0xca0</c>: wild digimon targeted by a click to start battle (<c>0x00b4c1a0</c> line 466), drawn with
+    /// <c>Effect\effect_turn.spr</c> under its feet (<c>0x00ad4a50</c> line 41 → <c>0x00a121f0</c> case 4).
+    /// </summary>
+    public Serial TargetWild { get; private set; }
+
+    public void SetTargetWild(Serial wild) => TargetWild = wild;
+    public void ClearTargetWild() => TargetWild = default;
 
     /// <summary>
     /// ✅ <c>0x00b4dd90</c>: while the ground is the mouse's hot control (not the HUD nor a window), the occupant of the cell under the
@@ -47,6 +57,8 @@ public sealed class FieldState
     public void EnterArea(FieldArea area, Cell cell)
     {
         Area = area;
+        TargetWild = default;
+        TamerBubble.Clear();
         area.Npcs.SpawnFromTable();
         foreach (var npc in QuestNpcs.All)
             if (npc.MapId == area.MapId)
@@ -83,6 +95,7 @@ public sealed class FieldState
         Area.Wilds.Step(Party.Tamer);
         Area.Npcs.Step();
         Party.Step(Area.Collision, Area.Pathfinder);
+        TamerBubble.Step();
         Transition.Step(Party.Tamer, Warp);
     }
 }

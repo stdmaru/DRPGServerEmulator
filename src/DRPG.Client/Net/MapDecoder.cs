@@ -30,7 +30,6 @@ public static class MapDecoder
         [0x152] = 7048,
         [0xB4] = 696,           // the leader's status block
         [0x73] = 280,
-        [0xE6] = 32,            // the EXP event (AES with the seed of 0x0E)
         [0x10] = 204,           // answer to 0x04
         [0xF0] = 28,            // answer to the rename query
         [0x121] = 10304,
@@ -58,6 +57,14 @@ public static class MapDecoder
                 return ClientPacket.Parse<FieldNpcPacket>(frame.Payload);
             case (ushort)MapOpcode.ExitGame:
                 return ClientPacket.Parse<ExitAllowedPacket>(frame.Payload);
+            case (ushort)MapOpcode.ExpEvent:
+                return ClientPacket.Parse<ExpEventRawPacket>(frame.Payload);
+            case (ushort)MapOpcode.ChatNormal:
+                return ClientPacket.Parse<ChatNormalMessage>(frame.Payload);
+            case (ushort)MapOpcode.ChatNotice:
+                return ClientPacket.Parse<ChatNoticeMessage>(frame.Payload);
+            case (ushort)MapOpcode.SystemMessage:
+                return ClientPacket.Parse<SystemNoticeMessage>(frame.Payload);
         }
         if (IgnoredSizes.TryGetValue(frame.Opcode, out int size))
         {

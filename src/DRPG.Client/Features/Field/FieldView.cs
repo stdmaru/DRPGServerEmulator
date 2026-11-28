@@ -12,7 +12,12 @@ namespace DRPG.Client.Features.Field;
 /// </summary>
 public sealed class FieldView(IFieldSprites sprites, SpriteOptions options)
 {
+    /// <summary>✅ <c>0x00a159a0</c> (<c>+0x1ff4</c>) + <c>0x00a121f0</c> case 4: ring under a clicked wild digimon, alpha 16/32.</summary>
+    public const string TargetRingSprite = "Effect\\effect_turn.spr";
+    private const int TargetRingAlpha = 0x10;
+
     private readonly FieldPortals _portals = new(sprites);
+    private readonly EffectFrames _targetRing = new(sprites, TargetRingSprite);
     private readonly EntityDrawer _drawer = new(options, mapId: 0);
     private readonly List<DrawItem> _queue = [];
 
@@ -38,6 +43,7 @@ public sealed class FieldView(IFieldSprites sprites, SpriteOptions options)
         var (cameraX, cameraY) = map.Camera(tamer.WorldX, tamer.WorldY);
         map.DrawGround(renderer, cameraX, cameraY);
         _portals.DrawGround(renderer, map, cameraX, cameraY, options);
+        DrawTargetRing(renderer, state, cameraX, cameraY, options);
 
         _drawer.Begin(options, mapId);
         _queue.Clear();
@@ -50,5 +56,18 @@ public sealed class FieldView(IFieldSprites sprites, SpriteOptions options)
 
         _portals.DrawOverlay(renderer, map, cameraX, cameraY, options);
         state.Warp.Draw(renderer, tamer.WorldX - cameraX, tamer.WorldY - cameraY, options);
+    }
+
+    /// <summary>✅ <c>0x00ad4a50</c> line 41 → <c>0x00a121f0</c> case 4: <c>effect_turn.spr</c> frame 0 centred on the targeted wild.</summary>
+    private void DrawTargetRing(IRenderer renderer, FieldState state, int cameraX, int cameraY, SpriteOptions options)
+    {
+        if (state.TargetWild == default || state.Area.Wilds.Find(state.TargetWild) is not { } target)
+            return;
+        if (_targetRing.Frame(0) is not { } ring)
+            return;
+        options.DrawBlended(renderer, ring,
+            target.Entity.WorldX - cameraX - ring.Width / 2,
+            target.Entity.WorldY - cameraY - ring.Height / 2,
+            TargetRingAlpha);
     }
 }

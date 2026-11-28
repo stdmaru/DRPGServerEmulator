@@ -1,5 +1,7 @@
+using DRPG.Client.Features.Chat;
 using DRPG.Client.Scenes;
 using DRPG.Client.Text;
+using DRPG.Engine.Platform;
 using DRPG.Engine.Rendering;
 using DRPG.Shared.Formats.Pack;
 using DRPG.Shared.Formats.Sprite;
@@ -10,7 +12,7 @@ namespace DRPG.Client.Ui;
 /// <summary>What the basic HUD shows (the real values of the <c>0x02</c> packet and of the map).</summary>
 public sealed record HudValues(
     string TamerName, int TamerId, int TamerClass, int TamerLevel, string ChannelName, int MapId, string MapName, int CellX, int CellY,
-    DigimonStatus? Leader, DateTime ClockUtc, bool MiniMapOpen = false);
+    DigimonStatus? Leader, DateTime ClockUtc, bool MiniMapOpen = false, ExpEventState? ExpEvent = null);
 
 /// <summary>
 /// The basic UI of the field (✅ v322 main bar <c>0x00b8a850</c>, docs/cliente/cena-jogo.md#ui-do-campo-hud): the tamer panel in the
@@ -20,7 +22,7 @@ public sealed record HudValues(
 /// only show the press (their windows and requests come with their features). ❓ Not drawn yet (they come with their own step): the
 /// teleport buttons, the quest panels, the EXP bonus box, the bell and the W/E icons.
 /// </summary>
-public sealed class FieldHud(GameContext game, UiSprites sprites, WindowManager windows, Tooltips tooltips)
+public sealed class FieldHud(GameContext game, UiSprites sprites, WindowManager windows, Tooltips tooltips, ChatLog chat) : IDisposable
 {
     /// <summary>✅ The text colours are COLORREF: <c>0x80ffff</c> is a light yellow.</summary>
     public const uint Yellow = 0x80FFFF;
@@ -122,18 +124,60 @@ public sealed class FieldHud(GameContext game, UiSprites sprites, WindowManager 
     /// ✅ <c>0x00b8a850</c>: draws the bar and reads its buttons for this frame. Call it once per frame, after the field and before the
     /// windows.
     /// </summary>
-    public void Frame(IRenderer renderer, HudValues v, MouseState mouse)
+    public void Frame(IRenderer renderer, HudValues v, MouseState mouse, ulong nowMs = 0)
     {
         CreateButtons();
         DrawBar(renderer);
         DrawTamerPanel(renderer, v);
+        DrawLeftNotifications(renderer, mouse, v.ExpEvent);
         DrawDigimonPanel(renderer, v.Leader, mouse);
         DrawSideButtons(renderer, mouse);
         DrawTeleportButtons(renderer, mouse, v);
         DrawMenuHints(renderer);
         TamerClass = (byte)v.TamerClass;
-        DrawChat(renderer, mouse);
+        DrawChat(renderer, mouse, nowMs);
         DrawChatSizeButtons(renderer, mouse);
+    }
+
+    /// <summary>✅ <c>0x00b8af52</c> / <c>0x00b8bdd6</c>: EXP bonus badge and notification bell on the left (outside Battle Zone).</summary>
+    public const string ExpBonusSprite = "sprite\\Exp_Bonus.spr", ExpBonusHotSprite = "sprite\\Exp_Bonus_Hot.spr",
+        BellSprite = "gui\\RemainingTime_Notification_Icon.spr";
+    public const int ExpEventDateText = 0xe63, ExpEventExpiredText = 0xe62;
+    private const int ExpBonusX = 0, ExpBonusY = 0x60, ExpBonusHitTop = 0x56, ExpBonusHintAlpha = 0x12, ExpBonusHintHeight = 0x12;
+    private const int BellX = 1, BellY = 0x7b;
+    private Button? _bell;
+
+    /// <summary>
+    /// ✅ <c>0x00b8ae36</c>…<c>0x00b8bdd6</c>: outside the BATTLE ZONE, draws the active EXP bonus event badge at (0, 96) with its
+    /// hover tooltip (for non-hot events), and the timed-item notification bell at (1, 123). ❓ W/E buff icons (<c>icon_buff</c>
+    /// frames 0x75/0x76) wait for the buff packets (<c>+0x4078</c>).
+    /// </summary>
+    private void DrawLeftNotifications(IRenderer renderer, MouseState mouse, ExpEventState? expEvent)
+    {
+        if (game.IsBattleZone)
+            return;
+        if (expEvent is { Active: true, SpriteIndex: > 0 })
+        {
+            var frames = Load(expEvent.IsHotTime ? ExpBonusHotSprite : ExpBonusSprite);
+            Frame(renderer, frames, expEvent.SpriteIndex, ExpBonusX, ExpBonusY);
+            if (frames.Length > 0)
+            {
+                int width = frames[0].Width, height = frames[0].Height;
+                if (mouse.X >= ExpBonusX && mouse.X < ExpBonusX + width && mouse.Y >= ExpBonusHitTop && mouse.Y < ExpBonusY + height
+                    && !expEvent.IsHotTime)
+                {
+                    var hint = expEvent.Expired
+                        ? game.Texts[ExpEventExpiredText]
+                        : PrintfFormat.Format(game.Texts[ExpEventDateText], expEvent.Year, expEvent.Month, expEvent.Day);
+                    int textWidth = tooltips.Measure(renderer, hint);
+                    tooltips.DrawPanelRect(renderer, game.SpriteOptions, width + 2, ExpBonusY, textWidth + 5, ExpBonusHintHeight, ExpBonusHintAlpha);
+                    tooltips.DrawPlainText(renderer, hint, width + 4, ExpBonusY + 4);
+                }
+            }
+        }
+        _bell ??= new Button(Load(BellSprite, gui: true), BellX, BellY);
+        _bell.DrawFrame(renderer, 0);
+        _bell.Update(mouse);
     }
 
     /// <summary>✅ <c>0x00b90570</c>: the buttons and where they sit (<c>0x009b7570</c>, frame map 0, 1, 2, 3).</summary>
@@ -425,16 +469,153 @@ public sealed class FieldHud(GameContext game, UiSprites sprites, WindowManager 
     /// <summary>✅ <c>0x00b91a80</c>: the window the "Setting" tab opens.</summary>
     public const int ChatSettingWindow = 0x10;
 
+    /// <summary>✅ <c>0x00b90570</c> line 341 + <c>0x00b8e6a0</c> line 774: chat input hit box (26, 549, 370×19), text at (32, 551), max 58 chars.</summary>
+    public const int ChatInputX = 0x1a, ChatInputY = 0x225, ChatInputWidth = 0x172, ChatInputHeight = 0x13, ChatInputMaxLength = 0x3a;
+    private const int ChatInputTextOffsetX = 6, ChatInputTextOffsetY = 2;
+
+    /// <summary>✅ <c>0x00b90570</c> lines 348-352 + <c>0x00b8e2a0</c> lines 50-66: chat list and scrollbar geometry.</summary>
+    private const int ChatListX = 0x1f, ChatLineHeight = 0xe;
+    private const int ScrollX = 9, ScrollDownY = 0x209;
+    private const string ScrollUpSprite = "gui\\dr2_in_000_004.spr", ScrollDownSprite = "gui\\dr2_in_000_005.spr",
+        ScrollWheelSprite = "interface\\w_main_chat_wheel.spr";
+
+    private readonly EditBox _chatInput = new(ChatInputX + ChatInputTextOffsetX, ChatInputY + ChatInputTextOffsetY,
+        ChatInputWidth - ChatInputTextOffsetX, ChatInputHeight, ChatInputMaxLength);
+    private Button? _scrollUp, _scrollDown;
+    private int _scrollSize = -1;
+
+    /// <summary>✅ <c>+0x2a7a</c>: true while the chat input box has keyboard focus.</summary>
+    public bool ChatFocused => _chatInput.Focused;
+
+    /// <summary>Current text in the chat input box.</summary>
+    public string ChatInputText => _chatInput.Text;
+
     /// <summary>
-    /// ✅ The chat (<c>0x00b91a80</c> tabs, then <c>0x00b8e6a0</c>: the frame and the mode buttons). ❓ The lines, the scroll bar and
-    /// the input box of <c>0x00b8e6a0</c> come with the chat packets.
+    /// ✅ <c>0x00b8e6a0</c> lines 263-390: Enter toggles focus / sends the typed message; Escape blurs; Backspace and text edit
+    /// while focused; mouse wheel scrolls when over the chat area. Returns true when the event was consumed.
     /// </summary>
-    private void DrawChat(IRenderer renderer, MouseState mouse)
+    public bool HandleChatInput(InputEvent input, MouseState mouse, Action<string> onSend)
+    {
+        switch (input)
+        {
+            case KeyEvent { Key: GameKey.Enter }:
+                if (!_chatInput.Focused)
+                {
+                    _chatInput.Clear();
+                    _chatInput.Focused = true;
+                }
+                else
+                {
+                    if (_chatInput.Text.Length > 0)
+                        onSend(_chatInput.Text);
+                    _chatInput.Clear();
+                    _chatInput.Focused = false;
+                }
+                return true;
+            case KeyEvent { Key: GameKey.Escape } when _chatInput.Focused:
+                _chatInput.Focused = false;
+                return true;
+            case KeyEvent { Key: GameKey.Backspace } when _chatInput.Focused:
+                _chatInput.Backspace();
+                return true;
+            case TextEvent text when _chatInput.Focused:
+                _chatInput.Type(text.Text);
+                return true;
+            case MouseWheelEvent wheel when CoversChat(mouse.X, mouse.Y):
+                chat.ScrollBy(-wheel.Delta);
+                return true;
+            default:
+                return false;
+        }
+    }
+
+    private bool CoversChat(int x, int y)
+    {
+        var (top, height) = ChatArea(ChatSize, Gui(18) is { Length: > 0 } bg ? bg[0].Height : ChatHeight);
+        return x >= ChatX && x < ChatX + ChatWidth && y >= top && y < top + height;
+    }
+
+    /// <summary>
+    /// ✅ The chat (<c>0x00b91a80</c> tabs, then <c>0x00b8e6a0</c>: scrollbar, frame, input focus, lines, typed text and mode buttons).
+    /// </summary>
+    private void DrawChat(IRenderer renderer, MouseState mouse, ulong nowMs)
     {
         DrawChatTabs(renderer, mouse);
         DrawChatFrame(renderer);
+        DrawChatScrollbar(renderer, mouse);
+        DrawChatLines(renderer);
+        DrawChatInput(renderer, mouse, nowMs);
         DrawChatModeButtons(renderer, mouse);
     }
+
+    /// <summary>✅ <c>0x00b8e2a0</c> lines 50-66: chat list top, visible line count and scroll-up Y for each <see cref="ChatSize"/>.</summary>
+    public static (int ListY, int VisibleLines, int ScrollUpY) ChatLayout(int size) => size switch
+    {
+        1 => (0x162, 0xd, 0x15d),                                             // max: y=354, 13 lines, up=349
+        2 => (0x1ee, 3, 0x1e8),                                               // min: y=494, 3 lines, up=488
+        _ => (0x1cf, 5, 0x1c9),                                               // normal: y=463, 5 lines, up=457
+    };
+
+    /// <summary>✅ <c>0x00b8e6a0</c> lines 63-92 + <c>0x00b33c30</c> lines 39-50: chat scrollbar track and up/down buttons.</summary>
+    private void DrawChatScrollbar(IRenderer renderer, MouseState mouse)
+    {
+        var (_, visibleLines, upY) = ChatLayout(ChatSize);
+        if (_scrollSize != ChatSize)
+        {
+            _scrollSize = ChatSize;
+            chat.SetVisibleCount(visibleLines);
+            _scrollUp = new Button(Load(ScrollUpSprite, gui: true), ScrollX, upY);
+            _scrollDown ??= new Button(Load(ScrollDownSprite, gui: true), ScrollX, ScrollDownY);
+        }
+
+        var wheel = Load(ScrollWheelSprite);
+        if (wheel.Length >= 3)
+        {
+            int trackX = ScrollX - 2;
+            renderer.Draw(wheel[0], trackX, upY - 2);
+            int span = ScrollDownY - upY - 6;
+            for (int i = 0; i < span; i++)
+                renderer.Draw(wheel[1], trackX, upY + 6 + i);
+            renderer.Draw(wheel[2], trackX, ScrollDownY + 2);
+        }
+
+        _scrollUp!.Update(mouse);
+        _scrollDown!.Update(mouse);
+        _scrollUp.Draw(renderer);
+        _scrollDown.Draw(renderer);
+        if (_scrollUp.Clicked)
+            chat.ScrollUp();
+        if (_scrollDown.Clicked)
+            chat.ScrollDown();
+    }
+
+    /// <summary>✅ <c>0x00b33c30</c> lines 29-37: visible lines of <see cref="ChatLog"/> at (31, listY + row * 14).</summary>
+    private void DrawChatLines(IRenderer renderer)
+    {
+        var (listY, visibleLines, _) = ChatLayout(ChatSize);
+        var lines = chat.Lines;
+        int start = chat.ScrollOffset;
+        int end = Math.Min(lines.Count, start + visibleLines);
+        for (int i = start; i < end; i++)
+        {
+            var line = lines[i];
+            game.Text.Draw(renderer, line.Text, ChatListX, listY + (i - start) * ChatLineHeight, line.ColorRef, shadow: true);
+        }
+    }
+
+    /// <summary>✅ <c>0x00b8e6a0</c> lines 444-450 &amp; 774: click in the input rect focuses it; focused box draws text and caret.</summary>
+    private void DrawChatInput(IRenderer renderer, MouseState mouse, ulong nowMs)
+    {
+        if (mouse.Pressed && mouse.X >= ChatInputX && mouse.X < ChatInputX + ChatInputWidth
+            && mouse.Y >= ChatInputY && mouse.Y < ChatInputY + ChatInputHeight)
+        {
+            _chatInput.Focused = true;
+        }
+        if (_chatInput.Focused)
+            _chatInput.Draw(renderer, game.Text, nowMs);
+    }
+
+    public void Dispose() => _chatInput.Dispose();
 
     /// <summary>
     /// ✅ <c>0x00b91a80</c>: General and Battle draw frame 2 while they are the tab shown and 0 otherwise, "Setting" frame 2 while its

@@ -1,3 +1,5 @@
+using System.Text;
+
 namespace DRPG.Client.Startup;
 
 /// <summary>One row of <c>monsterregen_us</c> (✅ <c>CTableClass_RegenInfo</c>, row parser <c>0x007b19b0</c>): id, species, name, …</summary>
@@ -51,6 +53,26 @@ public sealed class MonsterRegenTable
         for (int i = 0; i < rows.Count; i++)
             parsed[i] = Parse(rows[i], i + 1);
         return new MonsterRegenTable(parsed);
+    }
+
+    /// <summary>
+    /// ✅ <c>0x007cbdb0</c> (<c>Language\MonsterRegen_US.bin</c>, UTF-8 with BOM, one name per CR-separated line): replaces the name
+    /// of each row in file order. Extra lines beyond the table length are ignored; empty lines keep the table's name.
+    /// </summary>
+    public MonsterRegenTable WithLanguage(ReadOnlySpan<byte> data)
+    {
+        if (data.IsEmpty || _rows.Length == 0)
+            return this;
+        if (data.StartsWith(Encoding.UTF8.Preamble))
+            data = data[Encoding.UTF8.Preamble.Length..];
+        var lines = Encoding.UTF8.GetString(data).Split('\r');
+        var updated = new MonsterRegenRow[_rows.Length];
+        for (int i = 0; i < _rows.Length; i++)
+        {
+            var line = i < lines.Length ? lines[i].TrimEnd('\n') : "";
+            updated[i] = line.Length > 0 ? _rows[i] with { Name = line } : _rows[i];
+        }
+        return new MonsterRegenTable(updated);
     }
 
     private static MonsterRegenRow Parse(string[] row, int line)

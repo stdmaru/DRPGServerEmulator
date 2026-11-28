@@ -8,6 +8,7 @@ namespace DRPG.Client.Startup;
 /// <param name="CustomAvatarIndex">✅ 1-based row of <c>Custom_AvatarNPC</c> for a <c>Custom_N</c> sprite, 0 otherwise.</param>
 /// <param name="MiniMapFrame">✅ Column 13 (<c>+0xb8</c>): the frame of <c>Map_icon_01</c> on the minimap.</param>
 /// <param name="OnMiniMap">✅ Column 14 (<c>+0xbc</c>) ≠ 0: the minimap marks the NPC (<c>0x00b9b930</c>).</param>
+/// <param name="AlwaysShowsName">✅ <c>+0x70</c> ≠ 0 (column 5 of <c>PersonalStore_NPC</c>, <c>0x00723a00</c>): name always drawn on maps <c>0x58</c>/<c>0x78..0x7b</c> (<c>0x00b37b00</c>).</param>
 public sealed record NpcDefinition(
     int MapId,
     int NpcId,
@@ -19,7 +20,8 @@ public sealed record NpcDefinition(
     bool AutoSpawn,
     int CustomAvatarIndex,
     int MiniMapFrame = 0,
-    bool OnMiniMap = false);
+    bool OnMiniMap = false,
+    bool AlwaysShowsName = false);
 
 /// <summary>
 /// The NPCs of <c>npc_info_us</c> and the tamer bodies of <c>Custom_AvatarNPC</c>, read once when the tables load (✅ <c>0x007231e0</c>,
@@ -29,6 +31,9 @@ public sealed class NpcTable
 {
     /// <summary>✅ <c>0x007231e0</c>: the columns a row needs (map, id, name, direction, x, y, sprite, icon, …, auto-spawn at 9).</summary>
     public const int MinColumns = 10;
+
+    /// <summary>✅ <c>0x00723a00</c>: the 11 columns of <c>PersonalStore_NPC</c>.</summary>
+    public const int PersonalStoreColumns = 11;
 
     /// <summary>✅ The minimap columns: the marker's frame and whether it shows.</summary>
     public const int MiniMapFrameColumn = 13, OnMiniMapColumn = 14;
@@ -75,6 +80,10 @@ public sealed class NpcTable
             for (int i = 0; i < rows.Count; i++)
                 npcs.Add(ParseNpc(rows[i], i + 1));
 
+        if (tables.TryGetValue("PersonalStore_NPC", out var storeRows))
+            for (int i = 0; i < storeRows.Count; i++)
+                npcs.Add(ParsePersonalStoreNpc(storeRows[i], i + 1));
+
         var customTamers = new List<int>();
         if (tables.TryGetValue("Custom_AvatarNPC", out var avatarRows))
             for (int i = 0; i < avatarRows.Count; i++)
@@ -107,6 +116,30 @@ public sealed class NpcTable
             // ✅ every row of the v322 table has the 15 columns; a shorter row reads them as 0, as the original's parser leaves them
             row.Length > MiniMapFrameColumn ? Number(row, MiniMapFrameColumn, "NPC_INFO", line) : 0,
             row.Length > OnMiniMapColumn && Number(row, OnMiniMapColumn, "NPC_INFO", line) != 0);
+    }
+
+    /// <summary>
+    /// ✅ <c>0x00723a00</c>: parses <c>PersonalStore_NPC</c> into the same NPC table (col 1 = id, col 2 = map, col 3 = x, col 4 = y,
+    /// col 5 = <c>+0x70</c> always-visible name flag, col 6 = sprite, col 7 = direction, col 10 = auto-spawn).
+    /// </summary>
+    private static NpcDefinition ParsePersonalStoreNpc(string[] row, int line)
+    {
+        if (row.Length < PersonalStoreColumns)
+            throw new InvalidDataException($"PersonalStore_NPC line {line}: {row.Length} columns, {PersonalStoreColumns} needed");
+        int direction = Number(row, 7, "PersonalStore_NPC", line);
+        if (direction is < 0 or > 7)
+            throw new InvalidDataException($"PersonalStore_NPC line {line}: direction {direction} is not 0..7");
+        return new NpcDefinition(
+            Number(row, 2, "PersonalStore_NPC", line),
+            Number(row, 1, "PersonalStore_NPC", line),
+            string.Empty,
+            direction,
+            Number(row, 3, "PersonalStore_NPC", line),
+            Number(row, 4, "PersonalStore_NPC", line),
+            row[6],
+            Number(row, 10, "PersonalStore_NPC", line) == 1,
+            CustomAvatarIndex: 0,
+            AlwaysShowsName: Number(row, 5, "PersonalStore_NPC", line) != 0);
     }
 
     private static int Number(string[] row, int column, string table, int line)

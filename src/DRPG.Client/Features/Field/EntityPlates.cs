@@ -3,17 +3,22 @@ using DRPG.Client.Startup;
 using DRPG.Client.Ui;
 using DRPG.Client.World;
 using DRPG.Engine.Rendering;
+using DRPG.Engine.Scenes;
+using DRPG.Shared.Formats.Map;
 using DRPG.Shared.Packets.Map;
 using DRPG.Shared.Protocol;
 
 namespace DRPG.Client.Features.Field;
+
+/// <summary>✅ Optional tamer title and guild lines drawn above the tamer's name plate (<c>0x00a11180</c> lines 135–242).</summary>
+public sealed record TamerPlateExtras(string TitlePrefix = "", string TitleSuffix = "", string GuildName = "", ushort GuildEmblem = 0);
 
 /// <summary>What the hover pass shows for the entity under the mouse: the plate's text, where and how it is drawn.</summary>
 /// <param name="X">The plate's left (<c>0x00a11180</c> x).</param>
 /// <param name="Y">The plate's middle row (<c>0x00a11180</c> y): the entity's feet minus its height.</param>
 /// <param name="Icon">✅ <c>0x00a11180</c>'s 5th argument: the tamer's class or the wild's grade (the icon), 0 for none; not 0 widens
 /// the box by 14 px.</param>
-public sealed record EntityPlate(string Text, int X, int Y, int Icon, PlateStyle Style);
+public sealed record EntityPlate(string Text, int X, int Y, int Icon, PlateStyle Style, TamerPlateExtras? Extras = null);
 
 /// <summary>✅ The modes of <c>0x00a11180</c> the field uses.</summary>
 public enum PlateStyle
@@ -36,17 +41,27 @@ public sealed record LeaderBar(int X, int Y, long Hp, long MaxHp);
 /// each queued entity whose serial is <see cref="FieldState.Hovered"/> sets the plate's text and place, and after the whole queue the
 /// pass draws the plate (<c>0x00a11180</c>) and then, for the player's own leader digimon, its HP bar (<c>0x00a13e60</c>).
 /// </summary>
-public sealed class EntityPlates(UiSprites sprites, UiText text, MonsterRegenTable regen)
+public sealed class EntityPlates(UiSprites sprites, UiText text, MonsterRegenTable regen, DigimonTitleTable digimonTitles)
 {
-    /// <summary>✅ <c>0x00a159a0</c>: the plate's 7×7 pieces (<c>+0x74</c>), the HP bar (<c>+0x3c</c>), the grade and class icons.</summary>
+    /// <summary>✅ <c>0x00a159a0</c>: the plate's 7×7 pieces (<c>+0x74</c>), the HP bar (<c>+0x3c</c>), the grade, class and guild emblems.</summary>
     public const string PlateSprite = "interface\\draw_balloon.spr", BarSprite = "gui\\dr2_sub_007_014.spr",
-        GradeSprite = "interface\\draw_Monster_class.spr", ClassSprite = "interface\\draw_tamer_class.spr";
+        GradeSprite = "interface\\draw_Monster_class.spr", ClassSprite = "interface\\draw_tamer_class.spr",
+        GuildEmblemSprite = "interface\\draw_guild_emblem_S.spr", GuildEmblem2Sprite = "interface\\draw_guild_emblem2_S.spr";
 
     /// <summary>✅ <c>0x00a166b0</c>: the pass's text colours (COLORREF): <c>+0x282c</c> white, <c>+0x2830</c> yellow for a wild.</summary>
     public const uint PlainColor = 0xFFFFFF, WildColor = 0xFFFF;
 
-    /// <summary>✅ <c>0x00a11b8a</c>: a tamer's name with its class icon is green.</summary>
-    public const uint TamerColor = 0xFF00;
+    /// <summary>✅ <c>0x00a11b8a</c> / <c>0x00a11be3</c> / <c>0x00a10e10</c>: tamer green, guild cyan, speech bubble light yellow.</summary>
+    public const uint TamerColor = 0xFF00, GuildColor = 0x99FFFF, BubbleColor = 0xCCFFFF;
+
+    private const int BubbleWrapWidth = 0x78, BubbleMinWrappedPieces = 0x11, BubbleLift = 0x1e, BubbleTextOffsetY = 0x18;
+
+    /// <summary>✅ <c>0x00a11180</c> line 227: guild emblems ≥ 1001 use <see cref="GuildEmblem2Sprite"/> at frame <c>emblem − 1001</c>.</summary>
+    private const int SecondEmblemSheetStart = 0x3e9;
+
+    /// <summary>✅ <c>0x00a09200</c> line 19: title <c>0x276a</c> sits 0x52 px lower and fades in/out over frames 0..5 and 55..60.</summary>
+    private const int LowFadeTitleId = 0x276a;
+    private const ulong DigimonTitleFrameMs = 96;
 
     /// <summary>✅ <c>0x00a0db86</c>: NPCs whose name is never shown (vtable <c>+0x20</c> = 0x2b, 0x49).</summary>
     public static bool HidesName(int npcId) => npcId is 0x2b or 0x49;
@@ -115,14 +130,171 @@ public sealed class EntityPlates(UiSprites sprites, UiText text, MonsterRegenTab
         return new LeaderBar(partner.WorldX - cameraX - width / 2, partner.WorldY - cameraY + BarDrop, leader.Hp, leader.MaxHp);
     }
 
-    /// <summary>✅ <c>0x00a10aae</c>: after the queue, the plate, then the leader's bar.</summary>
+    /// <summary>✅ <c>0x00a10aae</c>: speech bubbles (<c>0x00a10e10</c>), then hover plate, digimon title effect and leader bar.</summary>
     public void Draw(IRenderer renderer, FieldState state, CharacterDataPacket character, int cameraX, int cameraY, SpriteOptions options,
-        int language)
+        int language, ulong nowMs = 0)
     {
+        if (state.TamerBubble.Active)
+        {
+            var tamer = state.Party.Tamer;
+            int height = character.TamerId == TallTamer ? TallTamerHeight : TamerHeight;
+            DrawSpeechBubble(renderer, options, state.TamerBubble.Text, character.Name, (byte)character.TamerClass,
+                tamer.WorldX - cameraX, tamer.WorldY - cameraY - height - BubbleLift);
+        }
         if (PlateOf(renderer, state, character, cameraX, cameraY, language) is { } plate)
             DrawPlate(renderer, options, plate);
+        DrawLeaderTitle(renderer, state, character, cameraX, cameraY, options, nowMs);
         if (BarOf(state, character, cameraX, cameraY) is { } bar)
             DrawBar(renderer, bar);
+    }
+
+    /// <summary>
+    /// ✅ <c>0x00a10e10</c>: chat speech bubble above a tamer: 7×7 <see cref="PlateSprite"/> pieces mixed at 16/32,
+    /// class icon + green <c>[name]</c> header, and light-yellow (<c>0xCCFFFF</c>) word-wrapped message (120 px wide).
+    /// </summary>
+    public void DrawSpeechBubble(IRenderer renderer, SpriteOptions options, string message, string tamerName, byte tamerClass,
+        int anchorX, int anchorY)
+    {
+        if (string.IsNullOrEmpty(message))
+            return;
+        var header = $"[{tamerName}]";
+        int msgWidth = text.Measure(renderer, message).Width;
+        int nameWidth = text.Measure(renderer, header).Width + (tamerClass == 0 ? Piece : IconRoom);
+        int maxWidth = Math.Max(nameWidth, msgWidth);
+        int extraRows = maxWidth / BubbleWrapWidth;
+        int pieces = extraRows == 0
+            ? (maxWidth + 4) / Piece
+            : (nameWidth > BubbleWrapWidth - 1 ? nameWidth / Piece : BubbleMinWrappedPieces);
+        int middleRows = extraRows * 2 + 4;
+        int top = anchorY - extraRows * Piece - Piece;
+        var box = sprites.Load(PlateSprite);
+
+        DrawPiece(renderer, options, box, 1, anchorX, top, Piece);
+        for (int i = 1; i <= pieces; i++)
+            DrawPiece(renderer, options, box, 0, anchorX + i * Piece, top, Piece);
+        DrawPiece(renderer, options, box, 2, anchorX + (pieces + 1) * Piece, top, Piece);
+
+        for (int row = 0; row < middleRows; row++)
+            for (int i = 0; i < pieces + 2; i++)
+                DrawPiece(renderer, options, box, 0, anchorX + i * Piece, top + (row + 1) * Piece, Piece);
+
+        int bottom = top + (middleRows + 1) * Piece;
+        DrawPiece(renderer, options, box, 3, anchorX, bottom, Piece);
+        for (int i = 1; i <= pieces; i++)
+            DrawPiece(renderer, options, box, 0, anchorX + i * Piece, bottom, Piece);
+        DrawPiece(renderer, options, box, 4, anchorX + (pieces + 1) * Piece, bottom, WideCorner);
+
+        int headerX = anchorX + TextLeft;
+        if (tamerClass != 0)
+        {
+            Frame(renderer, sprites.Load(ClassSprite), tamerClass - 1, headerX, top + 6);
+            text.Draw(renderer, header, headerX + IconRoom, top + 8, TamerColor, shadow: false);
+        }
+        else
+        {
+            text.Draw(renderer, header, headerX, top + 8, TamerColor, shadow: false);
+        }
+
+        int lineY = top + BubbleTextOffsetY;
+        int lineStep = Math.Max(14, text.Measure(renderer, "A").Height);
+        foreach (var line in WrapLines(renderer, message, BubbleWrapWidth))
+        {
+            text.Draw(renderer, line, headerX, lineY, BubbleColor, shadow: false);
+            lineY += lineStep;
+        }
+    }
+
+    private List<string> WrapLines(IRenderer renderer, string message, int maxWidth)
+    {
+        var result = new List<string>();
+        int start = 0;
+        while (start < message.Length)
+        {
+            int end = start;
+            int lastSpace = -1;
+            while (end < message.Length)
+            {
+                if (message[end] == ' ')
+                    lastSpace = end;
+                int nextWidth = text.Measure(renderer, message[start..(end + 1)]).Width;
+                if (nextWidth > maxWidth && end > start)
+                    break;
+                end++;
+            }
+            if (end < message.Length && lastSpace > start)
+            {
+                result.Add(message[start..lastSpace]);
+                start = lastSpace + 1;
+            }
+            else
+            {
+                result.Add(message[start..end]);
+                start = end;
+            }
+        }
+        return result;
+    }
+
+    /// <summary>
+    /// ✅ <c>0x00a09580</c> / <c>0x00a09200</c>: when the player's leader digimon is hovered and has an equipped
+    /// <see cref="DigimonStatus.TitleId"/>, draws its title sprite from <c>gui\</c> centered above the digimon's name height.
+    /// </summary>
+    public void DrawLeaderTitle(IRenderer renderer, FieldState state, CharacterDataPacket character, int cameraX, int cameraY,
+        SpriteOptions options, ulong nowMs)
+    {
+        var party = state.Party;
+        var leader = character.Party[0];
+        if (digimonTitles is null || party.Partner is not { } partner || leader.IsEmpty || leader.TitleId == 0
+            || state.Hovered != party.PartnerSerial)
+            return;
+        if (digimonTitles.Find((int)leader.TitleId) is not { SpriteFile.Length: > 0 } info)
+            return;
+        var frames = sprites.Load($"gui\\{info.SpriteFile}");
+        if (frames.Length == 0)
+            return;
+        int frameIndex = info.FixedFrame >= 0 && info.FixedFrame < frames.Length
+            ? info.FixedFrame
+            : (int)(nowMs / DigimonTitleFrameMs % (ulong)frames.Length);
+        var frame = frames[frameIndex];
+        int drawX = partner.WorldX - cameraX - frame.Width / 2;
+        int drawY = partner.WorldY - cameraY - SpeciesTables.NameHeight(leader.SpeciesId, leader.Stage) - frame.Height
+            + (info.Id == LowFadeTitleId ? 0x52 : -7);
+        if (info.Id == LowFadeTitleId && (frameIndex <= 5 || frameIndex >= 55))
+        {
+            int alpha = (frameIndex <= 5 ? frameIndex : Math.Max(0, 60 - frameIndex)) * 6;
+            options.DrawBlended(renderer, frame, drawX, drawY, Math.Clamp(alpha, 0, IRenderer.OpaqueAlpha));
+        }
+        else
+        {
+            renderer.Draw(frame, drawX, drawY);
+        }
+    }
+
+    /// <summary>✅ <c>0x00b38da0</c>: maps where personal-store NPCs (<c>NpcInfo+0x70 != 0</c>) always show their name plate.</summary>
+    public static bool ShowsAlwaysNames(int mapId) => mapId is 0x58 or (>= 0x78 and <= 0x7b);
+
+    /// <summary>
+    /// ✅ <c>0x00b37b00</c> (called by <c>0x00b4b550</c> line 111 after <c>0x00a0d340</c>): on maps where
+    /// <see cref="ShowsAlwaysNames"/> holds, every visible NPC whose table row has <see cref="NpcDefinition.AlwaysShowsName"/> draws
+    /// its <c>[name]</c> plate in mode 3 (same plain style as mode 1).
+    /// </summary>
+    public void DrawAlwaysNames(IRenderer renderer, FieldState state, NpcTable npcs, int cameraX, int cameraY, SpriteOptions options)
+    {
+        if (!ShowsAlwaysNames(state.Area.MapId))
+            return;
+        foreach (var npc in state.Area.Npcs.All)
+        {
+            if (npcs.Find(npc.NpcId) is not { AlwaysShowsName: true })
+                continue;
+            int cellX = npc.Cell.X * MapFile.CellWidth - cameraX;
+            int cellY = npc.Cell.Y * MapFile.CellHeight - cameraY;
+            if (cellX - 2 <= 0 || cellY - 2 <= 0 || cellX >= IRenderer.FrameWidth || cellY >= IRenderer.FrameHeight)
+                continue;
+            var label = $"[{npc.Name}]";
+            int width = text.Measure(renderer, label).Width;
+            DrawPlate(renderer, options, new EntityPlate(label, npc.WorldX - cameraX - width / 2 - PlateShift,
+                npc.WorldY - cameraY - NpcHeight, 0, PlateStyle.Plain));
+        }
     }
 
     /// <summary>
@@ -161,6 +333,8 @@ public sealed class EntityPlates(UiSprites sprites, UiText text, MonsterRegenTab
         switch (plate.Style)
         {
             case PlateStyle.Tamer:
+                if (plate.Extras is { } extras)
+                    DrawTamerExtras(renderer, options, x, y, width - (plate.Icon != 0 ? IconRoom : 0), extras);
                 if (plate.Icon != 0)
                     Frame(renderer, sprites.Load(ClassSprite), plate.Icon - 1, x + TextLeft, y - 1);
                 textX = x + IconTextLeft;
@@ -176,6 +350,41 @@ public sealed class EntityPlates(UiSprites sprites, UiText text, MonsterRegenTab
     }
 
     /// <summary>
+    /// ✅ <c>0x00a11180</c> lines 135–242: draws the tamer's title line (prefix + suffix, green on <c>w_panel</c> 18 px high at
+    /// <c>y − 25</c>) and guild line (emblem + cyan name on <c>w_panel</c> 20/24 px high above the title).
+    /// </summary>
+    private void DrawTamerExtras(IRenderer renderer, SpriteOptions options, int plateX, int plateY, int nameWidth, TamerPlateExtras extras)
+    {
+        var panel = sprites.Load(Tooltips.PanelSprite);
+        int center = plateX + 12 + nameWidth / 2;
+        int titleLift = 0;
+        if (extras.TitlePrefix.Length > 0 && extras.TitleSuffix.Length > 0)
+        {
+            var title = $"{extras.TitlePrefix} {extras.TitleSuffix}";
+            int titleW = text.Measure(renderer, title).Width;
+            int boxX = Math.Max(0, center - (titleW + 4) / 2);
+            if (panel.Length > 0)
+                options.DrawRegionBlended(renderer, panel[0], boxX, plateY - 0x19, Math.Min(titleW + 4, panel[0].Width), 0x12, PlateAlpha);
+            text.Draw(renderer, title, boxX + 2, plateY - 0x14, TamerColor, shadow: false);
+            titleLift = 0x12;
+        }
+        if (extras.GuildName.Length > 0)
+        {
+            int extra = extras.GuildEmblem != 0 ? 4 : 0;
+            int boxH = 0x14 + extra;
+            int boxW = extra + 0x1a + text.Measure(renderer, extras.GuildName).Width;
+            int boxX = Math.Max(0, center - boxW / 2);
+            int boxY = (plateY - Piece) - titleLift - boxH;
+            if (panel.Length > 0)
+                options.DrawRegionBlended(renderer, panel[0], boxX, boxY, Math.Min(boxW, panel[0].Width), boxH, PlateAlpha);
+            var emblemFrames = sprites.Load(extras.GuildEmblem < SecondEmblemSheetStart ? GuildEmblemSprite : GuildEmblem2Sprite);
+            int emblemFrame = extras.GuildEmblem < SecondEmblemSheetStart ? extras.GuildEmblem : extras.GuildEmblem - SecondEmblemSheetStart;
+            Frame(renderer, emblemFrames, emblemFrame, boxX + 5, boxY + 3);
+            text.Draw(renderer, extras.GuildName, boxX + 5 + 0x10 + extra, boxY + (extras.GuildEmblem != 0 ? 7 : 5), GuildColor, shadow: false);
+        }
+    }
+
+    /// <summary>
     /// ✅ <c>0x00a13e60</c> with one row: frame 0 of <see cref="BarSprite"/> at (x, y), then frame 1 at (x, y + 1) cut to
     /// <c>(int)((w − 1) · pct / 100 + 1)</c> with <c>pct</c> = <c>0x00b31c00</c>(HP, max).
     /// </summary>
@@ -186,6 +395,37 @@ public sealed class EntityPlates(UiSprites sprites, UiText text, MonsterRegenTab
             return;
         renderer.Draw(frames[0], bar.X, bar.Y);
         renderer.DrawPart(frames[1], bar.X, bar.Y + 1, 0, Math.Clamp(FillWidth(frames[0].Width, bar.Hp, bar.MaxHp), 0, frames[1].Width));
+    }
+
+    /// <summary>
+    /// ✅ <c>0x00a0fd4b</c>…<c>0x00a0fddb</c>: <c>[DAT_011584ec]+0x25c</c> (1..7) from the hovered digimon's level minus the leader's.
+    /// </summary>
+    public static CursorKind AttackCursor(int targetLevel, int leaderLevel) => (targetLevel - leaderLevel) switch
+    {
+        >= 10 => CursorKind.Attack1,
+        >= 7 => CursorKind.Attack2,
+        >= 4 => CursorKind.Attack3,
+        >= -3 => CursorKind.Attack4,
+        >= -6 => CursorKind.Attack5,
+        >= -9 => CursorKind.Attack6,
+        _ => CursorKind.Attack7,
+    };
+
+    /// <summary>
+    /// ✅ <c>0x00a0d340</c> (<c>0x00a0fd21</c>): the cursor set when the mouse hovers a digimon (wild or partner) in the field;
+    /// <see cref="CursorKind.Normal"/> for tamers, NPCs or empty ground.
+    /// </summary>
+    public static CursorKind HoverCursor(FieldState state, CharacterDataPacket character)
+    {
+        var hovered = state.Hovered;
+        if (hovered == default)
+            return CursorKind.Normal;
+        var leader = character.Party[0];
+        if (state.Party.Partner is not null && hovered == state.Party.PartnerSerial && !leader.IsEmpty)
+            return AttackCursor(leader.Level, leader.Level);
+        if (state.Area.Wilds.Find(hovered) is { } wild)
+            return leader.IsEmpty ? CursorKind.Attack4 : AttackCursor(wild.Level, leader.Level);
+        return CursorKind.Normal;
     }
 
     /// <summary>✅ <c>0x00a13ebe</c>: <c>(int)((float)(w − 1) · pct / 100 + 1)</c>.</summary>

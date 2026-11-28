@@ -82,6 +82,7 @@ internal sealed class FakeInstall : IDisposable
             ("gui\\dr2_in_000_000.spr", Sprite(800, 600)),
             ("interface\\cursor_normal.spr", Sprite(36, 36)),
             ("interface\\cursor_click.spr", Sprite(36, 36)),
+            ("interface\\cursor_select.spr", Sprite(36, 36, 14)),
             ("interface\\cursor_door.spr", Sprite(36, 36)),
             // world selection
             ("gui\\dr2_in_002_005_eng.spr", Sprite(800, 600)),
@@ -96,6 +97,9 @@ internal sealed class FakeInstall : IDisposable
             ("gui\\dr2_in_002_008.spr", Sprite(147, 31, 2)),
             ("gui\\dr2_in_002_010.spr", Sprite(255, 256, 2)),
             ("gui\\dr2_in_000_003.spr", Sprite(14, 14, 9)),
+            ("gui\\dr2_in_000_004.spr", Sprite(12, 12, 3)),
+            ("gui\\dr2_in_000_005.spr", Sprite(12, 12, 3)),
+            ("interface\\w_main_chat_wheel.spr", Sprite(16, 4, 3)),
             // character selection
             ("gui\\dr2_ch_000_000_eng.spr", Sprite(800, 600)),
             ("gui\\dr2_ch_000_001.spr", Sprite(355, 230, 2)),
@@ -158,6 +162,13 @@ internal sealed class FakeInstall : IDisposable
             ("gui\\dr2_sub_001_003_eng.spr", Sprite(90, 30, 3)),
             ("gui\\dr2_sub_001_004_eng.spr", Sprite(90, 30, 3)),
             ("gui\\dr2_sub_001_005_eng.spr", Sprite(90, 30, 4)),
+            // EXP bonus, bell and quest notice panels
+            ("sprite\\exp_bonus.spr", Sprite(80, 22, 81)),
+            ("sprite\\exp_bonus_hot.spr", Sprite(80, 22, 81)),
+            ("gui\\remainingtime_notification_icon.spr", Sprite(16, 16, 2)),
+            ("gui\\questnoticeui.spr", Sprite(220, 59, 2)),
+            ("sprite\\questnoticeicon.spr", Sprite(32, 32, 5)),
+            ("gui\\win052_1_go.spr", Sprite(46, 18, 3)),
             // portraits: tamer 1 has its own, the fallback icon_065 stands in for the others
             ("sprite\\icon_001.spr", Sprite(41, 41, 2)),
             ("sprite\\icon_065.spr", Sprite(65, 65, 2)),
@@ -265,7 +276,7 @@ internal sealed class FakeInstall : IDisposable
     /// A fully transparent <c>.spr</c> of <paramref name="frames"/> frames of the given size (layout of SpriteTests); with
     /// <paramref name="layers"/> it also has the shadow and the edge layers, transparent too.
     /// </summary>
-    private static byte[] Sprite(int width, int height, int frames = 1, bool layers = false)
+    internal static byte[] Sprite(int width, int height, int frames = 1, bool layers = false)
     {
         var words = new List<ushort>();
         var offsets = new List<uint>();
@@ -375,10 +386,11 @@ internal sealed class SceneFixture : IDisposable
     private WindowManager? _windows;
 
     /// <summary>A bar of the field with its tooltips, drawing into <see cref="Renderer"/>.</summary>
-    public FieldHud Hud()
+    public FieldHud Hud(DRPG.Client.Features.Chat.ChatLog? chat = null)
     {
         var ui = new UiSprites(Game);
-        return new(Game, ui, Windows, new Tooltips(ui.Load(Tooltips.PanelSprite), new MessageBox(ui.Load("gui\\dr2_in_000_003.spr"), Game.Text), Game.Text));
+        return new(Game, ui, Windows, new Tooltips(ui.Load(Tooltips.PanelSprite), new MessageBox(ui.Load("gui\\dr2_in_000_003.spr"), Game.Text), Game.Text),
+            chat ?? new DRPG.Client.Features.Chat.ChatLog());
     }
 
     /// <summary>The effects the scenes play, by the frames of audio they were decoded from (all test sounds are 0.01 s of silence).</summary>

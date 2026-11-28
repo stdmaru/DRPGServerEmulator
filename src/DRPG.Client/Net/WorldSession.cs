@@ -61,8 +61,11 @@ public sealed class WorldSession(ClientSettings settings, GameCommandLine comman
     /// <summary>✅ <c>0x03</c>: the bags.</summary>
     public InventoryDataPacket? Inventory { get; private set; }
 
-    /// <summary>✅ The seed of the <c>0x0E</c> of the map connection: the key of the <c>0xE6</c> event comes from it (not used yet).</summary>
+    /// <summary>✅ The seed of the <c>0x0E</c> of the map connection: the key of the <c>0xE6</c> event comes from it.</summary>
     public byte[]? MapSeed { get; private set; }
+
+    /// <summary>✅ S2C <c>0xE6</c> (<c>0x00ac0093</c> → <c>0x00aef8b0</c>): active EXP bonus event, if any.</summary>
+    public ExpEventState? ExpEvent { get; private set; }
 
     /// <summary>Packets received and ignored, by opcode (for tests and the log).</summary>
     public Dictionary<ushort, int> IgnoredCounts { get; } = [];
@@ -118,6 +121,20 @@ public sealed class WorldSession(ClientSettings settings, GameCommandLine comman
     {
         if (Step == WorldStep.InWorld && _map is not null)
             _map.Send(new MoveCharacterRequest(x, y));
+    }
+
+    /// <summary>✅ <c>0x00ae9210</c>: sends <c>0x61</c> to start a PvE battle with a wild digimon group.</summary>
+    public void SendBattleStart(Serial wild)
+    {
+        if (Step == WorldStep.InWorld && _map is not null)
+            _map.Send(new StartBattleRequest(wild));
+    }
+
+    /// <summary>✅ <c>0x00ad7990</c> case 0: sends <c>C2S 0x21</c> normal chat message.</summary>
+    public void SendChatNormal(string message)
+    {
+        if (Step == WorldStep.InWorld && _map is not null && Character is not null)
+            _map.Send(new SendChatNormalRequest(Character.Name, message));
     }
 
     /// <summary>
@@ -205,6 +222,9 @@ public sealed class WorldSession(ClientSettings settings, GameCommandLine comman
                 break;
             case InventoryDataPacket inventory:
                 Inventory = inventory;
+                break;
+            case ExpEventRawPacket expEvent:
+                ExpEvent = ExpEventState.Apply(ExpEvent, expEvent.Data, MapSeed ?? ReadOnlySpan<byte>.Empty);
                 break;
             case MapPing:
                 map.Send(new Shared.Packets.Channel.KeepAliveRequest());        // ✅ answered at once in the capture

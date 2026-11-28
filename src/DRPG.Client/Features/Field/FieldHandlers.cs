@@ -46,6 +46,8 @@ public sealed class FieldHandlers(FieldState state, FieldActions actions, NpcTab
         if (packet.State == WildLeavingState)
         {
             area.Wilds.Remove(packet.Serial);
+            if (state.TargetWild == packet.Serial)
+                state.ClearTargetWild();
             return;
         }
 

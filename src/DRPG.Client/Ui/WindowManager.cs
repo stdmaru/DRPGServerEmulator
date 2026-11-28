@@ -94,9 +94,19 @@ public sealed class WindowManager(SoundBank sounds)
         {
             if (!window.Visible || (Locked && window.Id != ExitWindow))
                 continue;
+            if (!mouse.Down)
+                window.EndDrag();                                      // ✅ 0x00b641b0: button up clears +0xc
+            else if (window.Dragging)
+                window.DragTo(mouse.X, mouse.Y);                       // ✅ 0x00b62710: move and clamp before drawing
             if (window.Contains(mouse.X, mouse.Y))
                 mouse.Hot = window;                                    // ✅ 0x00b641b0: the window under the mouse is the hot control
             window.Frame(renderer, mouse, nowMs);
+        }
+        if (mouse.Pressed && mouse.Hot is GameWindow { Movable: true } pressed)
+        {
+            pressed.BeginDrag(mouse.X, mouse.Y);                       // ✅ 0x00b62700: background click starts drag
+            _windows.Remove(pressed);
+            _windows.Add(pressed);
         }
     }
 
