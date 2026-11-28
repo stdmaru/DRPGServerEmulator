@@ -63,10 +63,10 @@ public sealed class CursorView(SpriteStore sprites)
         switch (e)
         {
             case MouseMoveEvent m:
-                (_x, _y) = (m.WorldX ?? m.X, m.WorldY ?? m.Y);
+                (_x, _y) = (m.NativeX ?? m.X, m.NativeY ?? m.Y);
                 break;
             case MouseButtonEvent b:
-                (_x, _y, _down) = (b.WorldX ?? b.X, b.WorldY ?? b.Y, b.Down);
+                (_x, _y, _down) = (b.NativeX ?? b.X, b.NativeY ?? b.Y, b.Down);
                 break;
             case MouseLeaveEvent:
                 (_x, _y) = (-1, -1);
@@ -77,8 +77,8 @@ public sealed class CursorView(SpriteStore sprites)
     /// <summary>Last thing drawn in a frame, so it stays on top at native 1× scale. Nothing while outside the presentation area.</summary>
     public void Draw(IRenderer r, ulong nowMs, CursorKind kind = CursorKind.Normal)
     {
-        var viewport = r.WorldViewport;
-        if (_x < 0 || _y < 0 || _x >= viewport.Width || _y >= viewport.Height)
+        var presentation = r.Presentation;
+        if (_x < 0 || _y < 0 || _x >= presentation.AreaWidth || _y >= presentation.AreaHeight)
             return;
         ITexture texture;
         if (kind == CursorKind.Portal && (_door ??= sprites.Load("interface\\cursor_door.spr")) is { Length: > 0 } door)
@@ -95,7 +95,7 @@ public sealed class CursorView(SpriteStore sprites)
         {
             texture = _down ? _click : _normal[(int)(nowMs / NormalFrameMs % (ulong)_normal.Length)];
         }
-        r.BeginWorld();
+        r.BeginNative();
         r.Draw(texture, _x, _y);
         r.BeginUi();
     }

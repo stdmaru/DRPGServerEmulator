@@ -392,6 +392,7 @@ public sealed class GameScene(GameContext game, Random random) : IScene
         _view.Draw(renderer, map, state, game.SpriteOptions);
         var character = session.Character!;
         var (cameraX, cameraY) = map.Camera(state.Party.Tamer.WorldX, state.Party.Tamer.WorldY, renderer.WorldViewport);
+        renderer.BeginWorldOverlay();
         _plates.Draw(renderer, state, character, cameraX, cameraY, game.SpriteOptions, game.Options.Language, nowMs);
         _plates.DrawAlwaysNames(renderer, state, Data.Npcs, cameraX, cameraY, game.SpriteOptions);
 

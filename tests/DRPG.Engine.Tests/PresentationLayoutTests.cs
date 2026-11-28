@@ -20,28 +20,39 @@ public sealed class PresentationLayoutTests
         var layout = PresentationLayout.For(outW, outH);
 
         Assert.Equal((areaX, areaY, areaW, areaH), (layout.AreaX, layout.AreaY, layout.AreaWidth, layout.AreaHeight));
-        Assert.Equal(new Viewport(areaW, areaH), layout.WorldViewport);
+        Assert.Equal(uiScale, layout.WorldScale, precision: 5);
+        Assert.Equal(new Viewport(logicalW, logicalH), layout.WorldViewport);
         Assert.Equal(uiScale, layout.UiScale, precision: 5);
         Assert.Equal((logicalW, logicalH), (layout.LogicalUiWidth, layout.LogicalUiHeight));
         Assert.Equal((areaX, areaY, areaW, areaH), layout.AreaClipRect());
     }
 
     [Fact]
-    public void Fixed_ui_scale_options_apply_and_clamp_so_logical_area_is_at_least_800x600()
+    public void Fixed_ui_scale_options_apply_to_both_ui_and_world_and_clamp_to_at_least_800x600()
     {
-        // 1920×1080 at 1.25× gives 1536×864
-        var scale125 = PresentationLayout.For(1920, 1080, worldScale: 1, new UiScaleMode(1.25));
+        // 1920×1080 at 1× gives 1920×1080 for both UI and world
+        var scale1 = PresentationLayout.For(1920, 1080, UiScaleMode.One);
+        Assert.Equal(1.0, scale1.UiScale);
+        Assert.Equal(1.0, scale1.WorldScale);
+        Assert.Equal(new Viewport(1920, 1080), scale1.WorldViewport);
+
+        // 1920×1080 at 1.25× gives 1536×864 for both UI and world
+        var scale125 = PresentationLayout.For(1920, 1080, new UiScaleMode(1.25));
         Assert.Equal(1.25, scale125.UiScale, precision: 5);
+        Assert.Equal(1.25, scale125.WorldScale, precision: 5);
         Assert.Equal((1536, 864), (scale125.LogicalUiWidth, scale125.LogicalUiHeight));
+        Assert.Equal(new Viewport(1536, 864), scale125.WorldViewport);
 
         // 1920×1080 at 2× would be 960×540 (< 600), so it clamps to maxFit = 1.8× (1067×600)
-        var scale2In1080p = PresentationLayout.For(1920, 1080, worldScale: 1, UiScaleMode.Two);
+        var scale2In1080p = PresentationLayout.For(1920, 1080, UiScaleMode.Two);
         Assert.Equal(1.8, scale2In1080p.UiScale, precision: 5);
+        Assert.Equal(1.8, scale2In1080p.WorldScale, precision: 5);
         Assert.Equal((1067, 600), (scale2In1080p.LogicalUiWidth, scale2In1080p.LogicalUiHeight));
 
         // 3840×2160 at 2× gives 1920×1080 (>= 800×600)
-        var scale2In4k = PresentationLayout.For(3840, 2160, worldScale: 1, UiScaleMode.Two);
+        var scale2In4k = PresentationLayout.For(3840, 2160, UiScaleMode.Two);
         Assert.Equal(2.0, scale2In4k.UiScale);
+        Assert.Equal(2.0, scale2In4k.WorldScale);
         Assert.Equal((1920, 1080), (scale2In4k.LogicalUiWidth, scale2In4k.LogicalUiHeight));
     }
 

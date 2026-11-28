@@ -15,7 +15,7 @@ public readonly record struct PresentationLayout(
     int AreaY,
     int AreaWidth,
     int AreaHeight,
-    int WorldScale,
+    double WorldScale,
     Viewport WorldViewport,
     double UiScale,
     int LogicalUiWidth,
@@ -33,21 +33,17 @@ public readonly record struct PresentationLayout(
 
     /// <summary>
     /// Computes the presentation layout for an output of <paramref name="outputWidth"/> × <paramref name="outputHeight"/>.
-    /// Applies aspect-ratio clamping (4:3 to 2.39), integer world scale, and fractional (<see cref="UiScaleMode.Auto"/>)
-    /// or integer (1/2/3) UI scaling.
+    /// Applies aspect-ratio clamping (4:3 to 2.39) and a single unified scale factor for both UI and world zoom.
     /// </summary>
-    public static PresentationLayout For(int outputWidth, int outputHeight, int worldScale = 1) =>
-        For(outputWidth, outputHeight, worldScale, UiScaleMode.Auto);
-
-    public static PresentationLayout For(int outputWidth, int outputHeight, int worldScale, UiScaleMode uiScaleMode)
+    public static PresentationLayout For(int outputWidth, int outputHeight, UiScaleMode? scaleMode = null)
     {
+        var mode = scaleMode ?? UiScaleMode.Auto;
         if (outputWidth <= 0 || outputHeight <= 0)
         {
-            return new PresentationLayout(0, 0, 0, 0, 0, 0, Math.Max(1, worldScale),
+            return new PresentationLayout(0, 0, 0, 0, 0, 0, 1.0,
                 Viewport.Original, 1.0, OriginalScreen.Width, OriginalScreen.Height, 0, 0);
         }
 
-        int scale = Math.Max(1, worldScale);
         int areaW, areaH;
         if (outputWidth * 3 < outputHeight * 4)
         {
@@ -69,21 +65,21 @@ public readonly record struct PresentationLayout(
 
         int areaX = (outputWidth - areaW) / 2;
         int areaY = (outputHeight - areaH) / 2;
-        var viewport = new Viewport(Math.Max(1, areaW / scale), Math.Max(1, areaH / scale));
 
-        double uiScale = ResolveUiScale(areaW, areaH, uiScaleMode);
-        int logicalUiW = Math.Max(OriginalScreen.Width, (int)Math.Round(areaW / uiScale, MidpointRounding.AwayFromZero));
-        int logicalUiH = Math.Max(OriginalScreen.Height, (int)Math.Round(areaH / uiScale, MidpointRounding.AwayFromZero));
+        double scale = ResolveScale(areaW, areaH, mode);
+        int logicalW = Math.Max(OriginalScreen.Width, (int)Math.Round(areaW / scale, MidpointRounding.AwayFromZero));
+        int logicalH = Math.Max(OriginalScreen.Height, (int)Math.Round(areaH / scale, MidpointRounding.AwayFromZero));
+        var viewport = new Viewport(logicalW, logicalH);
 
         return new PresentationLayout(
             outputWidth, outputHeight,
             areaX, areaY, areaW, areaH,
             scale, viewport,
-            uiScale, logicalUiW, logicalUiH,
+            scale, logicalW, logicalH,
             areaX, areaY);
     }
 
-    private static double ResolveUiScale(int areaWidth, int areaHeight, UiScaleMode mode)
+    private static double ResolveScale(int areaWidth, int areaHeight, UiScaleMode mode)
     {
         double maxFit = Math.Min((double)areaWidth / OriginalScreen.Width, (double)areaHeight / OriginalScreen.Height);
         if (mode.FixedScale is { } requested)
@@ -121,7 +117,12 @@ public readonly record struct PresentationLayout(
 
     /// <summary>Converts an output pixel to a coordinate inside the world <see cref="WorldViewport"/>.</summary>
     public (int X, int Y) ToWorld(float outputX, float outputY) =>
-        ((int)MathF.Floor((outputX - AreaX) / WorldScale), (int)MathF.Floor((outputY - AreaY) / WorldScale));
+        ((int)Math.Ceiling((outputX - AreaX + 0.5) / WorldScale) - 1,
+         (int)Math.Ceiling((outputY - AreaY + 0.5) / WorldScale) - 1);
+
+    /// <summary>Converts an output pixel to a native 1× coordinate inside the presentation area (for the cursor).</summary>
+    public (int X, int Y) ToNative(float outputX, float outputY) =>
+        ((int)MathF.Floor(outputX - AreaX), (int)MathF.Floor(outputY - AreaY));
 
     /// <summary>
     /// Converts an output pixel to a coordinate inside the logical UI area: exact inverse of <see cref="ToPhysicalUiRect"/>,

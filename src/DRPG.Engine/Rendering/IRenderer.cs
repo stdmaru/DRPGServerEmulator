@@ -42,14 +42,26 @@ public interface IRenderer : IDisposable
     /// <summary>
     /// Uploads an HD or physically rasterized texture whose GPU dimensions (<paramref name="pixelWidth"/> × <paramref name="pixelHeight"/>)
     /// differ from its logical size (<paramref name="logicalWidth"/> × <paramref name="logicalHeight"/>).
+    /// When <paramref name="exactPixels"/> is true (used for physically rasterized TTF text), the renderer blits the texture
+    /// 1:1 at its exact pixel size instead of resampling to a rounded destination box, preventing glyph blur.
     /// </summary>
-    ITexture CreateScaledTexture(int logicalWidth, int logicalHeight, int pixelWidth, int pixelHeight, ReadOnlySpan<uint> pixels, bool linearFilter = true) =>
+    ITexture CreateScaledTexture(int logicalWidth, int logicalHeight, int pixelWidth, int pixelHeight, ReadOnlySpan<uint> pixels,
+        bool linearFilter = true, bool exactPixels = false) =>
         CreateTexture(logicalWidth, logicalHeight, pixels);
 
     void BeginFrame();
 
-    /// <summary>Switches drawing to the world pass (coordinates in <see cref="WorldViewport"/>, integer scale).</summary>
+    /// <summary>Switches drawing to the world pass (coordinates in <see cref="WorldViewport"/>, zoomed by <c>WorldScale</c>).</summary>
     void BeginWorld() { }
+
+    /// <summary>
+    /// Flushes the world render target and switches to direct backbuffer drawing in <see cref="WorldViewport"/> coordinates
+    /// (zoomed by <c>WorldScale</c>), so world overlays such as name plates and speech bubbles get crisp physical TTF text.
+    /// </summary>
+    void BeginWorldOverlay() { }
+
+    /// <summary>Switches drawing to native 1× coordinates inside the presentation area (used by the cursor).</summary>
+    void BeginNative() { }
 
     /// <summary>Switches drawing to the UI pass (coordinates in the logical UI space, unshifted).</summary>
     void BeginUi() => BeginUi(UiGroup.TopLeft);

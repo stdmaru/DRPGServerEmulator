@@ -17,7 +17,7 @@ public sealed class WidescreenWorldTests : IDisposable
     public void Camera_expands_view_for_1920x1080_and_clamps_to_map_edges()
     {
         var pack = Pack(BuildTile("g.til"));
-        var renderer = new FakeRenderer { Presentation = PresentationLayout.For(1920, 1080) };
+        var renderer = new FakeRenderer { Presentation = PresentationLayout.For(1920, 1080, UiScaleMode.One) };
         var viewport = renderer.Presentation.WorldViewport;
         var map = SyntheticMap(width: 60, height: 60, tileName: "g.til"); // 3840×1920 px
         using var field = new FieldMap(map, pack, renderer, _ => { });
@@ -34,7 +34,7 @@ public sealed class WidescreenWorldTests : IDisposable
     public void Camera_centers_a_map_smaller_than_the_viewport()
     {
         var pack = Pack(BuildTile("g.til"));
-        var renderer = new FakeRenderer { Presentation = PresentationLayout.For(1920, 1080) };
+        var renderer = new FakeRenderer { Presentation = PresentationLayout.For(1920, 1080, UiScaleMode.One) };
         var viewport = renderer.Presentation.WorldViewport;
         var map = SyntheticMap(width: 20, height: 20, tileName: "g.til"); // 1280×640 px
         using var field = new FieldMap(map, pack, renderer, _ => { });
@@ -54,7 +54,7 @@ public sealed class WidescreenWorldTests : IDisposable
         using var field800 = new FieldMap(map, pack, r800, _ => { });
         field800.DrawGround(r800, 0, 0);
 
-        var r1080 = new FakeRenderer { Presentation = PresentationLayout.For(1920, 1080) };
+        var r1080 = new FakeRenderer { Presentation = PresentationLayout.For(1920, 1080, UiScaleMode.One) };
         using var field1080 = new FieldMap(map, pack, r1080, _ => { });
         field1080.DrawGround(r1080, 0, 0);
 
@@ -66,7 +66,7 @@ public sealed class WidescreenWorldTests : IDisposable
     public void CellAt_returns_null_on_the_black_margin_of_a_small_map()
     {
         var pack = Pack(BuildTile("g.til"));
-        var renderer = new FakeRenderer { Presentation = PresentationLayout.For(1920, 1080) };
+        var renderer = new FakeRenderer { Presentation = PresentationLayout.For(1920, 1080, UiScaleMode.One) };
         var viewport = renderer.Presentation.WorldViewport;
         using var fixture = new FieldFixture(FieldFixture.Open(20, 20), new Cell(5, 5)); // 1280×640, centered at (320, 220)
         using var field = new FieldMap(fixture.Area.Map, pack, renderer, _ => { });

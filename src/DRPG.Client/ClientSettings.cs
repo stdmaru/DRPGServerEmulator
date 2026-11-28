@@ -3,7 +3,7 @@ using DRPG.Engine.Rendering;
 
 namespace DRPG.Client;
 
-/// <summary>Display options from <c>[Display]</c> in <c>drpg-client.ini</c> (default: original 800×600 windowed, auto UI scale).</summary>
+/// <summary>Display options from <c>[Display]</c> in <c>drpg-client.ini</c> (default: original 800×600 windowed, auto scale).</summary>
 public sealed record DisplaySettings(int Width, int Height, bool Fullscreen, UiScaleMode UiScale)
 {
     public const int MaxDimension = 16_384;

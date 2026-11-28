@@ -79,7 +79,7 @@ public sealed unsafe class SdlTtfFont : IFont
                 return renderer.CreateTexture(w, h, pixels);
             int logicalW = Math.Max(1, (int)Math.Round(w / scale, MidpointRounding.AwayFromZero));
             int logicalH = Math.Max(1, (int)Math.Round(h / scale, MidpointRounding.AwayFromZero));
-            return renderer.CreateScaledTexture(logicalW, logicalH, w, h, pixels, linearFilter: true);
+            return renderer.CreateScaledTexture(logicalW, logicalH, w, h, pixels, linearFilter: false, exactPixels: true);
         }
         finally
         {

@@ -12,11 +12,16 @@ namespace DRPG.Engine.Rendering.Backends;
 /// </summary>
 public sealed unsafe class SdlRenderer : IRenderer
 {
-    private enum RenderPass { Ui, World }
+    private enum RenderPass { Ui, World, WorldOverlay, Native }
 
     private readonly SDL_Renderer* _renderer;
     private readonly bool _widescreen;
-    private readonly UiScaleMode _uiScaleMode;
+    private readonly UiScaleMode _scaleMode;
+
+    // Offscreen target for zoomed world rendering (exact 1× tile/entity composition, then scaled cleanly to the presentation area).
+    private SDL_Texture* _worldTarget;
+    private int _worldTargetW, _worldTargetH;
+    private bool _drawingToWorldTarget;
 
     // Layout of the frame inside the window, recomputed every frame from the real output size.
     private FrameLayout _layout = new(1, 0, 0);
@@ -25,10 +30,11 @@ public sealed unsafe class SdlRenderer : IRenderer
     private UiGroup _uiGroup = UiGroup.TopLeft;
     private int _outputWidth = IRenderer.FrameWidth, _outputHeight = IRenderer.FrameHeight;
 
-    public SdlRenderer(SDL_Window* window, string? preferredDriver = "gpu", bool widescreen = false, UiScaleMode? uiScaleMode = null)
+    public SdlRenderer(SDL_Window* window, string? preferredDriver = "gpu", bool widescreen = false,
+        UiScaleMode? uiScaleMode = null)
     {
         _widescreen = widescreen;
-        _uiScaleMode = uiScaleMode ?? UiScaleMode.Auto;
+        _scaleMode = uiScaleMode ?? UiScaleMode.Auto;
         _renderer = preferredDriver is null ? null : SDL_CreateRenderer(window, preferredDriver);
         if (_renderer == null)
             _renderer = SDL_CreateRenderer(window, (string?)null);
@@ -44,23 +50,104 @@ public sealed unsafe class SdlRenderer : IRenderer
 
     public PresentationLayout Presentation => _widescreen ? _presentation : PresentationLayout.Original;
 
-    public double CurrentScale => !_widescreen ? _layout.Scale : (_pass == RenderPass.World ? _presentation.WorldScale : _presentation.UiScale);
+    public double CurrentScale => !_widescreen
+        ? _layout.Scale
+        : _pass switch
+        {
+            RenderPass.World or RenderPass.Native => 1.0,
+            RenderPass.WorldOverlay => _presentation.WorldScale,
+            _ => _presentation.UiScale,
+        };
 
-    public void BeginWorld() => _pass = RenderPass.World;
+    public void BeginWorld()
+    {
+        _pass = RenderPass.World;
+        if (!_widescreen || _presentation.WorldScale <= 1.001)
+            return;
+        EnsureWorldTarget(_presentation.WorldViewport.Width, _presentation.WorldViewport.Height);
+        if (_worldTarget == null)
+            return;
+        SDL_SetRenderTarget(_renderer, _worldTarget);
+        SDL_SetRenderClipRect(_renderer, null);
+        SDL_SetRenderDrawColor(_renderer, 0, 0, 0, 255);
+        SDL_RenderClear(_renderer);
+        _drawingToWorldTarget = true;
+    }
+
+    public void BeginWorldOverlay()
+    {
+        FlushWorldTarget();
+        _pass = RenderPass.WorldOverlay;
+    }
+
+    public void BeginNative()
+    {
+        FlushWorldTarget();
+        _pass = RenderPass.Native;
+    }
 
     public void BeginUi() => BeginUi(UiGroup.TopLeft);
 
     public void BeginUi(UiGroup group)
     {
+        FlushWorldTarget();
         _pass = RenderPass.Ui;
         _uiGroup = group;
     }
 
+    private void EnsureWorldTarget(int width, int height)
+    {
+        if (width <= 0 || height <= 0)
+            return;
+        if (_worldTarget != null && _worldTargetW == width && _worldTargetH == height)
+            return;
+        if (_worldTarget != null)
+            SDL_DestroyTexture(_worldTarget);
+        _worldTarget = SDL_CreateTexture(_renderer, SDL_PixelFormat.SDL_PIXELFORMAT_ABGR8888,
+            SDL_TextureAccess.SDL_TEXTUREACCESS_TARGET, width, height);
+        if (_worldTarget != null)
+        {
+            SDL_SetTextureBlendMode(_worldTarget, SDL_BlendMode.SDL_BLENDMODE_NONE);
+            _worldTargetW = width;
+            _worldTargetH = height;
+        }
+    }
+
+    private void FlushWorldTarget()
+    {
+        if (!_drawingToWorldTarget)
+            return;
+        _drawingToWorldTarget = false;
+        SDL_SetRenderTarget(_renderer, null);
+        ApplyOutputClip();
+        if (_worldTarget == null)
+            return;
+        bool fractional = Math.Abs(_presentation.WorldScale - Math.Round(_presentation.WorldScale)) > 0.001;
+        SDL_SetTextureScaleMode(_worldTarget, fractional ? SDL_ScaleMode.SDL_SCALEMODE_LINEAR : SDL_ScaleMode.SDL_SCALEMODE_NEAREST);
+        var dst = new SDL_FRect
+        {
+            x = _presentation.AreaX,
+            y = _presentation.AreaY,
+            w = _presentation.AreaWidth,
+            h = _presentation.AreaHeight,
+        };
+        SDL_RenderTexture(_renderer, _worldTarget, null, &dst);
+    }
+
+    private void ApplyOutputClip()
+    {
+        var (clipX, clipY, clipW, clipH) = _widescreen
+            ? _presentation.AreaClipRect()
+            : _layout.ClipRect(_outputWidth, _outputHeight);
+        var clip = new SDL_Rect { x = clipX, y = clipY, w = clipW, h = clipH };
+        SDL_SetRenderClipRect(_renderer, &clip);
+    }
+
     public ITexture CreateTexture(int width, int height, ReadOnlySpan<uint> pixels) =>
-        CreateScaledTexture(width, height, width, height, pixels, linearFilter: false);
+        CreateScaledTexture(width, height, width, height, pixels, linearFilter: false, exactPixels: false);
 
     public ITexture CreateScaledTexture(int logicalWidth, int logicalHeight, int pixelWidth, int pixelHeight,
-        ReadOnlySpan<uint> pixels, bool linearFilter = true)
+        ReadOnlySpan<uint> pixels, bool linearFilter = true, bool exactPixels = false)
     {
         if (pixels.Length < pixelWidth * pixelHeight)
             throw new ArgumentException("not enough pixels", nameof(pixels));
@@ -74,7 +161,7 @@ public sealed unsafe class SdlRenderer : IRenderer
         if (pixelWidth > 0 && pixelHeight > 0)
             fixed (uint* p = pixels)
                 SDL_UpdateTexture(texture, null, (IntPtr)p, pixelWidth * 4);
-        return new Texture(texture, logicalWidth, logicalHeight, pixelWidth, pixelHeight, linearFilter);
+        return new Texture(texture, logicalWidth, logicalHeight, pixelWidth, pixelHeight, linearFilter, exactPixels);
     }
 
     /// <summary>
@@ -82,6 +169,8 @@ public sealed unsafe class SdlRenderer : IRenderer
     /// </summary>
     public void BeginFrame()
     {
+        _drawingToWorldTarget = false;
+        SDL_SetRenderTarget(_renderer, null);
         int width, height;
         if (SDL_GetCurrentRenderOutputSize(_renderer, &width, &height))
         {
@@ -89,7 +178,7 @@ public sealed unsafe class SdlRenderer : IRenderer
             _outputHeight = height;
             _layout = FrameLayout.For(width, height);
             if (_widescreen)
-                _presentation = PresentationLayout.For(width, height, worldScale: 1, _uiScaleMode);
+                _presentation = PresentationLayout.For(width, height, _scaleMode);
         }
         _pass = RenderPass.Ui;
         _uiGroup = UiGroup.TopLeft;
@@ -97,12 +186,7 @@ public sealed unsafe class SdlRenderer : IRenderer
         SDL_SetRenderClipRect(_renderer, null);
         SDL_SetRenderDrawColor(_renderer, 0, 0, 0, 255);
         SDL_RenderClear(_renderer);
-
-        var (clipX, clipY, clipW, clipH) = _widescreen
-            ? _presentation.AreaClipRect()
-            : _layout.ClipRect(_outputWidth, _outputHeight);
-        var clip = new SDL_Rect { x = clipX, y = clipY, w = clipW, h = clipH };
-        SDL_SetRenderClipRect(_renderer, &clip);
+        ApplyOutputClip();
     }
 
     private SDL_FRect DestinationRect(int x, int y, int width, int height)
@@ -119,12 +203,28 @@ public sealed unsafe class SdlRenderer : IRenderer
         }
         if (_pass == RenderPass.World)
         {
+            // When zoomed, we draw at exact 1× inside the offscreen world target; otherwise directly at AreaX/Y.
+            return _drawingToWorldTarget
+                ? new SDL_FRect { x = x, y = y, w = width, h = height }
+                : new SDL_FRect { x = _presentation.AreaX + x, y = _presentation.AreaY + y, w = width, h = height };
+        }
+        if (_pass == RenderPass.WorldOverlay)
+        {
+            double s = _presentation.WorldScale;
+            int x0 = _presentation.AreaX + (int)Math.Round(x * s, MidpointRounding.AwayFromZero);
+            int y0 = _presentation.AreaY + (int)Math.Round(y * s, MidpointRounding.AwayFromZero);
+            int x1 = _presentation.AreaX + (int)Math.Round((x + width) * s, MidpointRounding.AwayFromZero);
+            int y1 = _presentation.AreaY + (int)Math.Round((y + height) * s, MidpointRounding.AwayFromZero);
+            return new SDL_FRect { x = x0, y = y0, w = Math.Max(0, x1 - x0), h = Math.Max(0, y1 - y0) };
+        }
+        if (_pass == RenderPass.Native)
+        {
             return new SDL_FRect
             {
-                x = _presentation.AreaX + x * _presentation.WorldScale,
-                y = _presentation.AreaY + y * _presentation.WorldScale,
-                w = width * _presentation.WorldScale,
-                h = height * _presentation.WorldScale,
+                x = _presentation.AreaX + x,
+                y = _presentation.AreaY + y,
+                w = width,
+                h = height,
             };
         }
         var (dx, dy) = _uiGroup.Offset(_presentation);
@@ -132,12 +232,41 @@ public sealed unsafe class SdlRenderer : IRenderer
         return new SDL_FRect { x = rx, y = ry, w = rw, h = rh };
     }
 
+    private (int X, int Y) ExactOrigin(int x, int y)
+    {
+        if (!_widescreen)
+            return (_layout.OffsetX + x * _layout.Scale, _layout.OffsetY + y * _layout.Scale);
+        if (_pass == RenderPass.World)
+            return _drawingToWorldTarget ? (x, y) : (_presentation.AreaX + x, _presentation.AreaY + y);
+        if (_pass == RenderPass.WorldOverlay)
+            return (_presentation.AreaX + (int)Math.Round(x * _presentation.WorldScale, MidpointRounding.AwayFromZero),
+                    _presentation.AreaY + (int)Math.Round(y * _presentation.WorldScale, MidpointRounding.AwayFromZero));
+        if (_pass == RenderPass.Native)
+            return (_presentation.AreaX + x, _presentation.AreaY + y);
+        var (dx, dy) = _uiGroup.Offset(_presentation);
+        return (_presentation.UiOffsetX + (int)Math.Round((x + dx) * _presentation.UiScale, MidpointRounding.AwayFromZero),
+                _presentation.UiOffsetY + (int)Math.Round((y + dy) * _presentation.UiScale, MidpointRounding.AwayFromZero));
+    }
+
     private void SyncFilter(Texture t)
     {
-        // World sprites are always nearest (integer scale). HD/scaled UI textures are always linear.
-        // 1× UI textures switch to linear only under fractional UI scales, staying nearest at integer scales.
-        bool wantLinear = t.IsHighDensity || (_widescreen && _pass == RenderPass.Ui
-            && Math.Abs(_presentation.UiScale - Math.Round(_presentation.UiScale)) > 0.001);
+        // Exact-pixel TTF text is always blitted 1:1 with nearest; world sprites in target are nearest.
+        // HD UI textures are linear; 1× UI/overlay sprites switch to linear only under fractional scales.
+        bool wantLinear;
+        if (t.ExactPixels)
+        {
+            wantLinear = false;
+        }
+        else if (t.IsHighDensity)
+        {
+            wantLinear = true;
+        }
+        else
+        {
+            double activeScale = _pass == RenderPass.WorldOverlay ? _presentation.WorldScale : _presentation.UiScale;
+            wantLinear = _widescreen && (_pass is RenderPass.Ui or RenderPass.WorldOverlay)
+                && Math.Abs(activeScale - Math.Round(activeScale)) > 0.001;
+        }
         if (t.LinearFilter == wantLinear)
             return;
         t.LinearFilter = wantLinear;
@@ -150,7 +279,16 @@ public sealed unsafe class SdlRenderer : IRenderer
         if (t.Width == 0 || t.Height == 0)
             return;
         SyncFilter(t);
-        var dst = DestinationRect(x, y, t.Width, t.Height);
+        SDL_FRect dst;
+        if (t.ExactPixels)
+        {
+            var (ox, oy) = ExactOrigin(x, y);
+            dst = new SDL_FRect { x = ox, y = oy, w = t.PixelWidth, h = t.PixelHeight };
+        }
+        else
+        {
+            dst = DestinationRect(x, y, t.Width, t.Height);
+        }
         SDL_RenderTexture(_renderer, t.Handle, null, &dst);
     }
 
@@ -167,9 +305,25 @@ public sealed unsafe class SdlRenderer : IRenderer
         if (width == 0 || height == 0)
             return;
         SyncFilter(t);
-        float scaleX = (float)t.PixelWidth / t.Width;
-        float scaleY = (float)t.PixelHeight / t.Height;
-        var src = new SDL_FRect { x = sourceX * scaleX, y = sourceY * scaleY, w = width * scaleX, h = height * scaleY };
+        if (t.ExactPixels)
+        {
+            double scaleX = (double)t.PixelWidth / t.Width;
+            double scaleY = (double)t.PixelHeight / t.Height;
+            int sx = Math.Clamp((int)Math.Round(sourceX * scaleX, MidpointRounding.AwayFromZero), 0, t.PixelWidth);
+            int sy = Math.Clamp((int)Math.Round(sourceY * scaleY, MidpointRounding.AwayFromZero), 0, t.PixelHeight);
+            int sw = Math.Clamp((int)Math.Round(width * scaleX, MidpointRounding.AwayFromZero), 0, t.PixelWidth - sx);
+            int sh = Math.Clamp((int)Math.Round(height * scaleY, MidpointRounding.AwayFromZero), 0, t.PixelHeight - sy);
+            if (sw == 0 || sh == 0)
+                return;
+            var exactSrc = new SDL_FRect { x = sx, y = sy, w = sw, h = sh };
+            var (ox, oy) = ExactOrigin(x, y);
+            var exactDst = new SDL_FRect { x = ox, y = oy, w = sw, h = sh };
+            SDL_RenderTexture(_renderer, t.Handle, &exactSrc, &exactDst);
+            return;
+        }
+        float ratioX = (float)t.PixelWidth / t.Width;
+        float ratioY = (float)t.PixelHeight / t.Height;
+        var src = new SDL_FRect { x = sourceX * ratioX, y = sourceY * ratioY, w = width * ratioX, h = height * ratioY };
         var dst = DestinationRect(x, y, width, height);
         SDL_RenderTexture(_renderer, t.Handle, &src, &dst);
     }
@@ -230,7 +384,11 @@ public sealed unsafe class SdlRenderer : IRenderer
         SDL_SetRenderDrawBlendMode(_renderer, SDL_BlendMode.SDL_BLENDMODE_NONE);
     }
 
-    public void EndFrame() => SDL_RenderPresent(_renderer);
+    public void EndFrame()
+    {
+        FlushWorldTarget();
+        SDL_RenderPresent(_renderer);
+    }
 
     public uint[] Capture()
     {
@@ -270,23 +428,30 @@ public sealed unsafe class SdlRenderer : IRenderer
         }
     }
 
-    /// <summary>Window coordinates (from mouse events) to UI and world coordinates, with the layout of the last frame.</summary>
-    internal ((int X, int Y) Ui, (int X, int Y) World) MapMouse(float windowX, float windowY)
+    /// <summary>Window coordinates (from mouse events) to UI, world and native 1× coordinates, with the layout of the last frame.</summary>
+    internal ((int X, int Y) Ui, (int X, int Y) World, (int X, int Y) Native) MapMouse(float windowX, float windowY)
     {
         float px, py;
         if (!SDL_RenderCoordinatesFromWindow(_renderer, windowX, windowY, &px, &py))
-            return ((-1, -1), (-1, -1));
+            return ((-1, -1), (-1, -1), (-1, -1));
         if (!_widescreen)
         {
             var frame = _layout.ToFrame(px, py);
-            return (frame, frame);
+            return (frame, frame, frame);
         }
-        return (_presentation.ToUi(px, py), _presentation.ToWorld(px, py));
+        return (_presentation.ToUi(px, py), _presentation.ToWorld(px, py), _presentation.ToNative(px, py));
     }
 
-    public void Dispose() => SDL_DestroyRenderer(_renderer);
+    public void Dispose()
+    {
+        if (_worldTarget != null)
+            SDL_DestroyTexture(_worldTarget);
+        _worldTarget = null;
+        SDL_DestroyRenderer(_renderer);
+    }
 
-    private sealed class Texture(SDL_Texture* handle, int width, int height, int pixelWidth, int pixelHeight, bool linearFilter) : ITexture
+    private sealed class Texture(SDL_Texture* handle, int width, int height, int pixelWidth, int pixelHeight,
+        bool linearFilter, bool exactPixels) : ITexture
     {
         public SDL_Texture* Handle { get; private set; } = handle;
         public int Width { get; } = width;
@@ -294,6 +459,7 @@ public sealed unsafe class SdlRenderer : IRenderer
         public int PixelWidth { get; } = pixelWidth;
         public int PixelHeight { get; } = pixelHeight;
         public bool IsHighDensity { get; } = pixelWidth != width || pixelHeight != height;
+        public bool ExactPixels { get; } = exactPixels;
         public bool LinearFilter { get; set; } = linearFilter;
 
         public void Dispose()
