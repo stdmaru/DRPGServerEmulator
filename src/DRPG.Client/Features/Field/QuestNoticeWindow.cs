@@ -15,6 +15,8 @@ public sealed class QuestNoticeWindow(GameContext game, UiSprites sprites, Toolt
 {
     public const int WindowId = 0x17B;
 
+    public override UiGroup Group => UiGroup.BottomLeft;
+
     /// <summary>✅ <c>0x0098bed0</c> lines 35–36: base corner (2, 398) and 61 px upward step.</summary>
     public const int BaseX = 2, BaseY = 0x18e, StepY = 0x3d;
 

@@ -172,7 +172,7 @@ public sealed class GameScene(GameContext game, Random random) : IScene
 
         if (!_lost && _map is not null && _state is not null)
         {
-            RunField(session, renderer.WorldViewport, nowMs);
+            RunField(session, renderer.Presentation, nowMs);
             if (_state.Transition.Phase == MapTransitionPhase.ReadyToLoad)
             {
                 ChangeMap(renderer, world, _state, nowMs);
@@ -311,7 +311,7 @@ public sealed class GameScene(GameContext game, Random random) : IScene
     /// ✅ <c>0x00b4c1a0</c> / <c>0x00b4e550</c>: the map packets to the handlers; while no map change locks the field, a ground click
     /// or hold to the actions and the throttled <c>0x20</c>; then the logic steps and the cursor.
     /// </summary>
-    private void RunField(WorldSession session, Viewport viewport, ulong nowMs)
+    private void RunField(WorldSession session, PresentationLayout layout, ulong nowMs)
     {
         while (session.TryReceive(out var packet))
         {
@@ -326,14 +326,14 @@ public sealed class GameScene(GameContext game, Random random) : IScene
             var mouse = game.Mouse;
             if (!mouse.Down)
                 _actions!.ReleaseGround();
-            if ((mouse.Pressed || mouse.Down) && GroundCellUnderMouse(viewport) is { } cell)
+            if ((mouse.Pressed || mouse.Down) && GroundCellUnderMouse(layout) is { } cell)
                 _actions!.PressGround(cell, mouse.Pressed);
             _actions!.Update(nowMs);
         }
 
-        RunLogic(nowMs, viewport);
-        _state.Hover(GroundCellUnderMouse(viewport));
-        UpdateCursor(session.Character!, viewport);
+        RunLogic(nowMs, layout.WorldViewport);
+        _state.Hover(GroundCellUnderMouse(layout));
+        UpdateCursor(session.Character!, layout);
     }
 
     private void StartLogic(ulong nowMs)
@@ -368,19 +368,19 @@ public sealed class GameScene(GameContext game, Random random) : IScene
     /// ✅ <c>0x00b4e550</c> lines 254 and 604-606: <see cref="CursorKind.Portal"/> over portal cells (overrides the attack cursor set in
     /// <c>0x00a0d340</c>), otherwise <see cref="EntityPlates.HoverCursor"/> (1..7 over digimon, 0 elsewhere).
     /// </summary>
-    private void UpdateCursor(CharacterDataPacket character, Viewport viewport) =>
-        _cursor = GroundCellUnderMouse(viewport) is { } cell && FieldView.IsPortal(_state!, cell)
+    private void UpdateCursor(CharacterDataPacket character, PresentationLayout layout) =>
+        _cursor = GroundCellUnderMouse(layout) is { } cell && FieldView.IsPortal(_state!, cell)
             ? CursorKind.Portal
             : EntityPlates.HoverCursor(_state!, character);
 
     /// <summary>✅ <c>0x00b91ec0</c>: the map cell under the mouse, or null when the mouse is off the viewport, over the HUD/windows or off the map.</summary>
-    private Cell? GroundCellUnderMouse(Viewport viewport)
+    private Cell? GroundCellUnderMouse(PresentationLayout layout)
     {
         var mouse = game.Mouse;
+        var viewport = layout.WorldViewport;
         if (mouse.WorldX < 0 || mouse.WorldY < 0 || mouse.WorldX >= viewport.Width || mouse.WorldY >= viewport.Height)
             return null;
-        bool inUi = mouse.X >= 0 && mouse.Y >= 0 && mouse.X < OriginalScreen.Width && mouse.Y < OriginalScreen.Height;
-        if (inUi && (_hud.Covers(mouse.X, mouse.Y) || _windows.Covers(mouse.X, mouse.Y)))
+        if (_hud.Covers(mouse.X, mouse.Y, layout) || _windows.Covers(mouse.X, mouse.Y, layout))
             return null;
         return FieldView.CellAt(_map!, _state!, mouse.WorldX, mouse.WorldY, viewport);
     }
@@ -407,8 +407,12 @@ public sealed class GameScene(GameContext game, Random random) : IScene
             LeaveWorld();
     }
 
-    private void DrawLoading(IRenderer renderer) =>
+    private void DrawLoading(IRenderer renderer)
+    {
+        renderer.BeginUi(FixedScreen.Group);
         _screen.Draw(renderer, _loading.Background, _loading.GaugeFrame, _screen.TipOf(_loading.Tip));
+        renderer.BeginUi();
+    }
 
     private void Lose(string reason)
     {
@@ -439,7 +443,9 @@ public sealed class GameScene(GameContext game, Random random) : IScene
     /// <summary>✅ <c>0x00b4e550</c> step 2: the text of a lost connection in the middle of the screen; ❓ the original's way out is not read, a click goes back to scene 2.</summary>
     private void DrawLost(IRenderer renderer)
     {
+        renderer.BeginUi(FixedScreen.Group);
         _box.Draw(renderer, game.Texts[ConnectionLostText], MessageCenterX, MessageCenterY);
+        renderer.BeginUi();
         if (game.Mouse.Pressed)
             ReturnToServerScene();
     }

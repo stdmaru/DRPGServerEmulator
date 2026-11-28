@@ -90,6 +90,18 @@ public sealed class FieldHud(GameContext game, UiSprites sprites, WindowManager 
     private const int BarY = 495;
 
     /// <summary>
+    /// Anchored UI groups of the field HUD (docs/arquitetura/resolucao.md):
+    /// <list type="bullet">
+    ///   <item><see cref="TamerGroup"/>: tamer panel and left badges (EXP bonus, bell);</item>
+    ///   <item><see cref="MiniMapSideGroup"/>: PST clock (x=640) and teleport buttons (x=615) attached to the minimap;</item>
+    ///   <item><see cref="BottomBarGroup"/>: bottom bar, digimon panel, menu/side buttons, chat and chat size controls.</item>
+    /// </list>
+    /// </summary>
+    public static readonly UiGroup TamerGroup = UiGroup.TopLeft;
+    public static readonly UiGroup MiniMapSideGroup = UiGroup.TopRight;
+    public static readonly UiGroup BottomBarGroup = UiGroup.BottomCenter;
+
+    /// <summary>
     /// ✅ <c>0x00b91ec0</c> + bottom bar (<c>y &gt;= 495</c>): true when the point hits the HUD so a ground click is ignored. The chat's
     /// top follows its size; ❓ its height is the frame's drawn height (the sprite 0x00b91ec0 measures is not read).
     /// </summary>
@@ -97,6 +109,15 @@ public sealed class FieldHud(GameContext game, UiSprites sprites, WindowManager 
     {
         var (top, height) = ChatArea(ChatSize, Gui(18) is { Length: > 0 } chat ? chat[0].Height : ChatHeight);
         return y >= BarY || (x >= ChatX && x < ChatX + ChatWidth && y >= top && y < top + height);
+    }
+
+    /// <summary>Hit-test against logical UI coordinates, projecting into <see cref="BottomBarGroup"/>'s original space.</summary>
+    public bool Covers(int logicalX, int logicalY, PresentationLayout layout)
+    {
+        var (x, y) = BottomBarGroup.ToOriginal(logicalX, logicalY, layout);
+        if (x < 0 || x >= OriginalScreen.Width || y >= OriginalScreen.Height)
+            return false;
+        return Covers(x, y);
     }
 
     /// <summary>
@@ -126,17 +147,35 @@ public sealed class FieldHud(GameContext game, UiSprites sprites, WindowManager 
     /// </summary>
     public void Frame(IRenderer renderer, HudValues v, MouseState mouse, ulong nowMs = 0)
     {
+        var layout = renderer.Presentation;
+        var topLeftMouse = mouse.For(TamerGroup, layout);
+        var topRightMouse = mouse.For(MiniMapSideGroup, layout);
+        var bottomMouse = mouse.For(BottomBarGroup, layout);
+
         CreateButtons();
+        renderer.BeginUi(BottomBarGroup);
         DrawBar(renderer);
+
+        renderer.BeginUi(TamerGroup);
         DrawTamerPanel(renderer, v);
-        DrawLeftNotifications(renderer, mouse, v.ExpEvent);
-        DrawDigimonPanel(renderer, v.Leader, mouse);
-        DrawSideButtons(renderer, mouse);
-        DrawTeleportButtons(renderer, mouse, v);
+        DrawLeftNotifications(renderer, topLeftMouse, v.ExpEvent);
+
+        renderer.BeginUi(MiniMapSideGroup);
+        DrawClock(renderer, v);
+
+        renderer.BeginUi(BottomBarGroup);
+        DrawDigimonPanel(renderer, v.Leader, bottomMouse);
+        DrawSideButtons(renderer, bottomMouse);
+
+        renderer.BeginUi(MiniMapSideGroup);
+        DrawTeleportButtons(renderer, topRightMouse, v);
+
+        renderer.BeginUi(BottomBarGroup);
         DrawMenuHints(renderer);
         TamerClass = (byte)v.TamerClass;
-        DrawChat(renderer, mouse, nowMs);
-        DrawChatSizeButtons(renderer, mouse);
+        DrawChat(renderer, bottomMouse, nowMs);
+        DrawChatSizeButtons(renderer, bottomMouse);
+        renderer.BeginUi();
     }
 
     /// <summary>✅ <c>0x00b8af52</c> / <c>0x00b8bdd6</c>: EXP bonus badge and notification bell on the left (outside Battle Zone).</summary>
@@ -248,13 +287,18 @@ public sealed class FieldHud(GameContext game, UiSprites sprites, WindowManager 
         text.Draw(renderer, GameContext.VersionText, 130, 1);
         text.Draw(renderer, v.ChannelName, 130, 14);                                          // ❓ the name of the server (the channel text, provisional)
 
+        var place = HidesCell(v.MapId) ? v.MapName : $"{v.MapName} {PrintfFormat.Format("(%d,%d)", v.CellX, v.CellY)}";
+        text.Draw(renderer, place, 130, 27);
+    }
+
+    /// <summary>✅ Server clock aligned to the left edge of the minimap (x = 640, y = 1).</summary>
+    private void DrawClock(IRenderer renderer, HudValues v)
+    {
+        var text = game.Text;
         var clock = v.ClockUtc.AddHours(-7);                                                  // ✅ UTC − 7 h ("PST")
         var format = game.Texts.Contains(ClockText) ? game.Texts[ClockText] : ClockFallback;
         var clockText = PrintfFormat.Format(format, clock.Hour, clock.Minute, clock.Second, clock.Year, clock.Month, clock.Day);
         text.Draw(renderer, clockText, 640 - text.Measure(renderer, clockText).Width, 1);
-
-        var place = HidesCell(v.MapId) ? v.MapName : $"{v.MapName} {PrintfFormat.Format("(%d,%d)", v.CellX, v.CellY)}";
-        text.Draw(renderer, place, 130, 27);
     }
 
     /// <summary>
@@ -521,7 +565,7 @@ public sealed class FieldHud(GameContext game, UiSprites sprites, WindowManager 
             case TextEvent text when _chatInput.Focused:
                 _chatInput.Type(text.Text);
                 return true;
-            case MouseWheelEvent wheel when CoversChat(mouse.X, mouse.Y):
+            case MouseWheelEvent wheel when CoversChat(mouse.For(BottomBarGroup, game.Presentation)):
                 chat.ScrollBy(-wheel.Delta);
                 return true;
             default:
@@ -529,10 +573,10 @@ public sealed class FieldHud(GameContext game, UiSprites sprites, WindowManager 
         }
     }
 
-    private bool CoversChat(int x, int y)
+    private bool CoversChat(MouseState mouse)
     {
         var (top, height) = ChatArea(ChatSize, Gui(18) is { Length: > 0 } bg ? bg[0].Height : ChatHeight);
-        return x >= ChatX && x < ChatX + ChatWidth && y >= top && y < top + height;
+        return mouse.X >= ChatX && mouse.X < ChatX + ChatWidth && mouse.Y >= top && mouse.Y < top + height;
     }
 
     /// <summary>

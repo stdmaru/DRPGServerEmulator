@@ -21,6 +21,7 @@ public sealed unsafe class SdlRenderer : IRenderer
     private FrameLayout _layout = new(1, 0, 0);
     private PresentationLayout _presentation = PresentationLayout.Original;
     private RenderPass _pass = RenderPass.Ui;
+    private UiGroup _uiGroup = UiGroup.TopLeft;
     private int _outputWidth = IRenderer.FrameWidth, _outputHeight = IRenderer.FrameHeight;
 
     public SdlRenderer(SDL_Window* window, string? preferredDriver = "gpu", bool widescreen = false)
@@ -43,7 +44,13 @@ public sealed unsafe class SdlRenderer : IRenderer
 
     public void BeginWorld() => _pass = RenderPass.World;
 
-    public void BeginUi() => _pass = RenderPass.Ui;
+    public void BeginUi() => BeginUi(UiGroup.TopLeft);
+
+    public void BeginUi(UiGroup group)
+    {
+        _pass = RenderPass.Ui;
+        _uiGroup = group;
+    }
 
     public ITexture CreateTexture(int width, int height, ReadOnlySpan<uint> pixels)
     {
@@ -77,6 +84,7 @@ public sealed unsafe class SdlRenderer : IRenderer
                 _presentation = PresentationLayout.For(width, height);
         }
         _pass = RenderPass.Ui;
+        _uiGroup = UiGroup.TopLeft;
         // Clear the entire output (including the black bars) before clipping drawing to the active viewport.
         SDL_SetRenderClipRect(_renderer, null);
         SDL_SetRenderDrawColor(_renderer, 0, 0, 0, 255);
@@ -111,10 +119,11 @@ public sealed unsafe class SdlRenderer : IRenderer
                 h = height * _presentation.WorldScale,
             };
         }
+        var (dx, dy) = _uiGroup.Offset(_presentation);
         return new SDL_FRect
         {
-            x = _presentation.UiOffsetX + x,
-            y = _presentation.UiOffsetY + y,
+            x = _presentation.UiOffsetX + x + dx,
+            y = _presentation.UiOffsetY + y + dy,
             w = width,
             h = height,
         };

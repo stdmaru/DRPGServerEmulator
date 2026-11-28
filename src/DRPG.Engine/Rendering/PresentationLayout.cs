@@ -33,10 +33,10 @@ public readonly record struct PresentationLayout(
 
     /// <summary>
     /// Computes the presentation layout for an output of <paramref name="outputWidth"/> × <paramref name="outputHeight"/>.
-    /// When <paramref name="fixedOriginalUi"/> is true (Stage 1, before UI anchoring/scaling), UI stays centered at 1×
-    /// inside the presentation area while the world already fills the full presentation area.
+    /// In Stage 2, UI is anchored across the full presentation area at 1× (<paramref name="scaleUi"/> = false);
+    /// Stage 3 enables fractional UI scaling (<c>areaHeight / 600</c>).
     /// </summary>
-    public static PresentationLayout For(int outputWidth, int outputHeight, int worldScale = 1, bool fixedOriginalUi = true)
+    public static PresentationLayout For(int outputWidth, int outputHeight, int worldScale = 1, bool scaleUi = false)
     {
         if (outputWidth <= 0 || outputHeight <= 0)
         {
@@ -68,11 +68,11 @@ public readonly record struct PresentationLayout(
         int areaY = (outputHeight - areaH) / 2;
         var viewport = new Viewport(Math.Max(1, areaW / scale), Math.Max(1, areaH / scale));
 
-        double uiScale = fixedOriginalUi ? 1.0 : (double)areaH / OriginalScreen.Height;
-        int logicalUiW = fixedOriginalUi ? OriginalScreen.Width : (int)Math.Round(areaW / uiScale);
-        int logicalUiH = fixedOriginalUi ? OriginalScreen.Height : OriginalScreen.Height;
-        int uiOffsetX = fixedOriginalUi ? areaX + (areaW - OriginalScreen.Width) / 2 : areaX;
-        int uiOffsetY = fixedOriginalUi ? areaY + (areaH - OriginalScreen.Height) / 2 : areaY;
+        double uiScale = scaleUi ? (double)areaH / OriginalScreen.Height : 1.0;
+        int logicalUiW = scaleUi ? (int)Math.Round(areaW / uiScale) : areaW;
+        int logicalUiH = scaleUi ? OriginalScreen.Height : areaH;
+        int uiOffsetX = areaX;
+        int uiOffsetY = areaY;
 
         return new PresentationLayout(
             outputWidth, outputHeight,

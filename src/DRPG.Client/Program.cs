@@ -132,6 +132,7 @@ internal static class Program
             lastFrameMs = now;
             audio.Update();
             renderer.BeginFrame();
+            game.Presentation = renderer.Presentation;
             scenes.Frame(renderer, now);
             game.Mouse.EndFrame();
             if (scenes.Current?.ShowCursor ?? true)

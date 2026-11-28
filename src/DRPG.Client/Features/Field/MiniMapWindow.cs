@@ -16,6 +16,8 @@ public sealed class MiniMapWindow : GameWindow
 {
     public const int WindowId = WindowManager.MiniMapWindow;
 
+    public override UiGroup Group => UiGroup.TopRight;
+
     /// <summary>✅ <c>0x00b9d310</c>: the window's corner, and the collapse button's.</summary>
     public const int Left = 0x281, Top = 0, CollapseX = 0x30d, CollapseY = 5;
 

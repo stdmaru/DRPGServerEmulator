@@ -22,8 +22,11 @@ public abstract class GameWindow(int id)
     public int Width { get; protected set; }
     public int Height { get; protected set; }
 
-    /// <summary>✅ <c>+9</c> (<c>0x00b6273b</c>): true when dragging the window's background moves it across the 800×600 screen.</summary>
+    /// <summary>✅ <c>+9</c> (<c>0x00b6273b</c>): true when dragging the window's background moves it across the screen.</summary>
     public virtual bool Movable => false;
+
+    /// <summary>Anchor group translating this window's 800×600 coordinates into the logical UI area.</summary>
+    public virtual UiGroup Group => UiGroup.Center;
 
     private bool _dragging;
     private int _dragLastX, _dragLastY;
@@ -46,7 +49,9 @@ public abstract class GameWindow(int id)
     /// ✅ <c>0x00b62710</c> (vtable <c>+0</c>): moves the window by the mouse delta, clamped to <c>0..800 − Width</c> and
     /// <c>0..600 − Height</c>, and calls <see cref="OnMoved"/> (vtable <c>+0x24</c>) to reposition its controls.
     /// </summary>
-    internal void DragTo(int mouseX, int mouseY)
+    internal void DragTo(int mouseX, int mouseY) => DragTo(mouseX, mouseY, PresentationLayout.Original);
+
+    internal void DragTo(int mouseX, int mouseY, PresentationLayout layout)
     {
         if (!_dragging || !Movable)
             return;
@@ -54,8 +59,11 @@ public abstract class GameWindow(int id)
         (_dragLastX, _dragLastY) = (mouseX, mouseY);
         if (dx == 0 && dy == 0)
             return;
-        X = Math.Clamp(X + dx, 0, Math.Max(0, IRenderer.FrameWidth - Width));
-        Y = Math.Clamp(Y + dy, 0, Math.Max(0, IRenderer.FrameHeight - Height));
+        var (groupX, groupY) = Group.Offset(layout);
+        int minX = -groupX, maxX = Math.Max(minX, layout.LogicalUiWidth - groupX - Width);
+        int minY = -groupY, maxY = Math.Max(minY, layout.LogicalUiHeight - groupY - Height);
+        X = Math.Clamp(X + dx, minX, maxX);
+        Y = Math.Clamp(Y + dy, minY, maxY);
         OnMoved();
     }
 

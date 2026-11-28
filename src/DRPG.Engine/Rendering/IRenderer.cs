@@ -32,8 +32,11 @@ public interface IRenderer : IDisposable
     /// <summary>Switches drawing to the world pass (coordinates in <see cref="WorldViewport"/>, integer scale).</summary>
     void BeginWorld() { }
 
-    /// <summary>Switches drawing to the UI pass (coordinates in the logical UI space).</summary>
-    void BeginUi() { }
+    /// <summary>Switches drawing to the UI pass (coordinates in the logical UI space, unshifted).</summary>
+    void BeginUi() => BeginUi(UiGroup.TopLeft);
+
+    /// <summary>Switches drawing to the UI pass anchored by <paramref name="group"/> (coordinates in 800×600 original space).</summary>
+    void BeginUi(UiGroup group) { }
 
     void Draw(ITexture texture, int x, int y);
 

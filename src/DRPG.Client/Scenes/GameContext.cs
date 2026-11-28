@@ -57,6 +57,9 @@ public sealed class GameContext(
     /// <summary>The mouse; the loop feeds it and clears it after each frame.</summary>
     public MouseState Mouse { get; } = new();
 
+    /// <summary>Current presentation layout of the renderer, updated each frame for input hit-testing.</summary>
+    public PresentationLayout Presentation { get; set; } = PresentationLayout.Original;
+
     /// <summary>Set by the loading screen when it is done.</summary>
     public GameData? Data { get; set; }
 

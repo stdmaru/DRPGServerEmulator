@@ -112,7 +112,10 @@ public sealed class CharacterSelectScene(GameContext game, Random random) : ISce
             return;
         }
         if (_mode == 1)
+        {
+            using var _ = game.Mouse.Enter(FixedScreen.Group, game.Presentation);
             _createPanel.Handle(input);
+        }
     }
 
     public void Frame(IRenderer renderer, ulong nowMs)
@@ -134,17 +137,26 @@ public sealed class CharacterSelectScene(GameContext game, Random random) : ISce
 
         ProcessAccountEvents(account);
 
-        if (_mode == 1)
-            FrameCreateMode(renderer, account, nowMs);
-        else
-            FrameSelectMode(renderer, account, nowMs);
-
-        DrawMessage(renderer);
-        // ✅ 0x00b48840: CSceneCharSel does not draw the version text (only Title and Server scenes do)
-        if (_fade is { } fade)
+        renderer.BeginUi(FixedScreen.Group);
+        using var _ = game.Mouse.Enter(FixedScreen.Group, renderer.Presentation);
+        try
         {
-            fade.Frame(renderer, 1f / FramesPerSecond);
-            AdvanceWorldEntry(fade);
+            if (_mode == 1)
+                FrameCreateMode(renderer, account, nowMs);
+            else
+                FrameSelectMode(renderer, account, nowMs);
+
+            DrawMessage(renderer);
+            // ✅ 0x00b48840: CSceneCharSel does not draw the version text (only Title and Server scenes do)
+            if (_fade is { } fade)
+            {
+                fade.Frame(renderer, 1f / FramesPerSecond);
+                AdvanceWorldEntry(fade);
+            }
+        }
+        finally
+        {
+            renderer.BeginUi();
         }
     }
 

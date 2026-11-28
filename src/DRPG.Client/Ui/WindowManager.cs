@@ -89,22 +89,27 @@ public sealed class WindowManager(SoundBank sounds)
     /// <summary>✅ <c>0x00b9a7c0</c>: every visible window, in order; only the exit window while <see cref="Locked"/>.</summary>
     public void Frame(IRenderer renderer, MouseState mouse, ulong nowMs)
     {
+        var layout = renderer.Presentation;
         // a window may open or close another one from its frame: walk a copy
         foreach (var window in _windows.ToArray())
         {
             if (!window.Visible || (Locked && window.Id != ExitWindow))
                 continue;
-            if (!mouse.Down)
+            var localMouse = mouse.For(window.Group, layout);
+            renderer.BeginUi(window.Group);
+            if (!localMouse.Down)
                 window.EndDrag();                                      // ✅ 0x00b641b0: button up clears +0xc
             else if (window.Dragging)
-                window.DragTo(mouse.X, mouse.Y);                       // ✅ 0x00b62710: move and clamp before drawing
-            if (window.Contains(mouse.X, mouse.Y))
-                mouse.Hot = window;                                    // ✅ 0x00b641b0: the window under the mouse is the hot control
-            window.Frame(renderer, mouse, nowMs);
+                window.DragTo(localMouse.X, localMouse.Y, layout);     // ✅ 0x00b62710: move and clamp before drawing
+            if (window.Contains(localMouse.X, localMouse.Y))
+                localMouse.Hot = window;                               // ✅ 0x00b641b0: the window under the mouse is the hot control
+            window.Frame(renderer, localMouse, nowMs);
         }
+        renderer.BeginUi();
         if (mouse.Pressed && mouse.Hot is GameWindow { Movable: true } pressed)
         {
-            pressed.BeginDrag(mouse.X, mouse.Y);                       // ✅ 0x00b62700: background click starts drag
+            var local = mouse.For(pressed.Group, layout);
+            pressed.BeginDrag(local.X, local.Y);                       // ✅ 0x00b62700: background click starts drag
             _windows.Remove(pressed);
             _windows.Add(pressed);
         }
@@ -135,4 +140,13 @@ public sealed class WindowManager(SoundBank sounds)
     /// spot it shows, <c>0x00b9d120</c>, never to the ground under it).
     /// </summary>
     public bool Covers(int x, int y) => _windows.Exists(w => w.Visible && w.Contains(x, y));
+
+    /// <summary>Hit-test against logical UI coordinates, projecting into each visible window's <see cref="GameWindow.Group"/>.</summary>
+    public bool Covers(int logicalX, int logicalY, PresentationLayout layout) => _windows.Exists(w =>
+    {
+        if (!w.Visible)
+            return false;
+        var (x, y) = w.Group.ToOriginal(logicalX, logicalY, layout);
+        return w.Contains(x, y);
+    });
 }

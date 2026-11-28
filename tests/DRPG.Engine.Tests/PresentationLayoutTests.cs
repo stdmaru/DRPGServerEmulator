@@ -25,16 +25,47 @@ public sealed class PresentationLayoutTests
     }
 
     [Fact]
-    public void Maps_output_pixels_to_world_and_centered_ui_in_stage_one()
+    public void Maps_output_pixels_to_world_and_logical_ui()
     {
         var layout = PresentationLayout.For(1920, 1080);
 
         Assert.Equal((0, 0), layout.ToWorld(0, 0));
         Assert.Equal((1919, 1079), layout.ToWorld(1919, 1079));
-        // Centered 800×600 UI sits at (560, 240)..(1360, 840)
-        Assert.Equal((0, 0), layout.ToUi(560, 240));
-        Assert.Equal((799, 599), layout.ToUi(1359, 839));
-        Assert.Equal((-560, -240), layout.ToUi(0, 0));
+        Assert.Equal((0, 0), layout.ToUi(0, 0));
+        Assert.Equal((1919, 1079), layout.ToUi(1919, 1079));
+    }
+
+    [Theory]
+    [InlineData(Anchor.TopLeft, 0, 0)]
+    [InlineData(Anchor.TopCenter, 560, 0)]
+    [InlineData(Anchor.TopRight, 1120, 0)]
+    [InlineData(Anchor.MiddleLeft, 0, 240)]
+    [InlineData(Anchor.Center, 560, 240)]
+    [InlineData(Anchor.MiddleRight, 1120, 240)]
+    [InlineData(Anchor.BottomLeft, 0, 480)]
+    [InlineData(Anchor.BottomCenter, 560, 480)]
+    [InlineData(Anchor.BottomRight, 1120, 480)]
+    public void UiGroup_anchors_all_nine_positions_and_round_trips_in_1920x1080(Anchor anchor, int expectedDx, int expectedDy)
+    {
+        var layout = PresentationLayout.For(1920, 1080);
+        var group = new UiGroup(anchor);
+
+        Assert.Equal((expectedDx, expectedDy), group.Offset(layout));
+        var (lx, ly) = group.ToLogical(450, 515, layout);
+        Assert.Equal((450 + expectedDx, 515 + expectedDy), (lx, ly));
+        Assert.Equal((450, 515), group.ToOriginal(lx, ly, layout));
+    }
+
+    [Fact]
+    public void UiGroup_is_identity_in_800x600_for_every_anchor()
+    {
+        foreach (var anchor in Enum.GetValues<Anchor>())
+        {
+            var group = new UiGroup(anchor);
+            Assert.Equal((0, 0), group.Offset(PresentationLayout.Original));
+            Assert.Equal((450, 515), group.ToLogical(450, 515, PresentationLayout.Original));
+            Assert.Equal((450, 515), group.ToOriginal(450, 515, PresentationLayout.Original));
+        }
     }
 
     [Fact]
