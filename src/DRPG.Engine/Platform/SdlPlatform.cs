@@ -6,12 +6,12 @@ using static SDL.SDL3;
 
 namespace DRPG.Engine.Platform;
 
-/// <summary>Input in frame coordinates (800×600), already converted from window pixels.</summary>
+/// <summary>Input in logical UI coordinates (with optional world coordinates when widescreen is active).</summary>
 public abstract record InputEvent;
 public sealed record QuitEvent : InputEvent;
-public sealed record MouseMoveEvent(int X, int Y) : InputEvent;
+public sealed record MouseMoveEvent(int X, int Y, int? WorldX = null, int? WorldY = null) : InputEvent;
 public sealed record MouseLeaveEvent : InputEvent;
-public sealed record MouseButtonEvent(int X, int Y, bool Down) : InputEvent;
+public sealed record MouseButtonEvent(int X, int Y, bool Down, int? WorldX = null, int? WorldY = null) : InputEvent;
 public sealed record MouseWheelEvent(int Delta) : InputEvent;
 public sealed record KeyEvent(GameKey Key) : InputEvent;
 public sealed record TextEvent(string Text) : InputEvent;
@@ -24,7 +24,8 @@ public sealed unsafe class SdlPlatform : IDisplayMode, IDisposable
     private readonly SDL_Window* _window;
     private readonly SdlRenderer _renderer;
 
-    public SdlPlatform(string title, bool fullscreen, bool hidden)
+    public SdlPlatform(string title, bool fullscreen, bool hidden,
+        int width = OriginalScreen.Width, int height = OriginalScreen.Height, bool resizable = false)
     {
         // Linux: prefer X11 (XWayland under Wayland). Hyprland honours X11 fixed-size hints, like it does for the
         // original game under Wine, but ignores them for native Wayland windows. An SDL_VIDEO_DRIVER environment
@@ -33,22 +34,24 @@ public sealed unsafe class SdlPlatform : IDisplayMode, IDisposable
             SDL_SetHint("SDL_VIDEO_DRIVER", "x11,wayland");
         if (!SDL_Init(SDL_InitFlags.SDL_INIT_VIDEO))
             throw new InvalidOperationException($"SDL_Init: {SDL_GetError()}");
-        // Fixed 800×600 window: not resizable, so sprites are never scaled by a fraction (docs/cliente/tela-login-launcher.md).
         var flags = SDL_WindowFlags.SDL_WINDOW_HIGH_PIXEL_DENSITY;
+        if (resizable)
+            flags |= SDL_WindowFlags.SDL_WINDOW_RESIZABLE;
         if (hidden)
             flags |= SDL_WindowFlags.SDL_WINDOW_HIDDEN;
-        _window = SDL_CreateWindow(title, IRenderer.FrameWidth, IRenderer.FrameHeight, flags);
+        int windowW = resizable ? Math.Max(OriginalScreen.Width, width) : OriginalScreen.Width;
+        int windowH = resizable ? Math.Max(OriginalScreen.Height, height) : OriginalScreen.Height;
+        _window = SDL_CreateWindow(title, windowW, windowH, flags);
         if (_window == null)
             throw new InvalidOperationException($"SDL_CreateWindow: {SDL_GetError()}");
-        // min = max asks the compositor for a fixed size. Some tiling compositors (Hyprland) ignore it, so the
-        // renderer also copes with any window size (SdlRenderer.BeginFrame).
-        SDL_SetWindowMinimumSize(_window, IRenderer.FrameWidth, IRenderer.FrameHeight);
-        SDL_SetWindowMaximumSize(_window, IRenderer.FrameWidth, IRenderer.FrameHeight);
+        SDL_SetWindowMinimumSize(_window, OriginalScreen.Width, OriginalScreen.Height);
+        if (!resizable)
+            SDL_SetWindowMaximumSize(_window, OriginalScreen.Width, OriginalScreen.Height);
         if (fullscreen)
             SDL_SetWindowFullscreen(_window, true);
-        _renderer = new SdlRenderer(_window);
+        _renderer = new SdlRenderer(_window, widescreen: resizable);
         SDL_StartTextInput(_window);
-        // The game's cursor is a sprite drawn by the launcher (CursorView); the system one would sit on top of it.
+        // The game's cursor is a sprite drawn by the engine (CursorView); the system one would sit on top of it.
         if (!hidden)
             SDL_HideCursor();
     }
@@ -83,8 +86,8 @@ public sealed unsafe class SdlPlatform : IDisplayMode, IDisposable
                     break;
                 case SDL_EventType.SDL_EVENT_MOUSE_MOTION:
                 {
-                    var (x, y) = _renderer.ToFrame(e.motion.x, e.motion.y);
-                    events.Add(new MouseMoveEvent(x, y));
+                    var (ui, world) = _renderer.MapMouse(e.motion.x, e.motion.y);
+                    events.Add(new MouseMoveEvent(ui.X, ui.Y, world.X, world.Y));
                 }
                     break;
                 case SDL_EventType.SDL_EVENT_WINDOW_MOUSE_LEAVE:
@@ -92,8 +95,8 @@ public sealed unsafe class SdlPlatform : IDisplayMode, IDisposable
                     break;
                 case SDL_EventType.SDL_EVENT_MOUSE_BUTTON_DOWN or SDL_EventType.SDL_EVENT_MOUSE_BUTTON_UP when e.button.button == 1:
                 {
-                    var (x, y) = _renderer.ToFrame(e.button.x, e.button.y);
-                    events.Add(new MouseButtonEvent(x, y, e.button.down));
+                    var (ui, world) = _renderer.MapMouse(e.button.x, e.button.y);
+                    events.Add(new MouseButtonEvent(ui.X, ui.Y, e.button.down, world.X, world.Y));
                 }
                     break;
                 case SDL_EventType.SDL_EVENT_MOUSE_WHEEL:

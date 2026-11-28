@@ -76,7 +76,7 @@ public sealed class FieldPortals(IFieldSprites sprites)
     /// <summary>✅ <c>0x00b380d0</c> + <c>0x00a121f0(0)</c>: draws ground-layer portals (types 1000, 1001, 1003, 1005) before entities.</summary>
     public void DrawGround(IRenderer renderer, FieldMap field, int cameraX, int cameraY, SpriteOptions options)
     {
-        var bounds = VisibleBounds(field.Map, cameraX, cameraY);
+        var bounds = VisibleBounds(field.Map, cameraX, cameraY, renderer.WorldViewport);
         for (int x = bounds.FirstX; x <= bounds.LastX; x++)
         {
             int screenX = x * MapFile.CellWidth - cameraX;
@@ -106,7 +106,7 @@ public sealed class FieldPortals(IFieldSprites sprites)
     /// <summary>✅ <c>0x00b380d0</c> + <c>0x00a121f0(1)</c>: draws overlay-layer portals (type 1002) after the y-sorted entity queue.</summary>
     public void DrawOverlay(IRenderer renderer, FieldMap field, int cameraX, int cameraY, SpriteOptions options)
     {
-        var bounds = VisibleBounds(field.Map, cameraX, cameraY);
+        var bounds = VisibleBounds(field.Map, cameraX, cameraY, renderer.WorldViewport);
         for (int x = bounds.FirstX; x <= bounds.LastX; x++)
         {
             int screenX = x * MapFile.CellWidth - cameraX;
@@ -135,14 +135,14 @@ public sealed class FieldPortals(IFieldSprites sprites)
 
     private readonly record struct CellBounds(int FirstX, int LastX, int FirstY, int LastY);
 
-    private static CellBounds VisibleBounds(MapFile map, int cameraX, int cameraY)
+    private static CellBounds VisibleBounds(MapFile map, int cameraX, int cameraY, Viewport viewport)
     {
-        int cellX = cameraX / MapFile.CellWidth;
-        int cellY = cameraY / MapFile.CellHeight;
+        int cellX = Math.Max(0, cameraX / MapFile.CellWidth);
+        int cellY = Math.Max(0, cameraY / MapFile.CellHeight);
         return new CellBounds(
             Math.Max(0, cellX - MarginLeft),
-            Math.Min(map.Width - 1, cellX + FieldMap.ViewCellsX + MarginRight),
+            Math.Min(map.Width - 1, cellX + FieldMap.ViewCellsX(viewport) + MarginRight),
             Math.Max(0, cellY - MarginTop),
-            Math.Min(map.Height - 1, cellY + FieldMap.ViewCellsY + MarginBottom));
+            Math.Min(map.Height - 1, cellY + FieldMap.ViewCellsY(viewport) + MarginBottom));
     }
 }

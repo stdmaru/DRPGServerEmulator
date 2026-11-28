@@ -20,6 +20,11 @@ public sealed class MouseState
 
     public int X { get; private set; } = -1;
     public int Y { get; private set; } = -1;
+
+    /// <summary>Mouse position in the world <see cref="DRPG.Engine.Rendering.Viewport"/> (equal to <see cref="X"/>/<see cref="Y"/> in 800×600).</summary>
+    public int WorldX { get; private set; } = -1;
+    public int WorldY { get; private set; } = -1;
+
     public bool Down { get; private set; }
 
     /// <summary>The button went down since the last frame.</summary>
@@ -43,13 +48,16 @@ public sealed class MouseState
         {
             case MouseMoveEvent move:
                 (X, Y) = (move.X, move.Y);
+                (WorldX, WorldY) = (move.WorldX ?? move.X, move.WorldY ?? move.Y);
                 break;
             case MouseLeaveEvent:
                 (X, Y) = (-1, -1);
+                (WorldX, WorldY) = (-1, -1);
                 Down = false;
                 break;
             case MouseButtonEvent { Down: true } press:
                 (X, Y) = (press.X, press.Y);
+                (WorldX, WorldY) = (press.WorldX ?? press.X, press.WorldY ?? press.Y);
                 Down = true;
                 Pressed = true;
                 DoubleClicked = _lastPressMs is { } last && nowMs - last <= DoubleClickMs
@@ -60,6 +68,7 @@ public sealed class MouseState
                 break;
             case MouseButtonEvent release:
                 (X, Y) = (release.X, release.Y);
+                (WorldX, WorldY) = (release.WorldX ?? release.X, release.WorldY ?? release.Y);
                 Down = false;
                 Released = true;
                 break;

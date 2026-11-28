@@ -1,5 +1,6 @@
 using DRPG.Client.Data;
 using DRPG.Client.World;
+using DRPG.Engine.Rendering;
 using DRPG.Shared.Protocol;
 
 namespace DRPG.Client.Features.Field;
@@ -90,9 +91,11 @@ public sealed class FieldState
     /// matters on the occupancy grid: a wild leaving the cell the tamer steps onto frees both its cells before the tamer takes them;
     /// the other way round its upper cell kept its serial (<c>0x00b365c0</c> only clears it when it matches the lower one).
     /// </summary>
-    public void Step()
+    public void Step() => Step(Viewport.Original);
+
+    public void Step(Viewport viewport)
     {
-        Area.Wilds.Step(Party.Tamer);
+        Area.Wilds.Step(Party.Tamer, viewport);
         Area.Npcs.Step();
         Party.Step(Area.Collision, Area.Pathfinder);
         TamerBubble.Step();

@@ -25,6 +25,7 @@ internal sealed class FakeRenderer : IRenderer
 
     public List<DrawCall> Draws { get; } = [];
     public string BackendName => "fake";
+    public PresentationLayout Presentation { get; set; } = PresentationLayout.Original;
 
     public ITexture CreateTexture(int width, int height, ReadOnlySpan<uint> pixels) => new FakeTexture(width, height);
 

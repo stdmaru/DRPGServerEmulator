@@ -63,10 +63,10 @@ public sealed class CursorView(SpriteStore sprites)
         switch (e)
         {
             case MouseMoveEvent m:
-                (_x, _y) = (m.X, m.Y);
+                (_x, _y) = (m.WorldX ?? m.X, m.WorldY ?? m.Y);
                 break;
             case MouseButtonEvent b:
-                (_x, _y, _down) = (b.X, b.Y, b.Down);
+                (_x, _y, _down) = (b.WorldX ?? b.X, b.WorldY ?? b.Y, b.Down);
                 break;
             case MouseLeaveEvent:
                 (_x, _y) = (-1, -1);
@@ -74,10 +74,11 @@ public sealed class CursorView(SpriteStore sprites)
         }
     }
 
-    /// <summary>Last thing drawn in a frame, so it stays on top. Nothing while the mouse is outside the frame.</summary>
+    /// <summary>Last thing drawn in a frame, so it stays on top. Nothing while the mouse is outside the presentation area.</summary>
     public void Draw(IRenderer r, ulong nowMs, CursorKind kind = CursorKind.Normal)
     {
-        if (_x < 0 || _y < 0 || _x >= IRenderer.FrameWidth || _y >= IRenderer.FrameHeight)
+        var viewport = r.WorldViewport;
+        if (_x < 0 || _y < 0 || _x >= viewport.Width || _y >= viewport.Height)
             return;
         ITexture texture;
         if (kind == CursorKind.Portal && (_door ??= sprites.Load("interface\\cursor_door.spr")) is { Length: > 0 } door)
@@ -94,6 +95,8 @@ public sealed class CursorView(SpriteStore sprites)
         {
             texture = _down ? _click : _normal[(int)(nowMs / NormalFrameMs % (ulong)_normal.Length)];
         }
+        r.BeginWorld();
         r.Draw(texture, _x, _y);
+        r.BeginUi();
     }
 }

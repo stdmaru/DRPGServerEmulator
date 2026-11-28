@@ -12,14 +12,20 @@ namespace DRPG.Engine.Rendering.Backends;
 /// </summary>
 public sealed unsafe class SdlRenderer : IRenderer
 {
-    private readonly SDL_Renderer* _renderer;
+    private enum RenderPass { Ui, World }
 
-    // Layout of the 800×600 frame inside the window, recomputed every frame from the real output size.
+    private readonly SDL_Renderer* _renderer;
+    private readonly bool _widescreen;
+
+    // Layout of the frame inside the window, recomputed every frame from the real output size.
     private FrameLayout _layout = new(1, 0, 0);
+    private PresentationLayout _presentation = PresentationLayout.Original;
+    private RenderPass _pass = RenderPass.Ui;
     private int _outputWidth = IRenderer.FrameWidth, _outputHeight = IRenderer.FrameHeight;
 
-    public SdlRenderer(SDL_Window* window, string? preferredDriver = "gpu")
+    public SdlRenderer(SDL_Window* window, string? preferredDriver = "gpu", bool widescreen = false)
     {
+        _widescreen = widescreen;
         _renderer = preferredDriver is null ? null : SDL_CreateRenderer(window, preferredDriver);
         if (_renderer == null)
             _renderer = SDL_CreateRenderer(window, (string?)null);
@@ -32,6 +38,12 @@ public sealed unsafe class SdlRenderer : IRenderer
     }
 
     public string BackendName { get; }
+
+    public PresentationLayout Presentation => _widescreen ? _presentation : PresentationLayout.Original;
+
+    public void BeginWorld() => _pass = RenderPass.World;
+
+    public void BeginUi() => _pass = RenderPass.Ui;
 
     public ITexture CreateTexture(int width, int height, ReadOnlySpan<uint> pixels)
     {
@@ -61,15 +73,51 @@ public sealed unsafe class SdlRenderer : IRenderer
             _outputWidth = width;
             _outputHeight = height;
             _layout = FrameLayout.For(width, height);
+            if (_widescreen)
+                _presentation = PresentationLayout.For(width, height);
         }
-        // Clear the entire output (including the black bars) before clipping drawing to the 800×600 viewport.
+        _pass = RenderPass.Ui;
+        // Clear the entire output (including the black bars) before clipping drawing to the active viewport.
         SDL_SetRenderClipRect(_renderer, null);
         SDL_SetRenderDrawColor(_renderer, 0, 0, 0, 255);
         SDL_RenderClear(_renderer);
 
-        var (clipX, clipY, clipW, clipH) = _layout.ClipRect(_outputWidth, _outputHeight);
+        var (clipX, clipY, clipW, clipH) = _widescreen
+            ? _presentation.AreaClipRect()
+            : _layout.ClipRect(_outputWidth, _outputHeight);
         var clip = new SDL_Rect { x = clipX, y = clipY, w = clipW, h = clipH };
         SDL_SetRenderClipRect(_renderer, &clip);
+    }
+
+    private SDL_FRect DestinationRect(int x, int y, int width, int height)
+    {
+        if (!_widescreen)
+        {
+            return new SDL_FRect
+            {
+                x = _layout.OffsetX + x * _layout.Scale,
+                y = _layout.OffsetY + y * _layout.Scale,
+                w = width * _layout.Scale,
+                h = height * _layout.Scale,
+            };
+        }
+        if (_pass == RenderPass.World)
+        {
+            return new SDL_FRect
+            {
+                x = _presentation.AreaX + x * _presentation.WorldScale,
+                y = _presentation.AreaY + y * _presentation.WorldScale,
+                w = width * _presentation.WorldScale,
+                h = height * _presentation.WorldScale,
+            };
+        }
+        return new SDL_FRect
+        {
+            x = _presentation.UiOffsetX + x,
+            y = _presentation.UiOffsetY + y,
+            w = width,
+            h = height,
+        };
     }
 
     public void Draw(ITexture texture, int x, int y)
@@ -77,13 +125,7 @@ public sealed unsafe class SdlRenderer : IRenderer
         var t = (Texture)texture;
         if (t.Width == 0 || t.Height == 0)
             return;
-        var dst = new SDL_FRect
-        {
-            x = _layout.OffsetX + x * _layout.Scale,
-            y = _layout.OffsetY + y * _layout.Scale,
-            w = t.Width * _layout.Scale,
-            h = t.Height * _layout.Scale,
-        };
+        var dst = DestinationRect(x, y, t.Width, t.Height);
         SDL_RenderTexture(_renderer, t.Handle, null, &dst);
     }
 
@@ -100,13 +142,7 @@ public sealed unsafe class SdlRenderer : IRenderer
         if (width == 0 || height == 0)
             return;
         var src = new SDL_FRect { x = sourceX, y = sourceY, w = width, h = height };
-        var dst = new SDL_FRect
-        {
-            x = _layout.OffsetX + x * _layout.Scale,
-            y = _layout.OffsetY + y * _layout.Scale,
-            w = width * _layout.Scale,
-            h = height * _layout.Scale,
-        };
+        var dst = DestinationRect(x, y, width, height);
         SDL_RenderTexture(_renderer, t.Handle, &src, &dst);
     }
 
@@ -153,13 +189,15 @@ public sealed unsafe class SdlRenderer : IRenderer
             SDL_BlendFactor.SDL_BLENDFACTOR_ZERO, SDL_BlendFactor.SDL_BLENDFACTOR_ONE, SDL_BlendOperation.SDL_BLENDOPERATION_ADD);
         SDL_SetRenderDrawBlendMode(_renderer, subtract);
         SDL_SetRenderDrawColor(_renderer, (byte)amount, (byte)amount, (byte)amount, 255);
-        var area = new SDL_FRect
-        {
-            x = _layout.OffsetX,
-            y = _layout.OffsetY,
-            w = IRenderer.FrameWidth * _layout.Scale,
-            h = IRenderer.FrameHeight * _layout.Scale,
-        };
+        var area = _widescreen
+            ? new SDL_FRect { x = _presentation.AreaX, y = _presentation.AreaY, w = _presentation.AreaWidth, h = _presentation.AreaHeight }
+            : new SDL_FRect
+            {
+                x = _layout.OffsetX,
+                y = _layout.OffsetY,
+                w = IRenderer.FrameWidth * _layout.Scale,
+                h = IRenderer.FrameHeight * _layout.Scale,
+            };
         SDL_RenderFillRect(_renderer, &area);
         SDL_SetRenderDrawBlendMode(_renderer, SDL_BlendMode.SDL_BLENDMODE_NONE);
     }
@@ -168,7 +206,12 @@ public sealed unsafe class SdlRenderer : IRenderer
 
     public uint[] Capture()
     {
-        var area = new SDL_Rect { x = _layout.OffsetX, y = _layout.OffsetY, w = IRenderer.FrameWidth * _layout.Scale, h = IRenderer.FrameHeight * _layout.Scale };
+        var area = _widescreen
+            ? new SDL_Rect { x = _presentation.AreaX, y = _presentation.AreaY, w = _presentation.AreaWidth, h = _presentation.AreaHeight }
+            : new SDL_Rect { x = _layout.OffsetX, y = _layout.OffsetY, w = IRenderer.FrameWidth * _layout.Scale, h = IRenderer.FrameHeight * _layout.Scale };
+        int outWidth = _widescreen ? _presentation.AreaWidth : IRenderer.FrameWidth;
+        int outHeight = _widescreen ? _presentation.AreaHeight : IRenderer.FrameHeight;
+        int sampleStep = _widescreen ? 1 : _layout.Scale;
         var surface = SDL_RenderReadPixels(_renderer, &area);
         if (surface == null)
             throw new InvalidOperationException($"SDL_RenderReadPixels: {SDL_GetError()}");
@@ -179,13 +222,12 @@ public sealed unsafe class SdlRenderer : IRenderer
                 throw new InvalidOperationException($"SDL_ConvertSurface: {SDL_GetError()}");
             try
             {
-                // One sample per frame pixel, whatever the current scale.
-                var pixels = new uint[IRenderer.FrameWidth * IRenderer.FrameHeight];
-                for (int y = 0; y < IRenderer.FrameHeight && y * _layout.Scale < rgba->h; y++)
+                var pixels = new uint[outWidth * outHeight];
+                for (int y = 0; y < outHeight && y * sampleStep < rgba->h; y++)
                 {
-                    var row = new ReadOnlySpan<uint>((byte*)rgba->pixels + y * _layout.Scale * rgba->pitch, rgba->w);
-                    for (int x = 0; x < IRenderer.FrameWidth && x * _layout.Scale < rgba->w; x++)
-                        pixels[y * IRenderer.FrameWidth + x] = row[x * _layout.Scale];
+                    var row = new ReadOnlySpan<uint>((byte*)rgba->pixels + y * sampleStep * rgba->pitch, rgba->w);
+                    for (int x = 0; x < outWidth && x * sampleStep < rgba->w; x++)
+                        pixels[y * outWidth + x] = row[x * sampleStep];
                 }
                 return pixels;
             }
@@ -200,13 +242,18 @@ public sealed unsafe class SdlRenderer : IRenderer
         }
     }
 
-    /// <summary>Window coordinates (from mouse events) to frame coordinates, with the layout of the last frame.</summary>
-    internal (int X, int Y) ToFrame(float windowX, float windowY)
+    /// <summary>Window coordinates (from mouse events) to UI and world coordinates, with the layout of the last frame.</summary>
+    internal ((int X, int Y) Ui, (int X, int Y) World) MapMouse(float windowX, float windowY)
     {
         float px, py;
         if (!SDL_RenderCoordinatesFromWindow(_renderer, windowX, windowY, &px, &py))
-            return (-1, -1);
-        return _layout.ToFrame(px, py);
+            return ((-1, -1), (-1, -1));
+        if (!_widescreen)
+        {
+            var frame = _layout.ToFrame(px, py);
+            return (frame, frame);
+        }
+        return (_presentation.ToUi(px, py), _presentation.ToWorld(px, py));
     }
 
     public void Dispose() => SDL_DestroyRenderer(_renderer);

@@ -621,11 +621,13 @@ public sealed class FieldMapTests : IDisposable
     }
 
     [Fact]
-    public void A_map_smaller_than_the_screen_never_scrolls()
+    public void A_map_smaller_than_the_screen_centers_and_never_scrolls()
     {
         var field = Field(Map(5, 5, [], [], []));
 
-        Assert.Equal((0, 0), field.Camera(10_000, 10_000));
+        // 320×160 inside 800×600 → centred at (-240, -220) regardless of the target point (docs/arquitetura/resolucao.md)
+        Assert.Equal((-240, -220), field.Camera(0, 0));
+        Assert.Equal((-240, -220), field.Camera(10_000, 10_000));
         Assert.Equal((320, 160), (field.PixelWidth, field.PixelHeight));
     }
 

@@ -13,15 +13,28 @@ public interface ITexture : IDisposable
 /// </summary>
 public interface IRenderer : IDisposable
 {
-    const int FrameWidth = 800;
-    const int FrameHeight = 600;
+    const int FrameWidth = OriginalScreen.Width;
+    const int FrameHeight = OriginalScreen.Height;
 
     string BackendName { get; }
+
+    /// <summary>Current presentation layout of the output (800×600 identity by default).</summary>
+    PresentationLayout Presentation => PresentationLayout.Original;
+
+    /// <summary>Visible world size in map pixels for the current frame.</summary>
+    Viewport WorldViewport => Presentation.WorldViewport;
 
     /// <summary>Uploads RGBA8888 pixels (R in the lowest byte, see <c>SpriteFile.Decode</c>); alpha 0 is transparent.</summary>
     ITexture CreateTexture(int width, int height, ReadOnlySpan<uint> pixels);
 
     void BeginFrame();
+
+    /// <summary>Switches drawing to the world pass (coordinates in <see cref="WorldViewport"/>, integer scale).</summary>
+    void BeginWorld() { }
+
+    /// <summary>Switches drawing to the UI pass (coordinates in the logical UI space).</summary>
+    void BeginUi() { }
+
     void Draw(ITexture texture, int x, int y);
 
     /// <summary>Draws the columns <paramref name="sourceX"/> .. <paramref name="sourceX"/> + <paramref name="width"/>

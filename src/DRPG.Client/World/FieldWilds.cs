@@ -1,6 +1,7 @@
 using DRPG.Client.Data;
 using DRPG.Client.Ui;
 using DRPG.Engine.Rendering;
+using DRPG.Shared.Formats.Map;
 using DRPG.Shared.Protocol;
 
 namespace DRPG.Client.World;
@@ -12,8 +13,19 @@ namespace DRPG.Client.World;
 /// </summary>
 public sealed class FieldWilds(FieldCollision collision, IStepResolver steps, IFieldSprites sprites, Random random)
 {
-    /// <summary>✅ <c>0x00afdba0</c> → <c>0x0085e760(tamer, 10, 12)</c>: entities beyond 10 × 12 cells of the tamer are dropped.</summary>
+    /// <summary>✅ <c>0x00afdba0</c> → <c>0x0085e760(tamer, 10, 12)</c>: entities beyond 10 × 12 cells of the tamer are dropped (original 800×600).</summary>
     public const int KeepRangeX = 10, KeepRangeY = 12;
+
+    /// <summary>
+    /// Keep range in cells for <paramref name="viewport"/>: identical to (<see cref="KeepRangeX"/>, <see cref="KeepRangeY"/>)
+    /// at 800×600, and expanded by the extra visible cells on wider/taller viewports so visible wilds are not dropped and re-spawned.
+    /// </summary>
+    public static (int X, int Y) KeepRangeFor(Viewport viewport)
+    {
+        int extraX = Math.Max(0, (viewport.Width - OriginalScreen.Width + MapFile.CellWidth - 1) / MapFile.CellWidth);
+        int extraY = Math.Max(0, (viewport.Height - OriginalScreen.Height + MapFile.CellHeight - 1) / MapFile.CellHeight);
+        return (KeepRangeX + extraX, KeepRangeY + extraY);
+    }
 
     private readonly List<WildEntity> _list = [];
     private readonly Dictionary<Serial, WildEntity> _bySerial = [];
@@ -44,16 +56,19 @@ public sealed class FieldWilds(FieldCollision collision, IStepResolver steps, IF
     }
 
     /// <summary>
-    /// ✅ <c>0x00afdba0</c> + <c>0x007f3df0</c>: drops the groups beyond 10 × 12 cells of <paramref name="tamer"/>, pops queued
+    /// ✅ <c>0x00afdba0</c> + <c>0x007f3df0</c>: drops the groups beyond the keep range of <paramref name="tamer"/>, pops queued
     /// commands at cell centres, walks and advances the animations.
     /// </summary>
-    public void Step(FieldEntity tamer)
+    public void Step(FieldEntity tamer) => Step(tamer, Viewport.Original);
+
+    public void Step(FieldEntity tamer, Viewport viewport)
     {
+        var (keepX, keepY) = KeepRangeFor(viewport);
         for (int i = _list.Count - 1; i >= 0; i--)
         {
             var wild = _list[i];
             var entity = wild.Entity;
-            if (Math.Abs(entity.Cell.X - tamer.Cell.X) > KeepRangeX || Math.Abs(entity.Cell.Y - tamer.Cell.Y) > KeepRangeY)
+            if (Math.Abs(entity.Cell.X - tamer.Cell.X) > keepX || Math.Abs(entity.Cell.Y - tamer.Cell.Y) > keepY)
             {
                 collision.Vacate(entity.Cell.X, entity.Cell.Y);
                 _bySerial.Remove(wild.Serial);

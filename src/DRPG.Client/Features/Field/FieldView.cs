@@ -24,12 +24,18 @@ public sealed class FieldView(IFieldSprites sprites, SpriteOptions options)
     /// <summary>✅ <c>0x00a121f0</c>: one logic step of the portal swirls.</summary>
     public void Step() => _portals.Step();
 
-    /// <summary>The cell under the screen point (<paramref name="screenX"/>, <paramref name="screenY"/>), or null outside the map.</summary>
-    public static Cell? CellAt(FieldMap map, FieldState state, int screenX, int screenY)
+    /// <summary>The cell under the viewport point (<paramref name="screenX"/>, <paramref name="screenY"/>), or null outside the map.</summary>
+    public static Cell? CellAt(FieldMap map, FieldState state, int screenX, int screenY) =>
+        CellAt(map, state, screenX, screenY, Viewport.Original);
+
+    public static Cell? CellAt(FieldMap map, FieldState state, int screenX, int screenY, Viewport viewport)
     {
         var tamer = state.Party.Tamer;
-        var (cameraX, cameraY) = map.Camera(tamer.WorldX, tamer.WorldY);
-        var cell = Cell.AtPixel(screenX + cameraX, screenY + cameraY);
+        var (cameraX, cameraY) = map.Camera(tamer.WorldX, tamer.WorldY, viewport);
+        int worldX = screenX + cameraX, worldY = screenY + cameraY;
+        if (worldX < 0 || worldY < 0)
+            return null;
+        var cell = Cell.AtPixel(worldX, worldY);
         return state.Area.Contains(cell) ? cell : null;
     }
 
@@ -39,15 +45,16 @@ public sealed class FieldView(IFieldSprites sprites, SpriteOptions options)
     public void Draw(IRenderer renderer, FieldMap map, FieldState state, SpriteOptions options)
     {
         int mapId = state.Area.MapId;
+        var viewport = renderer.WorldViewport;
         var tamer = state.Party.Tamer;
-        var (cameraX, cameraY) = map.Camera(tamer.WorldX, tamer.WorldY);
+        var (cameraX, cameraY) = map.Camera(tamer.WorldX, tamer.WorldY, viewport);
         map.DrawGround(renderer, cameraX, cameraY);
         _portals.DrawGround(renderer, map, cameraX, cameraY, options);
         DrawTargetRing(renderer, state, cameraX, cameraY, options);
 
         _drawer.Begin(options, mapId);
         _queue.Clear();
-        map.QueueObjects(_queue, cameraX, cameraY, SpriteEffects.ObjectLookOf(mapId, options));
+        map.QueueObjects(_queue, cameraX, cameraY, SpriteEffects.ObjectLookOf(mapId, options), viewport);
         state.Area.Wilds.QueueDraw(_queue, cameraX, cameraY, _drawer);
         state.Party.QueueDraw(_queue, cameraX, cameraY, _drawer);
         state.Area.Npcs.QueueDraw(_queue, cameraX, cameraY, _drawer);

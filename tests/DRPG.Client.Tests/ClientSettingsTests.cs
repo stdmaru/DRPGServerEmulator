@@ -52,4 +52,28 @@ public sealed class ClientSettingsTests : IDisposable
 
         Assert.Throws<ClientSettingsException>(() => ClientSettings.Load(_path));
     }
+
+    [Fact]
+    public void Display_options_are_read_and_default_to_800x600_windowed()
+    {
+        File.WriteAllText(_path, "[Display]\nWidth=1920\nHeight=1080\nFullscreen=true\n");
+
+        var settings = ClientSettings.Load(_path);
+
+        Assert.Equal(new DisplaySettings(1920, 1080, true), settings.Display);
+        Assert.Equal(new DisplaySettings(800, 600, false), ClientSettings.Local.Display);
+    }
+
+    [Theory]
+    [InlineData("Width=799")]
+    [InlineData("Height=599")]
+    [InlineData("Width=abc")]
+    [InlineData("Width=20000")]
+    [InlineData("Fullscreen=maybe")]
+    public void Invalid_display_options_throw(string line)
+    {
+        File.WriteAllText(_path, $"[Display]\n{line}\n");
+
+        Assert.Throws<ClientSettingsException>(() => ClientSettings.Load(_path));
+    }
 }

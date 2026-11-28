@@ -172,7 +172,7 @@ public sealed class GameScene(GameContext game, Random random) : IScene
 
         if (!_lost && _map is not null && _state is not null)
         {
-            RunField(session, nowMs);
+            RunField(session, renderer.WorldViewport, nowMs);
             if (_state.Transition.Phase == MapTransitionPhase.ReadyToLoad)
             {
                 ChangeMap(renderer, world, _state, nowMs);
@@ -311,7 +311,7 @@ public sealed class GameScene(GameContext game, Random random) : IScene
     /// ✅ <c>0x00b4c1a0</c> / <c>0x00b4e550</c>: the map packets to the handlers; while no map change locks the field, a ground click
     /// or hold to the actions and the throttled <c>0x20</c>; then the logic steps and the cursor.
     /// </summary>
-    private void RunField(WorldSession session, ulong nowMs)
+    private void RunField(WorldSession session, Viewport viewport, ulong nowMs)
     {
         while (session.TryReceive(out var packet))
         {
@@ -326,14 +326,14 @@ public sealed class GameScene(GameContext game, Random random) : IScene
             var mouse = game.Mouse;
             if (!mouse.Down)
                 _actions!.ReleaseGround();
-            if ((mouse.Pressed || mouse.Down) && GroundCellUnderMouse() is { } cell)
+            if ((mouse.Pressed || mouse.Down) && GroundCellUnderMouse(viewport) is { } cell)
                 _actions!.PressGround(cell, mouse.Pressed);
             _actions!.Update(nowMs);
         }
 
-        RunLogic(nowMs);
-        _state.Hover(GroundCellUnderMouse());
-        UpdateCursor(session.Character!);
+        RunLogic(nowMs, viewport);
+        _state.Hover(GroundCellUnderMouse(viewport));
+        UpdateCursor(session.Character!, viewport);
     }
 
     private void StartLogic(ulong nowMs)
@@ -344,21 +344,23 @@ public sealed class GameScene(GameContext game, Random random) : IScene
     }
 
     /// <summary>✅ <c>0x00b4e550</c>: the logic in fixed steps from the real time, never more than <see cref="MaxStepsPerFrame"/> at once.</summary>
-    private void RunLogic(ulong nowMs)
+    private void RunLogic(ulong nowMs, Viewport viewport)
     {
         if (!_started)
             return;
         long due = (long)(nowMs - _startMs) * StepsPerSecond / 1000;
         long steps = Math.Min(due - _stepsRun, MaxStepsPerFrame);
         for (long i = 0; i < steps; i++)
-            Step();
+            Step(viewport);
         _stepsRun = steps == MaxStepsPerFrame ? due : _stepsRun + Math.Max(0, steps);
     }
 
-    /// <summary>One logic step of the field (<see cref="FieldState.Step"/>) and of its portal swirls.</summary>
-    internal void Step()
+    /// <summary>One logic step of the field (<see cref="FieldState.Step()"/>) and of its portal swirls.</summary>
+    internal void Step() => Step(Viewport.Original);
+
+    internal void Step(Viewport viewport)
     {
-        _state!.Step();
+        _state!.Step(viewport);
         _view.Step();
     }
 
@@ -366,29 +368,34 @@ public sealed class GameScene(GameContext game, Random random) : IScene
     /// ✅ <c>0x00b4e550</c> lines 254 and 604-606: <see cref="CursorKind.Portal"/> over portal cells (overrides the attack cursor set in
     /// <c>0x00a0d340</c>), otherwise <see cref="EntityPlates.HoverCursor"/> (1..7 over digimon, 0 elsewhere).
     /// </summary>
-    private void UpdateCursor(CharacterDataPacket character) =>
-        _cursor = GroundCellUnderMouse() is { } cell && FieldView.IsPortal(_state!, cell)
+    private void UpdateCursor(CharacterDataPacket character, Viewport viewport) =>
+        _cursor = GroundCellUnderMouse(viewport) is { } cell && FieldView.IsPortal(_state!, cell)
             ? CursorKind.Portal
             : EntityPlates.HoverCursor(_state!, character);
 
-    /// <summary>✅ <c>0x00b91ec0</c>: the map cell under the mouse, or null when the mouse is off the frame, over the HUD or off the map.</summary>
-    private Cell? GroundCellUnderMouse()
+    /// <summary>✅ <c>0x00b91ec0</c>: the map cell under the mouse, or null when the mouse is off the viewport, over the HUD/windows or off the map.</summary>
+    private Cell? GroundCellUnderMouse(Viewport viewport)
     {
         var mouse = game.Mouse;
-        if (mouse.X < 0 || mouse.Y < 0 || mouse.X >= IRenderer.FrameWidth || mouse.Y >= IRenderer.FrameHeight || _hud.Covers(mouse.X, mouse.Y)
-            || _windows.Covers(mouse.X, mouse.Y))
+        if (mouse.WorldX < 0 || mouse.WorldY < 0 || mouse.WorldX >= viewport.Width || mouse.WorldY >= viewport.Height)
             return null;
-        return FieldView.CellAt(_map!, _state!, mouse.X, mouse.Y);
+        bool inUi = mouse.X >= 0 && mouse.Y >= 0 && mouse.X < OriginalScreen.Width && mouse.Y < OriginalScreen.Height;
+        if (inUi && (_hud.Covers(mouse.X, mouse.Y) || _windows.Covers(mouse.X, mouse.Y)))
+            return null;
+        return FieldView.CellAt(_map!, _state!, mouse.WorldX, mouse.WorldY, viewport);
     }
 
     /// <summary>✅ <c>0x00b4b550</c>: the field (<see cref="FieldView"/>), then the HUD (the bar) and the windows (<c>0x00b9a7c0</c>).</summary>
     private void DrawField(IRenderer renderer, FieldMap map, FieldState state, WorldSession session, ulong nowMs)
     {
+        renderer.BeginWorld();
         _view.Draw(renderer, map, state, game.SpriteOptions);
         var character = session.Character!;
-        var (cameraX, cameraY) = map.Camera(state.Party.Tamer.WorldX, state.Party.Tamer.WorldY);
+        var (cameraX, cameraY) = map.Camera(state.Party.Tamer.WorldX, state.Party.Tamer.WorldY, renderer.WorldViewport);
         _plates.Draw(renderer, state, character, cameraX, cameraY, game.SpriteOptions, game.Options.Language, nowMs);
         _plates.DrawAlwaysNames(renderer, state, Data.Npcs, cameraX, cameraY, game.SpriteOptions);
+
+        renderer.BeginUi();
         var leader = character.Party[0];
         var tamer = state.Party.Tamer.Cell;
         _hud.Frame(renderer, new HudValues(

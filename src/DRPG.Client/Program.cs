@@ -53,7 +53,12 @@ internal static class Program
         ulong screenshotAtMs = ulong.TryParse(Environment.GetEnvironmentVariable(ScreenshotDelayVariable), out var delay) ? delay : 1000;
         var settings = ClientSettings.Load(Path.Combine(AppContext.BaseDirectory, ClientSettings.FileName));
 
-        using var platform = new SdlPlatform(WindowTitle, fullscreen: false, hidden: screenshot is not null);
+        using var platform = new SdlPlatform(WindowTitle,
+            fullscreen: settings.Display.Fullscreen,
+            hidden: screenshot is not null,
+            width: settings.Display.Width,
+            height: settings.Display.Height,
+            resizable: true);
         var renderer = platform.Renderer;
         Console.WriteLine($"renderer: {renderer.BackendName}");
         var resource = PackArchive.Open(install.ResourcePath);
@@ -133,7 +138,7 @@ internal static class Program
                 cursor.Draw(renderer, now, scenes.Current?.Cursor ?? CursorKind.Normal);
             if (screenshot is not null && loadedAtMs is { } shotLoaded && now - shotLoaded >= screenshotAtMs)
             {
-                Screenshot.WritePpm(screenshot, renderer.Capture(), IRenderer.FrameWidth, IRenderer.FrameHeight);
+                Screenshot.WritePpm(screenshot, renderer.Capture(), renderer.Presentation.AreaWidth, renderer.Presentation.AreaHeight);
                 return 0;
             }
             renderer.EndFrame();
