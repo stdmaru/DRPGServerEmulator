@@ -17,6 +17,21 @@ public readonly record struct FrameLayout(int Scale, int OffsetX, int OffsetY)
             (outputHeight - IRenderer.FrameHeight * scale) / 2);
     }
 
+    /// <summary>
+    /// Physical rectangle of the 800×600 frame clamped to the output size, so drawing is clipped to the viewport
+    /// and never leaks into the black bars.
+    /// </summary>
+    public (int X, int Y, int Width, int Height) ClipRect(int outputWidth, int outputHeight)
+    {
+        int clampedWidth = Math.Max(0, outputWidth);
+        int clampedHeight = Math.Max(0, outputHeight);
+        int left = Math.Clamp(OffsetX, 0, clampedWidth);
+        int top = Math.Clamp(OffsetY, 0, clampedHeight);
+        int right = Math.Clamp(OffsetX + IRenderer.FrameWidth * Scale, left, clampedWidth);
+        int bottom = Math.Clamp(OffsetY + IRenderer.FrameHeight * Scale, top, clampedHeight);
+        return (left, top, right - left, bottom - top);
+    }
+
     /// <summary>Output pixel to frame coordinate.</summary>
     public (int X, int Y) ToFrame(float outputX, float outputY) =>
         ((int)MathF.Floor((outputX - OffsetX) / Scale), (int)MathF.Floor((outputY - OffsetY) / Scale));

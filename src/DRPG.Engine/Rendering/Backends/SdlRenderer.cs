@@ -16,6 +16,7 @@ public sealed unsafe class SdlRenderer : IRenderer
 
     // Layout of the 800×600 frame inside the window, recomputed every frame from the real output size.
     private FrameLayout _layout = new(1, 0, 0);
+    private int _outputWidth = IRenderer.FrameWidth, _outputHeight = IRenderer.FrameHeight;
 
     public SdlRenderer(SDL_Window* window, string? preferredDriver = "gpu")
     {
@@ -57,10 +58,18 @@ public sealed unsafe class SdlRenderer : IRenderer
         int width, height;
         if (SDL_GetCurrentRenderOutputSize(_renderer, &width, &height))
         {
+            _outputWidth = width;
+            _outputHeight = height;
             _layout = FrameLayout.For(width, height);
         }
+        // Clear the entire output (including the black bars) before clipping drawing to the 800×600 viewport.
+        SDL_SetRenderClipRect(_renderer, null);
         SDL_SetRenderDrawColor(_renderer, 0, 0, 0, 255);
         SDL_RenderClear(_renderer);
+
+        var (clipX, clipY, clipW, clipH) = _layout.ClipRect(_outputWidth, _outputHeight);
+        var clip = new SDL_Rect { x = clipX, y = clipY, w = clipW, h = clipH };
+        SDL_SetRenderClipRect(_renderer, &clip);
     }
 
     public void Draw(ITexture texture, int x, int y)
