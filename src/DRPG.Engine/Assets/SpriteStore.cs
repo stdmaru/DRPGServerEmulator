@@ -4,8 +4,8 @@ using DRPG.Shared.Formats.Sprite;
 
 namespace DRPG.Engine.Assets;
 
-/// <summary>Uploads sprites from <c>resource.hf/.pf</c> as textures, one per frame, read 1:1 and cached by name.</summary>
-public sealed class SpriteStore(PackArchive pack, IRenderer renderer) : IDisposable
+/// <summary>Uploads sprites from <c>resource.hf/.pf</c> as textures, one per frame, with optional HD density overrides.</summary>
+public sealed class SpriteStore(PackArchive pack, IRenderer renderer, HdAssetResolver? hdAssets = null) : IDisposable
 {
     private readonly Dictionary<string, ITexture[]> _cache = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, SpriteFrames> _lazy = new(StringComparer.OrdinalIgnoreCase);
@@ -118,14 +118,28 @@ public sealed class SpriteStore(PackArchive pack, IRenderer renderer) : IDisposa
         if (_cache.TryGetValue(key, out var frames))
             return frames;
         var sprite = Parse(path);
+        var hd = hdAssets is not null && hdAssets.TryLoad(path, sprite, renderer.Presentation.UiScale, out var parsedHd, out _)
+            ? parsedHd
+            : null;
         frames = new ITexture[sprite.Frames.Count];
         for (int i = 0; i < frames.Length; i++)
         {
             var info = sprite.Frames[i];
-            var pixels = sprite.Decode(sprite.Image, i);
-            if (disabled)
-                Disable(pixels);
-            frames[i] = renderer.CreateTexture(info.Width, info.Height, pixels);
+            if (hd is not null)
+            {
+                var hdInfo = hd.Frames[i];
+                var pixels = hd.Decode(hd.Image, i);
+                if (disabled)
+                    Disable(pixels);
+                frames[i] = renderer.CreateScaledTexture(info.Width, info.Height, hdInfo.Width, hdInfo.Height, pixels, linearFilter: true);
+            }
+            else
+            {
+                var pixels = sprite.Decode(sprite.Image, i);
+                if (disabled)
+                    Disable(pixels);
+                frames[i] = renderer.CreateTexture(info.Width, info.Height, pixels);
+            }
         }
         _cache[key] = frames;
         return frames;

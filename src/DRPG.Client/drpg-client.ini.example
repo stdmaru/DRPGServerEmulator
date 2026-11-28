@@ -8,3 +8,10 @@ Channel=127.0.0.1:7000
 ; ❓ Provisional: the original picks the map server by world and map id; here one address serves every map.
 Map=127.0.0.1:7002
 Global=127.0.0.1:7003
+
+[Display]
+; Window size (minimum 800x600), fullscreen (true/false), and UI scale (auto or a factor in 1..4, e.g. 1.25, 1.5, 2).
+Width=800
+Height=600
+Fullscreen=false
+UiScale=auto

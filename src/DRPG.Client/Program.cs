@@ -58,11 +58,13 @@ internal static class Program
             hidden: screenshot is not null,
             width: settings.Display.Width,
             height: settings.Display.Height,
-            resizable: true);
+            resizable: true,
+            uiScaleMode: settings.Display.UiScale);
         var renderer = platform.Renderer;
         Console.WriteLine($"renderer: {renderer.BackendName}");
         var resource = PackArchive.Open(install.ResourcePath);
-        using var sprites = new SpriteStore(resource, renderer);
+        var hdAssets = new HdAssetResolver(Path.Combine(AppContext.BaseDirectory, "hd"), Console.Error.WriteLine);
+        using var sprites = new SpriteStore(resource, renderer, hdAssets);
         using var font = OpenUiFont();
         using var uiText = new UiText(font);
         using var audio = AudioFactory.Create(Console.Error.WriteLine);

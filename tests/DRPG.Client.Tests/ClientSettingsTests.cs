@@ -1,3 +1,5 @@
+using DRPG.Engine.Rendering;
+
 namespace DRPG.Client.Tests;
 
 public sealed class ClientSettingsTests : IDisposable
@@ -56,12 +58,12 @@ public sealed class ClientSettingsTests : IDisposable
     [Fact]
     public void Display_options_are_read_and_default_to_800x600_windowed()
     {
-        File.WriteAllText(_path, "[Display]\nWidth=1920\nHeight=1080\nFullscreen=true\n");
+        File.WriteAllText(_path, "[Display]\nWidth=1920\nHeight=1080\nFullscreen=true\nUiScale=1.25\n");
 
         var settings = ClientSettings.Load(_path);
 
-        Assert.Equal(new DisplaySettings(1920, 1080, true), settings.Display);
-        Assert.Equal(new DisplaySettings(800, 600, false), ClientSettings.Local.Display);
+        Assert.Equal(new DisplaySettings(1920, 1080, true, new UiScaleMode(1.25)), settings.Display);
+        Assert.Equal(new DisplaySettings(800, 600, false, UiScaleMode.Auto), ClientSettings.Local.Display);
     }
 
     [Theory]
@@ -70,6 +72,9 @@ public sealed class ClientSettingsTests : IDisposable
     [InlineData("Width=abc")]
     [InlineData("Width=20000")]
     [InlineData("Fullscreen=maybe")]
+    [InlineData("UiScale=0.5")]
+    [InlineData("UiScale=5")]
+    [InlineData("UiScale=abc")]
     public void Invalid_display_options_throw(string line)
     {
         File.WriteAllText(_path, $"[Display]\n{line}\n");

@@ -16,6 +16,7 @@ public sealed unsafe class SdlRenderer : IRenderer
 
     private readonly SDL_Renderer* _renderer;
     private readonly bool _widescreen;
+    private readonly UiScaleMode _uiScaleMode;
 
     // Layout of the frame inside the window, recomputed every frame from the real output size.
     private FrameLayout _layout = new(1, 0, 0);
@@ -24,9 +25,10 @@ public sealed unsafe class SdlRenderer : IRenderer
     private UiGroup _uiGroup = UiGroup.TopLeft;
     private int _outputWidth = IRenderer.FrameWidth, _outputHeight = IRenderer.FrameHeight;
 
-    public SdlRenderer(SDL_Window* window, string? preferredDriver = "gpu", bool widescreen = false)
+    public SdlRenderer(SDL_Window* window, string? preferredDriver = "gpu", bool widescreen = false, UiScaleMode? uiScaleMode = null)
     {
         _widescreen = widescreen;
+        _uiScaleMode = uiScaleMode ?? UiScaleMode.Auto;
         _renderer = preferredDriver is null ? null : SDL_CreateRenderer(window, preferredDriver);
         if (_renderer == null)
             _renderer = SDL_CreateRenderer(window, (string?)null);
@@ -42,6 +44,8 @@ public sealed unsafe class SdlRenderer : IRenderer
 
     public PresentationLayout Presentation => _widescreen ? _presentation : PresentationLayout.Original;
 
+    public double CurrentScale => !_widescreen ? _layout.Scale : (_pass == RenderPass.World ? _presentation.WorldScale : _presentation.UiScale);
+
     public void BeginWorld() => _pass = RenderPass.World;
 
     public void BeginUi() => BeginUi(UiGroup.TopLeft);
@@ -52,25 +56,29 @@ public sealed unsafe class SdlRenderer : IRenderer
         _uiGroup = group;
     }
 
-    public ITexture CreateTexture(int width, int height, ReadOnlySpan<uint> pixels)
+    public ITexture CreateTexture(int width, int height, ReadOnlySpan<uint> pixels) =>
+        CreateScaledTexture(width, height, width, height, pixels, linearFilter: false);
+
+    public ITexture CreateScaledTexture(int logicalWidth, int logicalHeight, int pixelWidth, int pixelHeight,
+        ReadOnlySpan<uint> pixels, bool linearFilter = true)
     {
-        if (pixels.Length < width * height)
+        if (pixels.Length < pixelWidth * pixelHeight)
             throw new ArgumentException("not enough pixels", nameof(pixels));
         var texture = SDL_CreateTexture(_renderer, SDL_PixelFormat.SDL_PIXELFORMAT_ABGR8888,
-            SDL_TextureAccess.SDL_TEXTUREACCESS_STATIC, Math.Max(width, 1), Math.Max(height, 1));
+            SDL_TextureAccess.SDL_TEXTUREACCESS_STATIC, Math.Max(pixelWidth, 1), Math.Max(pixelHeight, 1));
         if (texture == null)
             throw new InvalidOperationException($"SDL_CreateTexture: {SDL_GetError()}");
+        var scaleMode = linearFilter ? SDL_ScaleMode.SDL_SCALEMODE_LINEAR : SDL_ScaleMode.SDL_SCALEMODE_NEAREST;
         SDL_SetTextureBlendMode(texture, SDL_BlendMode.SDL_BLENDMODE_BLEND);
-        SDL_SetTextureScaleMode(texture, SDL_ScaleMode.SDL_SCALEMODE_NEAREST);
-        if (width > 0 && height > 0)
+        SDL_SetTextureScaleMode(texture, scaleMode);
+        if (pixelWidth > 0 && pixelHeight > 0)
             fixed (uint* p = pixels)
-                SDL_UpdateTexture(texture, null, (IntPtr)p, width * 4);
-        return new Texture(texture, width, height);
+                SDL_UpdateTexture(texture, null, (IntPtr)p, pixelWidth * 4);
+        return new Texture(texture, logicalWidth, logicalHeight, pixelWidth, pixelHeight, linearFilter);
     }
 
     /// <summary>
-    /// Reads the output size and centers the frame at the largest whole-number scale that fits, never below 1×.
-    /// A window smaller than 800×600 crops the frame instead of shrinking it, so sprites never deform.
+    /// Reads the output size and recomputes the frame/presentation layout for this frame.
     /// </summary>
     public void BeginFrame()
     {
@@ -81,7 +89,7 @@ public sealed unsafe class SdlRenderer : IRenderer
             _outputHeight = height;
             _layout = FrameLayout.For(width, height);
             if (_widescreen)
-                _presentation = PresentationLayout.For(width, height);
+                _presentation = PresentationLayout.For(width, height, worldScale: 1, _uiScaleMode);
         }
         _pass = RenderPass.Ui;
         _uiGroup = UiGroup.TopLeft;
@@ -120,13 +128,20 @@ public sealed unsafe class SdlRenderer : IRenderer
             };
         }
         var (dx, dy) = _uiGroup.Offset(_presentation);
-        return new SDL_FRect
-        {
-            x = _presentation.UiOffsetX + x + dx,
-            y = _presentation.UiOffsetY + y + dy,
-            w = width,
-            h = height,
-        };
+        var (rx, ry, rw, rh) = _presentation.ToPhysicalUiRect(x + dx, y + dy, width, height);
+        return new SDL_FRect { x = rx, y = ry, w = rw, h = rh };
+    }
+
+    private void SyncFilter(Texture t)
+    {
+        // World sprites are always nearest (integer scale). HD/scaled UI textures are always linear.
+        // 1× UI textures switch to linear only under fractional UI scales, staying nearest at integer scales.
+        bool wantLinear = t.IsHighDensity || (_widescreen && _pass == RenderPass.Ui
+            && Math.Abs(_presentation.UiScale - Math.Round(_presentation.UiScale)) > 0.001);
+        if (t.LinearFilter == wantLinear)
+            return;
+        t.LinearFilter = wantLinear;
+        SDL_SetTextureScaleMode(t.Handle, wantLinear ? SDL_ScaleMode.SDL_SCALEMODE_LINEAR : SDL_ScaleMode.SDL_SCALEMODE_NEAREST);
     }
 
     public void Draw(ITexture texture, int x, int y)
@@ -134,6 +149,7 @@ public sealed unsafe class SdlRenderer : IRenderer
         var t = (Texture)texture;
         if (t.Width == 0 || t.Height == 0)
             return;
+        SyncFilter(t);
         var dst = DestinationRect(x, y, t.Width, t.Height);
         SDL_RenderTexture(_renderer, t.Handle, null, &dst);
     }
@@ -150,7 +166,10 @@ public sealed unsafe class SdlRenderer : IRenderer
         height = Math.Clamp(height, 0, t.Height - sourceY);
         if (width == 0 || height == 0)
             return;
-        var src = new SDL_FRect { x = sourceX, y = sourceY, w = width, h = height };
+        SyncFilter(t);
+        float scaleX = (float)t.PixelWidth / t.Width;
+        float scaleY = (float)t.PixelHeight / t.Height;
+        var src = new SDL_FRect { x = sourceX * scaleX, y = sourceY * scaleY, w = width * scaleX, h = height * scaleY };
         var dst = DestinationRect(x, y, width, height);
         SDL_RenderTexture(_renderer, t.Handle, &src, &dst);
     }
@@ -267,11 +286,15 @@ public sealed unsafe class SdlRenderer : IRenderer
 
     public void Dispose() => SDL_DestroyRenderer(_renderer);
 
-    private sealed class Texture(SDL_Texture* handle, int width, int height) : ITexture
+    private sealed class Texture(SDL_Texture* handle, int width, int height, int pixelWidth, int pixelHeight, bool linearFilter) : ITexture
     {
         public SDL_Texture* Handle { get; private set; } = handle;
         public int Width { get; } = width;
         public int Height { get; } = height;
+        public int PixelWidth { get; } = pixelWidth;
+        public int PixelHeight { get; } = pixelHeight;
+        public bool IsHighDensity { get; } = pixelWidth != width || pixelHeight != height;
+        public bool LinearFilter { get; set; } = linearFilter;
 
         public void Dispose()
         {

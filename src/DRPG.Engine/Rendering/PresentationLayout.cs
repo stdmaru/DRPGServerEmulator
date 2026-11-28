@@ -33,10 +33,13 @@ public readonly record struct PresentationLayout(
 
     /// <summary>
     /// Computes the presentation layout for an output of <paramref name="outputWidth"/> × <paramref name="outputHeight"/>.
-    /// In Stage 2, UI is anchored across the full presentation area at 1× (<paramref name="scaleUi"/> = false);
-    /// Stage 3 enables fractional UI scaling (<c>areaHeight / 600</c>).
+    /// Applies aspect-ratio clamping (4:3 to 2.39), integer world scale, and fractional (<see cref="UiScaleMode.Auto"/>)
+    /// or integer (1/2/3) UI scaling.
     /// </summary>
-    public static PresentationLayout For(int outputWidth, int outputHeight, int worldScale = 1, bool scaleUi = false)
+    public static PresentationLayout For(int outputWidth, int outputHeight, int worldScale = 1) =>
+        For(outputWidth, outputHeight, worldScale, UiScaleMode.Auto);
+
+    public static PresentationLayout For(int outputWidth, int outputHeight, int worldScale, UiScaleMode uiScaleMode)
     {
         if (outputWidth <= 0 || outputHeight <= 0)
         {
@@ -68,18 +71,40 @@ public readonly record struct PresentationLayout(
         int areaY = (outputHeight - areaH) / 2;
         var viewport = new Viewport(Math.Max(1, areaW / scale), Math.Max(1, areaH / scale));
 
-        double uiScale = scaleUi ? (double)areaH / OriginalScreen.Height : 1.0;
-        int logicalUiW = scaleUi ? (int)Math.Round(areaW / uiScale) : areaW;
-        int logicalUiH = scaleUi ? OriginalScreen.Height : areaH;
-        int uiOffsetX = areaX;
-        int uiOffsetY = areaY;
+        double uiScale = ResolveUiScale(areaW, areaH, uiScaleMode);
+        int logicalUiW = Math.Max(OriginalScreen.Width, (int)Math.Round(areaW / uiScale, MidpointRounding.AwayFromZero));
+        int logicalUiH = Math.Max(OriginalScreen.Height, (int)Math.Round(areaH / uiScale, MidpointRounding.AwayFromZero));
 
         return new PresentationLayout(
             outputWidth, outputHeight,
             areaX, areaY, areaW, areaH,
             scale, viewport,
             uiScale, logicalUiW, logicalUiH,
-            uiOffsetX, uiOffsetY);
+            areaX, areaY);
+    }
+
+    private static double ResolveUiScale(int areaWidth, int areaHeight, UiScaleMode mode)
+    {
+        double maxFit = Math.Min((double)areaWidth / OriginalScreen.Width, (double)areaHeight / OriginalScreen.Height);
+        if (mode.FixedScale is { } requested)
+            return Math.Max(1.0, Math.Min(requested, maxFit));
+        if (areaHeight <= OriginalScreen.Height)
+            return 1.0;
+        // +0.25 per 480 px above 600p: 1.0 at 600p, 1.25 at 1080p (1536×864), ~1.44 at 1440p, ~1.81 at 4K.
+        return 1.0 + (areaHeight - OriginalScreen.Height) / 1920.0;
+    }
+
+    /// <summary>
+    /// Converts a logical UI rectangle to physical output pixels by rounding both edges independently,
+    /// avoiding 1-pixel seams between adjacent UI pieces under fractional scales (docs/arquitetura/resolucao.md).
+    /// </summary>
+    public (int X, int Y, int Width, int Height) ToPhysicalUiRect(int logicalX, int logicalY, int logicalWidth, int logicalHeight)
+    {
+        int x0 = UiOffsetX + (int)Math.Round(logicalX * UiScale, MidpointRounding.AwayFromZero);
+        int y0 = UiOffsetY + (int)Math.Round(logicalY * UiScale, MidpointRounding.AwayFromZero);
+        int x1 = UiOffsetX + (int)Math.Round((logicalX + logicalWidth) * UiScale, MidpointRounding.AwayFromZero);
+        int y1 = UiOffsetY + (int)Math.Round((logicalY + logicalHeight) * UiScale, MidpointRounding.AwayFromZero);
+        return (x0, y0, Math.Max(0, x1 - x0), Math.Max(0, y1 - y0));
     }
 
     /// <summary>Physical clip rectangle of the presentation area, clamped to the output bounds.</summary>
@@ -98,9 +123,13 @@ public readonly record struct PresentationLayout(
     public (int X, int Y) ToWorld(float outputX, float outputY) =>
         ((int)MathF.Floor((outputX - AreaX) / WorldScale), (int)MathF.Floor((outputY - AreaY) / WorldScale));
 
-    /// <summary>Converts an output pixel to a coordinate inside the logical UI area.</summary>
+    /// <summary>
+    /// Converts an output pixel to a coordinate inside the logical UI area: exact inverse of <see cref="ToPhysicalUiRect"/>,
+    /// so every physical pixel drawn inside an element hits that element (including exact half-pixel boundaries such as 1.25×).
+    /// </summary>
     public (int X, int Y) ToUi(float outputX, float outputY) =>
-        ((int)Math.Floor((outputX - UiOffsetX) / UiScale), (int)Math.Floor((outputY - UiOffsetY) / UiScale));
+        ((int)Math.Ceiling((outputX - UiOffsetX + 0.5) / UiScale) - 1,
+         (int)Math.Ceiling((outputY - UiOffsetY + 0.5) / UiScale) - 1);
 
     /// <summary>True when a world coordinate lies inside <see cref="WorldViewport"/>.</summary>
     public bool ContainsWorld(int worldX, int worldY) =>

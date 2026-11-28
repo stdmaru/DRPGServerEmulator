@@ -3,12 +3,16 @@ using DRPG.Engine.Rendering;
 
 namespace DRPG.Client;
 
-/// <summary>Display options from <c>[Display]</c> in <c>drpg-client.ini</c> (default: original 800×600 windowed).</summary>
-public sealed record DisplaySettings(int Width, int Height, bool Fullscreen)
+/// <summary>Display options from <c>[Display]</c> in <c>drpg-client.ini</c> (default: original 800×600 windowed, auto UI scale).</summary>
+public sealed record DisplaySettings(int Width, int Height, bool Fullscreen, UiScaleMode UiScale)
 {
     public const int MaxDimension = 16_384;
 
-    public static readonly DisplaySettings Default = new(OriginalScreen.Width, OriginalScreen.Height, Fullscreen: false);
+    public static readonly DisplaySettings Default = new(OriginalScreen.Width, OriginalScreen.Height, Fullscreen: false, UiScaleMode.Auto);
+
+    public DisplaySettings(int width, int height, bool fullscreen) : this(width, height, fullscreen, UiScaleMode.Auto)
+    {
+    }
 }
 
 /// <summary>A server address from <c>drpg-client.ini</c>.</summary>
@@ -59,7 +63,15 @@ public sealed record ClientSettings(ServerAddress Login, ServerAddress Channel, 
             new DisplaySettings(
                 Dimension(values, "display.width", OriginalScreen.Width, DisplaySettings.Default.Width),
                 Dimension(values, "display.height", OriginalScreen.Height, DisplaySettings.Default.Height),
-                Flag(values, "display.fullscreen", DisplaySettings.Default.Fullscreen)));
+                Flag(values, "display.fullscreen", DisplaySettings.Default.Fullscreen),
+                ScaleMode(values, "display.uiscale", DisplaySettings.Default.UiScale)));
+    }
+
+    private static UiScaleMode ScaleMode(Dictionary<string, string> values, string key, UiScaleMode fallback)
+    {
+        if (!values.TryGetValue(key, out var text))
+            return fallback;
+        return UiScaleMode.Parse(text) ?? throw new ClientSettingsException($"{FileName}: {key} must be auto or a number between 1 and 4");
     }
 
     private static ServerAddress Address(Dictionary<string, string> values, string key, ServerAddress fallback)

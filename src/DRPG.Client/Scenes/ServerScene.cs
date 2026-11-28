@@ -141,8 +141,8 @@ public sealed class ServerScene(GameContext game) : IScene
         account.Update(nowMs);
         FollowAccount(account, nowMs);
 
-        renderer.BeginUi(FixedScreen.Group);
-        using var _ = game.Mouse.Enter(FixedScreen.Group, renderer.Presentation);
+        renderer.BeginUi(UiGroup.Center);
+        using var _ = game.Mouse.Enter(UiGroup.Center, renderer.Presentation);
         try
         {
             renderer.Draw(_background, 0, 0);
@@ -160,8 +160,11 @@ public sealed class ServerScene(GameContext game) : IScene
             ArtsAndPanels(renderer, nowMs, clickable);
             Messages(renderer);
 
+            renderer.BeginUi(UiGroup.TopLeft);
             game.DrawVersion(renderer, 1);
+            renderer.BeginUi(UiGroup.BottomLeft);
             game.Text.Draw(renderer, game.Texts[0x5eb], 5, 585);       // ✅ copyright, 0x5eb
+            renderer.BeginUi(UiGroup.Center);
             _lastPanelOpen = _panelOpen;
             if (_fade is { } fade)
             {

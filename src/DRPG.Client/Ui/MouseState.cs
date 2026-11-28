@@ -86,8 +86,8 @@ public sealed class MouseState
     }
 
     /// <summary>
-    /// Temporarily shifts <see cref="X"/> and <see cref="Y"/> into <paramref name="group"/>'s original 800×600 space
-    /// for fixed 4:3 scenes, restoring the logical coordinates when disposed.
+    /// Temporarily shifts <see cref="X"/> and <see cref="Y"/> into <paramref name="group"/>'s original 800×600 space,
+    /// restoring the logical UI coordinates when disposed.
     /// </summary>
     public GroupScope Enter(UiGroup group, PresentationLayout layout)
     {

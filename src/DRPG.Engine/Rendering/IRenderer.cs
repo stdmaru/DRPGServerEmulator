@@ -3,8 +3,17 @@ namespace DRPG.Engine.Rendering;
 /// <summary>A GPU texture owned by a renderer. Only the renderer that created it can draw it.</summary>
 public interface ITexture : IDisposable
 {
+    /// <summary>Logical width in 800×600 UI units or world pixels (never changes with HD density).</summary>
     int Width { get; }
+
+    /// <summary>Logical height in 800×600 UI units or world pixels (never changes with HD density).</summary>
     int Height { get; }
+
+    /// <summary>Physical pixel width of the backing GPU texture.</summary>
+    int PixelWidth => Width;
+
+    /// <summary>Physical pixel height of the backing GPU texture.</summary>
+    int PixelHeight => Height;
 }
 
 /// <summary>
@@ -24,8 +33,18 @@ public interface IRenderer : IDisposable
     /// <summary>Visible world size in map pixels for the current frame.</summary>
     Viewport WorldViewport => Presentation.WorldViewport;
 
+    /// <summary>Active scale factor for the current pass (world integer scale or UI scale).</summary>
+    double CurrentScale => 1.0;
+
     /// <summary>Uploads RGBA8888 pixels (R in the lowest byte, see <c>SpriteFile.Decode</c>); alpha 0 is transparent.</summary>
     ITexture CreateTexture(int width, int height, ReadOnlySpan<uint> pixels);
+
+    /// <summary>
+    /// Uploads an HD or physically rasterized texture whose GPU dimensions (<paramref name="pixelWidth"/> × <paramref name="pixelHeight"/>)
+    /// differ from its logical size (<paramref name="logicalWidth"/> × <paramref name="logicalHeight"/>).
+    /// </summary>
+    ITexture CreateScaledTexture(int logicalWidth, int logicalHeight, int pixelWidth, int pixelHeight, ReadOnlySpan<uint> pixels, bool linearFilter = true) =>
+        CreateTexture(logicalWidth, logicalHeight, pixels);
 
     void BeginFrame();
 

@@ -26,8 +26,8 @@ public sealed class UiAnchoringTests : IDisposable
 
     [Theory]
     [InlineData(800, 600, 0, 0, 0, 0)]
-    [InlineData(1920, 1080, 0, 0, 560, 480)]
-    [InlineData(1280, 1024, 0, 0, 240, 360)]  // 5:4 letterboxed to 1280×960 → extra 480×360
+    [InlineData(1920, 1080, 0, 0, 368, 264)] // 1536×864 logical UI (1.25×) → extraW = 736, extraH = 264
+    [InlineData(1280, 1024, 0, 0, 139, 208)] // 5:4 → 1280×960 → 1.1875× → 1078×808 logical UI → extraW = 278, extraH = 208
     public void FieldHud_anchors_tamer_top_left_and_bottom_bar_bottom_center(
         int outW, int outH, int tamerDx, int tamerDy, int barDx, int barDy)
     {
@@ -52,8 +52,8 @@ public sealed class UiAnchoringTests : IDisposable
 
     [Theory]
     [InlineData(800, 600, 0x281, 0)]
-    [InlineData(1920, 1080, 0x281 + 1120, 0)]
-    [InlineData(1280, 1024, 0x281 + 480, 0)]
+    [InlineData(1920, 1080, 0x281 + 736, 0)] // 1536×864 logical UI → TopRight shifts by +736
+    [InlineData(1280, 1024, 0x281 + 278, 0)] // 1078×808 logical UI → TopRight shifts by +278
     public void MiniMapWindow_anchors_to_top_right_and_hit_tests_in_place(int outW, int outH, int expectedX, int expectedY)
     {
         var layout = PresentationLayout.For(outW, outH);
@@ -76,8 +76,8 @@ public sealed class UiAnchoringTests : IDisposable
 
     [Theory]
     [InlineData(800, 600, 0, 0)]
-    [InlineData(1920, 1080, 560, 240)]
-    [InlineData(1280, 1024, 240, 180)]
+    [InlineData(1920, 1080, 368, 132)]       // 1536×864 logical UI → centred (+368, +132)
+    [InlineData(1280, 1024, 139, 104)]       // 1078×808 logical UI → centred (+139, +104)
     public void TitleScene_is_centered_by_FixedScreen(int outW, int outH, int expectedX, int expectedY)
     {
         var layout = PresentationLayout.For(outW, outH);
@@ -86,8 +86,25 @@ public sealed class UiAnchoringTests : IDisposable
         scene.Init();
         scene.Frame(renderer, nowMs: 0);
 
-        // Background 800×600 drawn at (0, 0) in FixedScreen → centred at (expectedX, expectedY)
+        // Background 800×600 drawn at (0, 0) in Center → centred at (expectedX, expectedY)
         Assert.Contains(renderer.Draws, d => d.Texture.Width == 800 && d.Texture.Height == 600 && d.X == expectedX && d.Y == expectedY);
+    }
+
+    [Theory]
+    [InlineData(800, 600, 0, 0, 0, 0, 0, 0)]
+    [InlineData(1920, 1080, 368, 132, 368, 264, 736, 264)] // 1536×864 logical UI
+    [InlineData(1280, 1024, 139, 104, 139, 208, 278, 208)] // 1078×808 logical UI
+    public void LoadingScreen_anchors_background_center_underline_bottom_center_and_gauge_bottom_right(
+        int outW, int outH, int bgX, int bgY, int barDx, int barDy, int gaugeDx, int gaugeDy)
+    {
+        var layout = PresentationLayout.For(outW, outH);
+        var (_, renderer, game) = CreateHud(layout);
+        var screen = new LoadingScreen(game);
+        screen.Draw(renderer, background: 0, gaugeFrame: 0, tip: "Tip");
+
+        Assert.Contains(renderer.Draws, d => d.X == bgX && d.Y == bgY);
+        Assert.Contains(renderer.Draws, d => d.X == barDx && d.Y == LoadingScreen.UnderLineY + barDy);
+        Assert.Contains(renderer.Draws, d => d.X == LoadingScreen.GaugeX + gaugeDx && d.Y == LoadingScreen.GaugeY + gaugeDy);
     }
 
     [Fact]

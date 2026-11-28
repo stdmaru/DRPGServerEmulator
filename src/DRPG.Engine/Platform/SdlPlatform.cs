@@ -25,7 +25,7 @@ public sealed unsafe class SdlPlatform : IDisplayMode, IDisposable
     private readonly SdlRenderer _renderer;
 
     public SdlPlatform(string title, bool fullscreen, bool hidden,
-        int width = OriginalScreen.Width, int height = OriginalScreen.Height, bool resizable = false)
+        int width = OriginalScreen.Width, int height = OriginalScreen.Height, bool resizable = false, UiScaleMode? uiScaleMode = null)
     {
         // Linux: prefer X11 (XWayland under Wayland). Hyprland honours X11 fixed-size hints, like it does for the
         // original game under Wine, but ignores them for native Wayland windows. An SDL_VIDEO_DRIVER environment
@@ -49,7 +49,7 @@ public sealed unsafe class SdlPlatform : IDisplayMode, IDisposable
             SDL_SetWindowMaximumSize(_window, OriginalScreen.Width, OriginalScreen.Height);
         if (fullscreen)
             SDL_SetWindowFullscreen(_window, true);
-        _renderer = new SdlRenderer(_window, widescreen: resizable);
+        _renderer = new SdlRenderer(_window, widescreen: resizable, uiScaleMode: uiScaleMode);
         SDL_StartTextInput(_window);
         // The game's cursor is a sprite drawn by the engine (CursorView); the system one would sit on top of it.
         if (!hidden)

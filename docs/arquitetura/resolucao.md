@@ -26,22 +26,24 @@ Cada camada só fala com a vizinha. Feature mexe só na 1 e declara a âncora na
 ## Área de apresentação
 A janela física é recortada para uma proporção entre **4:3** e **2,39** (3440×1440; cobre também 2560×1080). Fora disso, barras pretas: dos lados acima de 2,39, em cima e embaixo abaixo de 4:3. O resto desta página fala dessa área recortada.
 
-### UI: escala fracionária, altura lógica sempre 600
-- `uiScale = alturaDaÁrea / 600` (opção `UiScale = auto`, padrão). Opções inteiras `1`, `2` e `3` existem para quem quiser pixel exato, desde que a área lógica resultante tenha pelo menos 800×600.
-- Área lógica da UI: `largura / uiScale` × **600**, ou seja, de 800 a ≈1434 de largura.
+### UI: escala fracionária suave (`auto`) ou fator fixo
+- `uiScale = 1 + (alturaDaÁrea − 600) / 1920` (opção `UiScale = auto`, padrão): `+0,25×` a cada 480 px acima de 600p (`1,25×` em 1080p → 1536×864 lógico), equilibrando a UI em relação ao mundo em 1×. O jogador também pode escolher qualquer fator fixo entre `1` e `4` (ex.: `1`, `1.25`, `1.5`, `2`), limitado para que a área lógica resultante tenha sempre pelo menos 800×600.
+- O cursor permanece em escala nativa **1×** (pixel-perfect).
+- Todas as cenas (campo, título, seleção de servidor, seleção de personagem e loading) compartilham a mesma `UiScale` e ancoram seus elementos via `UiGroup` (fundos centralizados prontos para arte widescreen 16:9 em HD; versão em `TopLeft`, copyright em `BottomLeft`, barra/dica de loading em `BottomCenter`, indicador giratório em `BottomRight`).
 - Em 800×600 tudo é identidade.
 
-| Saída | Escala UI | Área lógica UI | Densidade usada | Mundo visível (1×) |
+| Saída | Escala UI (`auto`) | Área lógica UI | Densidade usada | Mundo visível (1×) |
 |---|---:|---:|---|---:|
 | 800×600 | 1,0 | 800×600 | original | 800×600 |
-| 1280×720 | 1,2 | 1067×600 | 2× reduzido | 1280×720 |
-| 1280×1024 (5:4) | 1,6 (área 1280×960) | 800×600 | 2× reduzido | 1280×960 |
-| 1920×1080 | 1,8 | 1067×600 | 2× reduzido | 1920×1080 |
-| 2560×1080 | 1,8 | 1422×600 | 2× reduzido | 2560×1080 |
-| 2560×1440 | 2,4 | 1067×600 | 3× (ou 4×) reduzido | 2560×1440 |
-| 3840×2160 | 3,6 | 1067×600 | 4× reduzido | 3840×2160 |
+| 1280×720 | 1,06 | 1205×678 | 2× reduzido | 1280×720 |
+| 1280×1024 (5:4) | 1,19 (área 1280×960) | 1078×808 | 2× reduzido | 1280×960 |
+| 1920×1080 | 1,25 | 1536×864 | 2× reduzido | 1920×1080 |
+| 2560×1080 | 1,25 | 2048×864 | 2× reduzido | 2560×1080 |
+| 2560×1440 | 1,44 | 1781×1002 | 2× reduzido | 2560×1440 |
+| 3440×1440 | 1,44 | 2393×1002 | 2× reduzido | 3440×1440 |
+| 3840×2160 | 1,81 | 2119×1192 | 2× reduzido | 3840×2160 |
 
-Por que não inteira: em 1080p, 2× daria altura lógica 540, e as janelas do original (feitas para 600) não caberiam sem refazer o layout. 1× fica pequeno demais. 90 % da UI são janelas desenhadas, que reduzem bem a partir de asset HD.
+Por que não `altura / 600` direto: em 1080p, `1,8×` deixava a barra inferior com 1440×189 px (75 % da largura) e o conjunto inferior com ~27 % da altura da tela, grande demais em contraste com o mundo em 1×. Com `1,25×` em 1080p (`1536×864` lógico), `1,44×` em 1440p e `1,81×` em 4K a UI mantém legibilidade e proporção equilibrada.
 
 ### Mundo: escala inteira, separada da UI
 - `worldScale` inteiro, padrão **1×**: o mundo ganha visão na horizontal e na vertical. `Viewport = área / worldScale`.

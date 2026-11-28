@@ -74,7 +74,7 @@ public sealed class CursorView(SpriteStore sprites)
         }
     }
 
-    /// <summary>Last thing drawn in a frame, so it stays on top. Nothing while the mouse is outside the presentation area.</summary>
+    /// <summary>Last thing drawn in a frame, so it stays on top at native 1× scale. Nothing while outside the presentation area.</summary>
     public void Draw(IRenderer r, ulong nowMs, CursorKind kind = CursorKind.Normal)
     {
         var viewport = r.WorldViewport;

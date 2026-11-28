@@ -407,12 +407,8 @@ public sealed class GameScene(GameContext game, Random random) : IScene
             LeaveWorld();
     }
 
-    private void DrawLoading(IRenderer renderer)
-    {
-        renderer.BeginUi(FixedScreen.Group);
+    private void DrawLoading(IRenderer renderer) =>
         _screen.Draw(renderer, _loading.Background, _loading.GaugeFrame, _screen.TipOf(_loading.Tip));
-        renderer.BeginUi();
-    }
 
     private void Lose(string reason)
     {

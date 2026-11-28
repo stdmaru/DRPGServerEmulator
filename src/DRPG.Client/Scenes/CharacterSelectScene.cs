@@ -113,7 +113,7 @@ public sealed class CharacterSelectScene(GameContext game, Random random) : ISce
         }
         if (_mode == 1)
         {
-            using var _ = game.Mouse.Enter(FixedScreen.Group, game.Presentation);
+            using var _ = game.Mouse.Enter(UiGroup.Center, game.Presentation);
             _createPanel.Handle(input);
         }
     }
@@ -137,8 +137,8 @@ public sealed class CharacterSelectScene(GameContext game, Random random) : ISce
 
         ProcessAccountEvents(account);
 
-        renderer.BeginUi(FixedScreen.Group);
-        using var _ = game.Mouse.Enter(FixedScreen.Group, renderer.Presentation);
+        renderer.BeginUi(UiGroup.Center);
+        using var _ = game.Mouse.Enter(UiGroup.Center, renderer.Presentation);
         try
         {
             if (_mode == 1)

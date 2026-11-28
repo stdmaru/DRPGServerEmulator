@@ -32,7 +32,7 @@ public sealed class UiText(IFont? font) : IDisposable
     /// </summary>
     public const int CellAscent = 10;
 
-    private readonly Dictionary<(string Text, uint Color), ITexture> _cache = [];
+    private readonly Dictionary<(string Text, uint Color, int ScaleBucket), ITexture> _cache = [];
 
     public (int Width, int Height) Measure(IRenderer renderer, string text)
     {
@@ -138,13 +138,15 @@ public sealed class UiText(IFont? font) : IDisposable
 
     private ITexture Line(IRenderer renderer, string text, uint colorRef)
     {
-        var key = (text, colorRef);
+        double scale = renderer.CurrentScale;
+        int bucket = (int)Math.Round(scale * 100);
+        var key = (text, colorRef, bucket);
         if (_cache.TryGetValue(key, out var texture))
             return texture;
         if (_cache.Count >= MaxCached)
             Clear();
         // a COLORREF has the red in the lowest byte, like the textures; the alpha is added
-        texture = font!.Render(renderer, text, 0xFF000000 | (colorRef & 0xFFFFFF));
+        texture = font!.RenderScaled(renderer, text, 0xFF000000 | (colorRef & 0xFFFFFF), scale);
         _cache[key] = texture;
         return texture;
     }

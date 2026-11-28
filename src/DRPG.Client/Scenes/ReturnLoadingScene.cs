@@ -37,9 +37,7 @@ public sealed class ReturnLoadingScene(GameContext game, Random random) : IScene
 
     public void Frame(IRenderer renderer, ulong nowMs)
     {
-        renderer.BeginUi(FixedScreen.Group);
         _screen.Draw(renderer, _background, _step % LoadingScreen.GaugeFrames, _tip);
-        renderer.BeginUi();
         if (++_step >= Steps)
         {
             game.SkipReturnLoading = true;
