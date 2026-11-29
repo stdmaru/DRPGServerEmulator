@@ -3,8 +3,17 @@ namespace DRPG.Engine.Rendering;
 /// <summary>A GPU texture owned by a renderer. Only the renderer that created it can draw it.</summary>
 public interface ITexture : IDisposable
 {
+    /// <summary>Logical width in 800×600 UI units or world pixels (never changes with HD density).</summary>
     int Width { get; }
+
+    /// <summary>Logical height in 800×600 UI units or world pixels (never changes with HD density).</summary>
     int Height { get; }
+
+    /// <summary>Physical pixel width of the backing GPU texture.</summary>
+    int PixelWidth => Width;
+
+    /// <summary>Physical pixel height of the backing GPU texture.</summary>
+    int PixelHeight => Height;
 }
 
 /// <summary>
@@ -13,15 +22,53 @@ public interface ITexture : IDisposable
 /// </summary>
 public interface IRenderer : IDisposable
 {
-    const int FrameWidth = 800;
-    const int FrameHeight = 600;
+    const int FrameWidth = OriginalScreen.Width;
+    const int FrameHeight = OriginalScreen.Height;
 
     string BackendName { get; }
+
+    /// <summary>Current presentation layout of the output (800×600 identity by default).</summary>
+    PresentationLayout Presentation => PresentationLayout.Original;
+
+    /// <summary>Visible world size in map pixels for the current frame.</summary>
+    Viewport WorldViewport => Presentation.WorldViewport;
+
+    /// <summary>Active scale factor for the current pass (world integer scale or UI scale).</summary>
+    double CurrentScale => 1.0;
 
     /// <summary>Uploads RGBA8888 pixels (R in the lowest byte, see <c>SpriteFile.Decode</c>); alpha 0 is transparent.</summary>
     ITexture CreateTexture(int width, int height, ReadOnlySpan<uint> pixels);
 
+    /// <summary>
+    /// Uploads an HD or physically rasterized texture whose GPU dimensions (<paramref name="pixelWidth"/> × <paramref name="pixelHeight"/>)
+    /// differ from its logical size (<paramref name="logicalWidth"/> × <paramref name="logicalHeight"/>).
+    /// When <paramref name="exactPixels"/> is true (used for physically rasterized TTF text), the renderer blits the texture
+    /// 1:1 at its exact pixel size instead of resampling to a rounded destination box, preventing glyph blur.
+    /// </summary>
+    ITexture CreateScaledTexture(int logicalWidth, int logicalHeight, int pixelWidth, int pixelHeight, ReadOnlySpan<uint> pixels,
+        bool linearFilter = true, bool exactPixels = false) =>
+        CreateTexture(logicalWidth, logicalHeight, pixels);
+
     void BeginFrame();
+
+    /// <summary>Switches drawing to the world pass (coordinates in <see cref="WorldViewport"/>, zoomed by <c>WorldScale</c>).</summary>
+    void BeginWorld() { }
+
+    /// <summary>
+    /// Flushes the world render target and switches to direct backbuffer drawing in <see cref="WorldViewport"/> coordinates
+    /// (zoomed by <c>WorldScale</c>), so world overlays such as name plates and speech bubbles get crisp physical TTF text.
+    /// </summary>
+    void BeginWorldOverlay() { }
+
+    /// <summary>Switches drawing to native 1× coordinates inside the presentation area (used by the cursor).</summary>
+    void BeginNative() { }
+
+    /// <summary>Switches drawing to the UI pass (coordinates in the logical UI space, unshifted).</summary>
+    void BeginUi() => BeginUi(UiGroup.TopLeft);
+
+    /// <summary>Switches drawing to the UI pass anchored by <paramref name="group"/> (coordinates in 800×600 original space).</summary>
+    void BeginUi(UiGroup group) { }
+
     void Draw(ITexture texture, int x, int y);
 
     /// <summary>Draws the columns <paramref name="sourceX"/> .. <paramref name="sourceX"/> + <paramref name="width"/>

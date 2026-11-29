@@ -55,13 +55,19 @@ public sealed class LoadingScreen
 
     public void Draw(IRenderer renderer, int background, int gaugeFrame, string tip)
     {
+        renderer.BeginUi(UiGroup.Center);
         if (background >= 0 && background < _images.Count)
             renderer.Draw(_images[background], 0, 0);
+
+        renderer.BeginUi(UiGroup.BottomCenter);
         if (_underLine.Length > 0)
             renderer.Draw(_underLine[0], 0, UnderLineY);
         int width = _game.Text.Measure(renderer, tip).Width;
-        _game.Text.Draw(renderer, tip, (800 - width) / 2, TipY, UiText.Yellow);
+        _game.Text.Draw(renderer, tip, (OriginalScreen.Width - width) / 2, TipY, UiText.Yellow);
+
+        renderer.BeginUi(UiGroup.BottomRight);
         if (gaugeFrame >= 0 && gaugeFrame < _gauge.Length)
             renderer.Draw(_gauge[gaugeFrame], GaugeX, GaugeY);
+        renderer.BeginUi();
     }
 }

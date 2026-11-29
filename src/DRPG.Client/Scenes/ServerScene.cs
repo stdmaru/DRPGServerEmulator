@@ -141,30 +141,42 @@ public sealed class ServerScene(GameContext game) : IScene
         account.Update(nowMs);
         FollowAccount(account, nowMs);
 
-        renderer.Draw(_background, 0, 0);
-        bool channelAccepted = _refusal is not null || (account.Step >= AccountStep.ChannelSelected && account.Step != AccountStep.Failed);
-        bool clickable = _fade is null && account.Step == AccountStep.LoggedIn && _message is null;
-        if (!channelAccepted)
+        renderer.BeginUi(UiGroup.Center);
+        using var _ = game.Mouse.Enter(UiGroup.Center, renderer.Presentation);
+        try
         {
-            _close.Update(game.Mouse, _fade is null);
-            _close.Draw(renderer);
-            if (_close.Clicked && _fade is null)
-                Event(EventClose, nowMs);
-            if (!_worldChosen)
-                WorldButtons(renderer, account, clickable, nowMs);
-        }
-        ArtsAndPanels(renderer, nowMs, clickable);
-        Messages(renderer);
+            renderer.Draw(_background, 0, 0);
+            bool channelAccepted = _refusal is not null || (account.Step >= AccountStep.ChannelSelected && account.Step != AccountStep.Failed);
+            bool clickable = _fade is null && account.Step == AccountStep.LoggedIn && _message is null;
+            if (!channelAccepted)
+            {
+                _close.Update(game.Mouse, _fade is null);
+                _close.Draw(renderer);
+                if (_close.Clicked && _fade is null)
+                    Event(EventClose, nowMs);
+                if (!_worldChosen)
+                    WorldButtons(renderer, account, clickable, nowMs);
+            }
+            ArtsAndPanels(renderer, nowMs, clickable);
+            Messages(renderer);
 
-        game.DrawVersion(renderer, 1);
-        game.Text.Draw(renderer, game.Texts[0x5eb], 5, 585);       // ✅ copyright, 0x5eb
-        _lastPanelOpen = _panelOpen;
-        if (_fade is { } fade)
+            renderer.BeginUi(UiGroup.TopLeft);
+            game.DrawVersion(renderer, 1);
+            renderer.BeginUi(UiGroup.BottomLeft);
+            game.Text.Draw(renderer, game.Texts[0x5eb], 5, 585);       // ✅ copyright, 0x5eb
+            renderer.BeginUi(UiGroup.Center);
+            _lastPanelOpen = _panelOpen;
+            if (_fade is { } fade)
+            {
+                if (nowMs - _authenticatedAtMs >= FadeDelayMs)
+                    fade.Frame(renderer, 1f / FramesPerSecond);
+                if (fade.Done)
+                    game.Scenes.Switch(SceneId.CharacterSelect);
+            }
+        }
+        finally
         {
-            if (nowMs - _authenticatedAtMs >= FadeDelayMs)
-                fade.Frame(renderer, 1f / FramesPerSecond);
-            if (fade.Done)
-                game.Scenes.Switch(SceneId.CharacterSelect);
+            renderer.BeginUi();
         }
     }
 

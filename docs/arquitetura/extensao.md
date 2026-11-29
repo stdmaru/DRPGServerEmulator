@@ -39,9 +39,9 @@ Card, título e buff seguem a mesma receita (efeito ou `StatModifierKind` novo).
 4. **Wiki:** catálogo de opcodes.
 
 ## Janela nova (cliente)
-1. `Features/<Domínio>/<Nome>Window.cs` (herda `Ui/GameWindow`, com o id do original) com `[Window]`, posição original em 800×600 com evidência (`CWindow_*`, endereço) e âncora. Até o gerador existir, uma linha em `GameScene.RegisterWindows` ([janelas](../cliente/janelas.md#gerenciador-de-janelas-dat_01158500)).
+1. `Features/<Domínio>/<Nome>Window.cs` (herda `Ui/GameWindow`, com o id do original) com `[Window]`, posição original em 800×600 com evidência (`CWindow_*`, endereço) e o `UiGroup` com a âncora, seguindo o [guia de coordenadas](resolucao.md#guia-do-decompilado-para-o-nosso-código). O número do original entra como está. Até o gerador existir, uma linha em `GameScene.RegisterWindows` ([janelas](../cliente/janelas.md#gerenciador-de-janelas-dat_01158500)).
 2. O que ela pede vai no `<Domínio>Actions`; o que ela mostra vem do `<Domínio>State`.
-3. Teste de layout sem GPU.
+3. Teste de layout sem GPU em 800×600 (igual ao original), 1920×1080 e 1280×1024 ([testes](resolucao.md#testes)).
 4. Se abre sozinha numa cena, uma linha na cena. Se abre por um botão, o botão chama `windows.Open(id)` (o `WindowManager` toca `w_on`/`w_off` como o original).
 
 ## Domínio novo (ex.: guilda)

@@ -22,4 +22,13 @@ public sealed class FrameLayoutTests
         Assert.Equal((399, 299), layout.ToFrame(480 + 799, 120 + 599));
         Assert.Equal((-1, -1), layout.ToFrame(479, 119));
     }
+
+    [Theory]
+    [InlineData(800, 600, 0, 0, 800, 600)]
+    [InlineData(1920, 1080, 560, 240, 800, 600)]   // 1080p fullscreen: clipped to centered 800×600
+    [InlineData(2560, 1440, 480, 120, 1600, 1200)] // 1440p fullscreen: clipped to centered 2× frame
+    [InlineData(450, 110, 0, 0, 450, 110)]         // smaller than frame: clamped to output bounds
+    [InlineData(0, 0, 0, 0, 0, 0)]                 // minimized window
+    public void Clips_drawing_to_the_physical_frame_bounds(int outW, int outH, int x, int y, int w, int h) =>
+        Assert.Equal((x, y, w, h), FrameLayout.For(outW, outH).ClipRect(outW, outH));
 }

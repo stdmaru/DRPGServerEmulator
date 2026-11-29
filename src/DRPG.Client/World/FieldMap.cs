@@ -16,8 +16,10 @@ public readonly record struct DrawItem(int Y, ITexture? Texture, int X, int Draw
 /// </summary>
 public sealed class FieldMap : IDisposable
 {
-    /// <summary>✅ <c>[+0x511c90/94]</c>: the visible window is 800 / 64 + 2 by 600 / 32 + 2 cells.</summary>
-    public const int ViewCellsX = 800 / MapFile.CellWidth + 2, ViewCellsY = 600 / MapFile.CellHeight + 2;
+    /// <summary>✅ <c>[+0x511c90/94]</c>: visible cell window is <c>viewport / cellSize + 2</c> (original 800×600).</summary>
+    public static int ViewCellsX(Viewport viewport) => viewport.Width / MapFile.CellWidth + 2;
+
+    public static int ViewCellsY(Viewport viewport) => viewport.Height / MapFile.CellHeight + 2;
 
     /// <summary>✅ <c>0x00b36630</c>: the objects are looked for 10 cells to the left, 15 above, 20 to the right and 30 below the window.</summary>
     public const int ObjectMarginLeft = 10, ObjectMarginTop = 15, ObjectMarginRight = 20, ObjectMarginBottom = 30;
@@ -58,12 +60,22 @@ public sealed class FieldMap : IDisposable
     public int PixelHeight => Map.Height * MapFile.CellHeight;
 
     /// <summary>
-    /// ✅ <c>0x00afe310</c>: the scroll that centres (<paramref name="worldX"/>, <paramref name="worldY"/>) — <c>x − 400</c>,
-    /// <c>y − 300</c> — held inside <c>0 .. width · 64 − 800</c> and <c>0 .. height · 32 − 600</c>.
+    /// ✅ <c>0x00afe310</c> (original 800×600): centres (<paramref name="worldX"/>, <paramref name="worldY"/>) in
+    /// <paramref name="viewport"/>, clamped to <c>0 .. pixelSize − viewport</c>. When the map is smaller than the viewport
+    /// on an axis, centres the map on that axis with black around it (❓ docs/arquitetura/resolucao.md).
     /// </summary>
-    public (int X, int Y) Camera(int worldX, int worldY) => (
-        Math.Clamp(worldX - IRenderer.FrameWidth / 2, 0, Math.Max(0, PixelWidth - IRenderer.FrameWidth)),
-        Math.Clamp(worldY - IRenderer.FrameHeight / 2, 0, Math.Max(0, PixelHeight - IRenderer.FrameHeight)));
+    public (int X, int Y) Camera(int worldX, int worldY, Viewport viewport)
+    {
+        int x = PixelWidth <= viewport.Width
+            ? -(viewport.Width - PixelWidth) / 2
+            : Math.Clamp(worldX - viewport.Width / 2, 0, PixelWidth - viewport.Width);
+        int y = PixelHeight <= viewport.Height
+            ? -(viewport.Height - PixelHeight) / 2
+            : Math.Clamp(worldY - viewport.Height / 2, 0, PixelHeight - viewport.Height);
+        return (x, y);
+    }
+
+    public (int X, int Y) Camera(int worldX, int worldY) => Camera(worldX, worldY, Viewport.Original);
 
     /// <summary>
     /// ✅ <c>0x00b36900</c>: the frame of the cell's tileset by the cell's top-left corner, for the visible cells, column by column
@@ -72,8 +84,9 @@ public sealed class FieldMap : IDisposable
     /// </summary>
     public void DrawGround(IRenderer renderer, int cameraX, int cameraY)
     {
+        var viewport = renderer.WorldViewport;
         int firstX = Math.Max(0, cameraX / MapFile.CellWidth), firstY = Math.Max(0, cameraY / MapFile.CellHeight);
-        int lastX = Math.Min(Map.Width - 1, firstX + ViewCellsX), lastY = Math.Min(Map.Height - 1, firstY + ViewCellsY);
+        int lastX = Math.Min(Map.Width - 1, firstX + ViewCellsX(viewport)), lastY = Math.Min(Map.Height - 1, firstY + ViewCellsY(viewport));
         for (int x = firstX; x <= lastX; x++)
             for (int y = firstY; y <= lastY; y++)
             {
@@ -110,11 +123,14 @@ public sealed class FieldMap : IDisposable
     /// anchor of the file is the point of the cell that sits on the map cell.
     /// </summary>
     /// <param name="look">How the map draws its objects (✅ <see cref="SpriteEffects.ObjectLookOf"/>).</param>
-    public void QueueObjects(List<DrawItem> queue, int cameraX, int cameraY, ObjectLook look)
+    public void QueueObjects(List<DrawItem> queue, int cameraX, int cameraY, ObjectLook look) =>
+        QueueObjects(queue, cameraX, cameraY, look, Viewport.Original);
+
+    public void QueueObjects(List<DrawItem> queue, int cameraX, int cameraY, ObjectLook look, Viewport viewport)
     {
-        int cellX = cameraX / MapFile.CellWidth, cellY = cameraY / MapFile.CellHeight;
-        int firstX = Math.Max(0, cellX - ObjectMarginLeft), lastX = Math.Min(Map.Width - 1, cellX + ViewCellsX + ObjectMarginRight);
-        int firstY = Math.Max(0, cellY - ObjectMarginTop), lastY = Math.Min(Map.Height - 1, cellY + ViewCellsY + ObjectMarginBottom);
+        int cellX = Math.Max(0, cameraX / MapFile.CellWidth), cellY = Math.Max(0, cameraY / MapFile.CellHeight);
+        int firstX = Math.Max(0, cellX - ObjectMarginLeft), lastX = Math.Min(Map.Width - 1, cellX + ViewCellsX(viewport) + ObjectMarginRight);
+        int firstY = Math.Max(0, cellY - ObjectMarginTop), lastY = Math.Min(Map.Height - 1, cellY + ViewCellsY(viewport) + ObjectMarginBottom);
         for (int y = firstY; y <= lastY; y++)
             for (int x = firstX; x <= lastX; x++)
             {
@@ -124,7 +140,7 @@ public sealed class FieldMap : IDisposable
                 int screenX = x * MapFile.CellWidth - cameraX, screenY = y * MapFile.CellHeight - cameraY;
                 int drawX = screenX - (obj.AnchorX - obj.AnchorX % MapFile.CellWidth);
                 int drawY = screenY - (obj.AnchorY - obj.AnchorY % MapFile.CellHeight);
-                if (drawX >= IRenderer.FrameWidth || drawY >= IRenderer.FrameHeight || drawX + texture.Width <= 0 || drawY + texture.Height <= 0)
+                if (drawX >= viewport.Width || drawY >= viewport.Height || drawX + texture.Width <= 0 || drawY + texture.Height <= 0)
                     continue;
                 var shadow = look.Shadow == ObjectShadow.None ? null : ObjectShadowTexture(index);
                 if (shadow is null && look.ImageAlpha == IRenderer.OpaqueAlpha)

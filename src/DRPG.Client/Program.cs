@@ -53,11 +53,18 @@ internal static class Program
         ulong screenshotAtMs = ulong.TryParse(Environment.GetEnvironmentVariable(ScreenshotDelayVariable), out var delay) ? delay : 1000;
         var settings = ClientSettings.Load(Path.Combine(AppContext.BaseDirectory, ClientSettings.FileName));
 
-        using var platform = new SdlPlatform(WindowTitle, fullscreen: false, hidden: screenshot is not null);
+        using var platform = new SdlPlatform(WindowTitle,
+            fullscreen: settings.Display.Fullscreen,
+            hidden: screenshot is not null,
+            width: settings.Display.Width,
+            height: settings.Display.Height,
+            resizable: true,
+            uiScaleMode: settings.Display.UiScale);
         var renderer = platform.Renderer;
         Console.WriteLine($"renderer: {renderer.BackendName}");
         var resource = PackArchive.Open(install.ResourcePath);
-        using var sprites = new SpriteStore(resource, renderer);
+        var hdAssets = new HdAssetResolver(Path.Combine(AppContext.BaseDirectory, "hd"), Console.Error.WriteLine);
+        using var sprites = new SpriteStore(resource, renderer, hdAssets);
         using var font = OpenUiFont();
         using var uiText = new UiText(font);
         using var audio = AudioFactory.Create(Console.Error.WriteLine);
@@ -127,13 +134,14 @@ internal static class Program
             lastFrameMs = now;
             audio.Update();
             renderer.BeginFrame();
+            game.Presentation = renderer.Presentation;
             scenes.Frame(renderer, now);
             game.Mouse.EndFrame();
             if (scenes.Current?.ShowCursor ?? true)
                 cursor.Draw(renderer, now, scenes.Current?.Cursor ?? CursorKind.Normal);
             if (screenshot is not null && loadedAtMs is { } shotLoaded && now - shotLoaded >= screenshotAtMs)
             {
-                Screenshot.WritePpm(screenshot, renderer.Capture(), IRenderer.FrameWidth, IRenderer.FrameHeight);
+                Screenshot.WritePpm(screenshot, renderer.Capture(), renderer.Presentation.AreaWidth, renderer.Presentation.AreaHeight);
                 return 0;
             }
             renderer.EndFrame();

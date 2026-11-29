@@ -51,6 +51,7 @@ public sealed class TitleScene(GameContext game) : IScene
     public void Frame(IRenderer renderer, ulong nowMs)
     {
         _progress.Tick(nowMs);
+        renderer.BeginUi(UiGroup.Center);
         renderer.Draw(_background, 0, 0);
         renderer.Draw(_box, BoxX, BoxY);
         renderer.Draw(_slot, SlotX, SlotY);
@@ -58,7 +59,9 @@ public sealed class TitleScene(GameContext game) : IScene
         renderer.DrawPart(_bar[0], BarX, BarY, 0, _progress.BarFillWidth());
         if (_bar.Length > 1)
             renderer.Draw(_bar[1], BarX, BarY);
+        renderer.BeginUi(UiGroup.TopLeft);
         game.DrawVersion(renderer, 0);
+        renderer.BeginUi();
         Finish();
     }
 

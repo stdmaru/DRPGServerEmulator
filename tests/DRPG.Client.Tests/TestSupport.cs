@@ -23,8 +23,12 @@ internal sealed class FakeRenderer : IRenderer
 {
     public sealed record DrawCall(FakeTexture Texture, int X, int Y, int? PartWidth = null, int Alpha = IRenderer.OpaqueAlpha, int? PartHeight = null, bool Halved = false, bool Additive = false);
 
+    private bool _inWorld;
+    private UiGroup _uiGroup = UiGroup.TopLeft;
+
     public List<DrawCall> Draws { get; } = [];
     public string BackendName => "fake";
+    public PresentationLayout Presentation { get; set; } = PresentationLayout.Original;
 
     public ITexture CreateTexture(int width, int height, ReadOnlySpan<uint> pixels) => new FakeTexture(width, height);
 
@@ -32,21 +36,55 @@ internal sealed class FakeRenderer : IRenderer
     {
         Draws.Clear();
         Darkens.Clear();
+        _inWorld = false;
+        _uiGroup = UiGroup.TopLeft;
     }
 
-    public void Draw(ITexture texture, int x, int y) => Draws.Add(new DrawCall((FakeTexture)texture, x, y));
+    public void BeginWorld() => _inWorld = true;
 
-    public void DrawPart(ITexture texture, int x, int y, int sourceX, int width) => Draws.Add(new DrawCall((FakeTexture)texture, x, y, width));
+    public void BeginUi(UiGroup group)
+    {
+        _inWorld = false;
+        _uiGroup = group;
+    }
 
-    public void DrawRegion(ITexture texture, int x, int y, int sourceX, int sourceY, int width, int height) =>
-        Draws.Add(new DrawCall((FakeTexture)texture, x, y, width, PartHeight: height));
+    private (int X, int Y) Resolve(int x, int y) => _inWorld ? (x, y) : _uiGroup.ToLogical(x, y, Presentation);
 
-    public void DrawRegionBlended(ITexture texture, int x, int y, int sourceX, int sourceY, int width, int height, int alpha) =>
-        Draws.Add(new DrawCall((FakeTexture)texture, x, y, width, alpha, height));
+    public void Draw(ITexture texture, int x, int y)
+    {
+        var (rx, ry) = Resolve(x, y);
+        Draws.Add(new DrawCall((FakeTexture)texture, rx, ry));
+    }
 
-    public void DrawHalved(ITexture texture, int x, int y) => Draws.Add(new DrawCall((FakeTexture)texture, x, y, Halved: true));
+    public void DrawPart(ITexture texture, int x, int y, int sourceX, int width)
+    {
+        var (rx, ry) = Resolve(x, y);
+        Draws.Add(new DrawCall((FakeTexture)texture, rx, ry, width));
+    }
 
-    public void DrawAdditive(ITexture texture, int x, int y) => Draws.Add(new DrawCall((FakeTexture)texture, x, y, Additive: true));
+    public void DrawRegion(ITexture texture, int x, int y, int sourceX, int sourceY, int width, int height)
+    {
+        var (rx, ry) = Resolve(x, y);
+        Draws.Add(new DrawCall((FakeTexture)texture, rx, ry, width, PartHeight: height));
+    }
+
+    public void DrawRegionBlended(ITexture texture, int x, int y, int sourceX, int sourceY, int width, int height, int alpha)
+    {
+        var (rx, ry) = Resolve(x, y);
+        Draws.Add(new DrawCall((FakeTexture)texture, rx, ry, width, alpha, height));
+    }
+
+    public void DrawHalved(ITexture texture, int x, int y)
+    {
+        var (rx, ry) = Resolve(x, y);
+        Draws.Add(new DrawCall((FakeTexture)texture, rx, ry, Halved: true));
+    }
+
+    public void DrawAdditive(ITexture texture, int x, int y)
+    {
+        var (rx, ry) = Resolve(x, y);
+        Draws.Add(new DrawCall((FakeTexture)texture, rx, ry, Additive: true));
+    }
 
     public List<int> Darkens { get; } = [];
 
