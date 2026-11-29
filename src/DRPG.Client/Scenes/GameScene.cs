@@ -1,4 +1,5 @@
 using DRPG.Client.Data;
+using DRPG.Client.Features.Battle;
 using DRPG.Client.Features.Chat;
 using DRPG.Client.Features.Exit;
 using DRPG.Client.Features.Options;
@@ -63,13 +64,20 @@ public sealed class GameScene(GameContext game, Random random) : IScene
     private FieldView _view = null!;                           // set in Init
     private EntityPlates _plates = null!;                      // set in Init
     private FieldMap? _map;
+    private FieldMap? _battleMap;
     private FieldState? _state;
     private FieldActions? _actions;
     private FieldHandlers? _handlers;
+    private readonly BattleState _battle = new();
+    private BattleActions? _battleActions;
+    private BattleHandlers? _battleHandlers;
+    private BattleView _battleView = null!;                    // set in Init
+    private BattleHudWindow? _battleHud;
     private CursorKind _cursor = CursorKind.Normal;
     private bool _aborted, _lost;
     private long _stepsRun;
     private ulong _startMs;
+    private ulong _lastNowMs;
     private bool _started;
     private TimeSpan _clockOffset;
     private readonly FrameStats _stats = new();
@@ -80,6 +88,7 @@ public sealed class GameScene(GameContext game, Random random) : IScene
     internal bool ConnectionLost => _lost;
     internal FieldMap? Field => _map;
     internal FieldState? State => _state;
+    internal BattleState Battle => _battle;
     internal FrameStats Stats => _stats;
     internal WorldLoading Loading => _loading;
 
@@ -105,6 +114,7 @@ public sealed class GameScene(GameContext game, Random random) : IScene
         _windows = new WindowManager(game.Sounds);
         _ui = new UiSprites(game);
         _plates = new EntityPlates(_ui, game.Text, Data.MonsterRegen, Data.DigimonTitles);
+        _battleView = new BattleView(_sprites, _ui, _plates, game.SpriteOptions);
         _tooltips = new Tooltips(_ui.Load(Tooltips.PanelSprite), new MessageBox(_ui.Load(BoxSprite), game.Text), game.Text);
         _chatActions = new ChatActions(game.World.Session);
         _hud = new FieldHud(game, _ui, _windows, _tooltips, _chat);
@@ -142,6 +152,8 @@ public sealed class GameScene(GameContext game, Random random) : IScene
             return;
         if (_hud.HandleChatInput(input, game.Mouse, _chatActions.Send))
             return;
+        if (_battle.IsInBattle && input is KeyEvent battleKey && (_battleHud?.HandleKey(battleKey) ?? false))
+            return;
         if (input is not KeyEvent { Key: GameKey.Escape })
             return;
         if (!_windows.CloseTopmost())
@@ -172,8 +184,9 @@ public sealed class GameScene(GameContext game, Random random) : IScene
 
         if (!_lost && _map is not null && _state is not null)
         {
-            RunField(session, renderer.Presentation, nowMs);
-            if (_state.Transition.Phase == MapTransitionPhase.ReadyToLoad)
+            _lastNowMs = nowMs;
+            RunField(renderer, session, renderer.Presentation, nowMs);
+            if (!_battle.IsInBattle && _state.Transition.Phase == MapTransitionPhase.ReadyToLoad)
             {
                 ChangeMap(renderer, world, _state, nowMs);
                 if (!_lost)
@@ -184,7 +197,15 @@ public sealed class GameScene(GameContext game, Random random) : IScene
             }
         }
         if (_map is not null && _state is not null)
-            DrawField(renderer, _map, _state, session, nowMs);
+        {
+            if (_battle.IsInBattle)
+                DrawBattle(renderer, _battleMap ?? _map, _state, session, nowMs);
+            else
+            {
+                DrawField(renderer, _map, _state, session, nowMs);
+                BattleView.DrawReturnFade(renderer, _battle);
+            }
+        }
         if (_lost)
             DrawLost(renderer);
     }
@@ -241,6 +262,9 @@ public sealed class GameScene(GameContext game, Random random) : IScene
         _actions = actions;
         _handlers = new FieldHandlers(state, actions, Data.Npcs);
         _chatHandlers = new ChatHandlers(_chat, character.Name, state.TamerBubble);
+        _battleActions = new BattleActions(session, _battle);
+        _battleHandlers = new BattleHandlers(session, _battle, _battleActions, _chat, game.Texts, Data.Skills);
+        _battleHud = new BattleHudWindow(game, _ui, _tooltips, _battle, _battleActions);
         // ✅ the minimap is open when the field first shows (the capture); ❓ who opens it is not read
         _miniMap = new MiniMapWindow(game, _ui, _tooltips, state, Data.Npcs, Data.MapPortals);
         _windows.Register(_miniMap);
@@ -311,15 +335,40 @@ public sealed class GameScene(GameContext game, Random random) : IScene
     /// ✅ <c>0x00b4c1a0</c> / <c>0x00b4e550</c>: the map packets to the handlers; while no map change locks the field, a ground click
     /// or hold to the actions and the throttled <c>0x20</c>; then the logic steps and the cursor.
     /// </summary>
-    private void RunField(WorldSession session, PresentationLayout layout, ulong nowMs)
+    private void RunField(IRenderer renderer, WorldSession session, PresentationLayout layout, ulong nowMs)
     {
         while (session.TryReceive(out var packet))
         {
             if (packet is ExitAllowedPacket)
                 _exit.AllowExit();                                                 // ✅ 0xabe26d: window 6, 0x00b816e0(1)
-            else if (!_handlers!.Handle(packet) && !(_chatHandlers?.Handle(packet) ?? false))
+            else if (!_handlers!.Handle(packet)
+                && !(_battleHandlers?.Handle(packet) ?? false)
+                && !(_chatHandlers?.Handle(packet) ?? false))
                 game.Log($"map: {packet.GetType().Name} has no handler");
         }
+
+        if (_battle.PendingBattleMapLoad)
+            EnterBattleMode(renderer);
+        if (_battle.NeedsReadyPacket)
+            _battleActions?.SendReady();
+        if (_battle.ReadyToReturnToField)
+            ExitBattleMode(session);
+
+        if (_battle.IsInBattle)
+        {
+            RunBattleInput(layout);
+            RunLogic(nowMs, layout.WorldViewport);
+            if (_battle.ConsumeStopBattleMusic())
+                game.Sounds.StopMusic();
+            while (_battle.TryDequeueSound(out int sfx))
+                game.Sounds.PlayEffect(sfx);
+            if (_battle.NeedsReadyPacket)
+                _battleActions?.SendReady();
+            return;
+        }
+
+        while (_battle.TryDequeueSound(out int sfx))
+            game.Sounds.PlayEffect(sfx);
 
         if (!_state!.Transition.LocksInput && !_windows.Locked)
         {
@@ -334,6 +383,89 @@ public sealed class GameScene(GameContext game, Random random) : IScene
         RunLogic(nowMs, layout.WorldViewport);
         _state.Hover(GroundCellUnderMouse(layout));
         UpdateCursor(session.Character!, layout);
+    }
+
+    /// <summary>✅ <c>0x00aba0e0</c> mode 2 + <c>0x00afb2a0</c>: loads battle map, closes field windows and starts battle BGM.</summary>
+    private void EnterBattleMode(IRenderer renderer)
+    {
+        _battle.AcknowledgeBattleMapLoaded();
+        _state?.ClearTargetWild();
+        _actions?.CancelMoves();
+        _battleHud?.ResetPopups();
+        _windows.Close(MiniMapWindow.WindowId);
+        _windows.Close(QuestNoticeWindow.WindowId);
+
+        int mapId = _state!.Area.MapId;
+        var battleMapPath = Data.BattleMapFile(mapId, random);
+        if (battleMapPath is not null && game.Resource.Contains(battleMapPath))
+        {
+            try
+            {
+                var mapFile = MapFile.Parse(game.Resource.ReadEntry(battleMapPath));
+                _battleMap?.Dispose();
+                _battleMap = new FieldMap(mapFile, game.Resource, renderer, game.Log);
+            }
+            catch (Exception e) when (e is MapFormatException or PackFormatException or InvalidDataException or IOException)
+            {
+                game.Log($"LoadBattleMap Error : {battleMapPath}: {e.Message}");
+            }
+        }
+
+        ushort leadEnemySpecies = _battle.TeamB.Count > 0 ? _battle.TeamB[0].Status.SpeciesId : (ushort)0;
+        bool hasBoss = _battle.TeamB.Any(e => e.Status.Stage is 6 or 7);
+        game.Sounds.PlayMusic(BattleBgm.TrackFor(mapId, leadEnemySpecies, hasBoss));
+    }
+
+    /// <summary>✅ <c>0x00afdd70</c> + <c>0x00aba0e0</c> mode 1: prints text 0xd9e, sends <c>0xB4</c> blocks, restores field BGM and re-opens minimap.</summary>
+    private void ExitBattleMode(WorldSession session)
+    {
+        string exitMsg = game.Texts[0xd9e];
+        if (!string.IsNullOrEmpty(exitMsg))
+            _chat.AddSystem(exitMsg, 0xff, 0xff, 0x00);
+        if (_battle.PendingTamerExp is { } tamerExp)
+            session.UpdateTamerLevel(tamerExp.Level);
+        var snapshots = _battle.CompleteReturnToField();
+        _battleActions?.ReturnDigimonStatuses(snapshots);
+        _battleView.Clear();
+        _battleHud?.ResetPopups();
+        _battleMap?.Dispose();
+        _battleMap = null;
+
+        if (_state is not null)
+        {
+            if (MapBgm.FileOf(_state.Area.MapId) is { } music)
+                game.Sounds.PlayMusic(music);
+            else
+                game.Sounds.StopMusic();
+        }
+        _windows.Open(MiniMapWindow.WindowId);
+    }
+
+    /// <summary>✅ <c>0x00b4c1a0</c> lines 102-144: hover and left-click handling on the battlefield.</summary>
+    private void RunBattleInput(PresentationLayout layout)
+    {
+        var mouse = game.Mouse;
+        var activeMap = _battleMap ?? _map;
+        bool uiCovers = _hud.Covers(mouse.X, mouse.Y, layout)
+            || (_battleHud?.Covers(mouse.X, mouse.Y, layout) ?? false)
+            || _windows.Covers(mouse.X, mouse.Y, layout);
+
+        BattleCombatant? hovered = null;
+        if (!uiCovers && activeMap is not null)
+            hovered = BattleView.HitTest(activeMap, _battle, mouse.WorldX, mouse.WorldY, layout.WorldViewport);
+
+        _battle.SetHovered(hovered?.Serial ?? default);
+        _cursor = hovered is { Side: BattleTeamSide.Enemy, IsAlive: true } ? CursorKind.Attack4 : CursorKind.Normal;
+
+        if (mouse.Pressed && !uiCovers && !_windows.Locked && _battle.InputEnabled)
+        {
+            if (hovered is { Side: BattleTeamSide.Enemy, IsAlive: true })
+                _battleActions?.ClickEnemy(hovered.Serial);
+            else if (hovered is { Side: BattleTeamSide.Player, IsAlive: true })
+                _battle.SelectActiveDigimon(hovered.Serial);
+            else
+                _battle.CaptureMode = false;
+        }
     }
 
     private void StartLogic(ulong nowMs)
@@ -360,6 +492,13 @@ public sealed class GameScene(GameContext game, Random random) : IScene
 
     internal void Step(Viewport viewport)
     {
+        if (_battle.IsInBattle)
+        {
+            _battleView.Step(_battle);
+            _battle.Step(_lastNowMs, drivenByAnimator: _battleView.HasLoadedAnimators);
+            return;
+        }
+        _battle.Step(_lastNowMs);
         _state!.Step(viewport);
         _view.Step();
     }
@@ -403,6 +542,33 @@ public sealed class GameScene(GameContext game, Random random) : IScene
             character.Name, character.TamerId, character.TamerClass, character.Level, game.ChannelName, state.Area.MapId, Data.MapName(state.Area.MapId),
             tamer.X, tamer.Y, leader.IsEmpty ? null : leader, DateTime.UtcNow + _clockOffset, _miniMap is { ShowsMap: true, Collapsed: false },
             session.ExpEvent), game.Mouse, nowMs);
+        _windows.Frame(renderer, game.Mouse, nowMs);
+        if (_exit.LeaveRequested)
+            LeaveWorld();
+    }
+
+    /// <summary>✅ <c>0x00b498d0</c>: draws the battle map, combatants, overlays, main HUD (battle mode) and battle UI.</summary>
+    private void DrawBattle(IRenderer renderer, FieldMap battleMap, FieldState state, WorldSession session, ulong nowMs)
+    {
+        renderer.BeginWorld();
+        _battleView.DrawWorld(renderer, battleMap, state.Area.MapId, _battle, game.SpriteOptions);
+
+        renderer.BeginWorldOverlay();
+        _battleView.DrawOverlay(renderer, battleMap, _battle, game.Options.Language);
+
+        renderer.BeginUi();
+        var character = session.Character!;
+        var active = _battle.ActiveDigimon;
+        var displayed = active?.Status ?? (character.Party[0].IsEmpty ? null : character.Party[0]);
+        int gaugePercent = active is not null ? FieldHud.Percent(active.Gauge, active.MaxGauge) : 0;
+        var tamer = state.Party.Tamer.Cell;
+        _hud.Frame(renderer, new HudValues(
+            character.Name, character.TamerId, character.TamerClass, character.Level, game.ChannelName, state.Area.MapId, Data.MapName(state.Area.MapId),
+            tamer.X, tamer.Y, displayed, DateTime.UtcNow + _clockOffset, MiniMapOpen: false, ExpEvent: null,
+            InBattle: true, BattleGaugePercent: gaugePercent), game.Mouse, nowMs);
+
+        _battleHud?.Frame(renderer, game.Mouse);
+        _battleView.DrawResultEffect(renderer, _battle);
         _windows.Frame(renderer, game.Mouse, nowMs);
         if (_exit.LeaveRequested)
             LeaveWorld();
@@ -452,6 +618,7 @@ public sealed class GameScene(GameContext game, Random random) : IScene
         if (_stats.Count > 0)
             game.Log($"game scene: {_stats}");
         _hud?.Dispose();
+        _battleMap?.Dispose();
         _map?.Dispose();
     }
 }

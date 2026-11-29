@@ -13,10 +13,16 @@ public sealed record MouseMoveEvent(int X, int Y, int? WorldX = null, int? World
 public sealed record MouseLeaveEvent : InputEvent;
 public sealed record MouseButtonEvent(int X, int Y, bool Down, int? WorldX = null, int? WorldY = null, int? NativeX = null, int? NativeY = null) : InputEvent;
 public sealed record MouseWheelEvent(int Delta) : InputEvent;
-public sealed record KeyEvent(GameKey Key) : InputEvent;
+public sealed record KeyEvent(GameKey Key, bool Ctrl = false) : InputEvent;
 public sealed record TextEvent(string Text) : InputEvent;
 
-public enum GameKey { Other, Enter, Escape, Tab, Backspace }
+public enum GameKey
+{
+    Other, Enter, Escape, Tab, Backspace,
+    F1, F2, F3,
+    C, E, R, X, Grave,
+    D1, D2, D3, D4, D5, D6,
+}
 
 /// <summary>SDL window, renderer and event pump. Nothing else in a game executable calls SDL directly.</summary>
 public sealed unsafe class SdlPlatform : IDisplayMode, IDisposable
@@ -107,14 +113,29 @@ public sealed unsafe class SdlPlatform : IDisplayMode, IDisposable
                         events.Add(new MouseWheelEvent(-1));
                     break;
                 case SDL_EventType.SDL_EVENT_KEY_DOWN:
+                    bool ctrl = (e.key.mod & SDL_Keymod.SDL_KMOD_CTRL) != 0;
                     events.Add(new KeyEvent(e.key.key switch
                     {
                         SDL_Keycode.SDLK_RETURN or SDL_Keycode.SDLK_KP_ENTER => GameKey.Enter,
                         SDL_Keycode.SDLK_ESCAPE => GameKey.Escape,
                         SDL_Keycode.SDLK_TAB => GameKey.Tab,
                         SDL_Keycode.SDLK_BACKSPACE => GameKey.Backspace,
+                        SDL_Keycode.SDLK_F1 => GameKey.F1,
+                        SDL_Keycode.SDLK_F2 => GameKey.F2,
+                        SDL_Keycode.SDLK_F3 => GameKey.F3,
+                        SDL_Keycode.SDLK_C => GameKey.C,
+                        SDL_Keycode.SDLK_E => GameKey.E,
+                        SDL_Keycode.SDLK_R => GameKey.R,
+                        SDL_Keycode.SDLK_X => GameKey.X,
+                        SDL_Keycode.SDLK_GRAVE => GameKey.Grave,
+                        SDL_Keycode.SDLK_1 => GameKey.D1,
+                        SDL_Keycode.SDLK_2 => GameKey.D2,
+                        SDL_Keycode.SDLK_3 => GameKey.D3,
+                        SDL_Keycode.SDLK_4 => GameKey.D4,
+                        SDL_Keycode.SDLK_5 => GameKey.D5,
+                        SDL_Keycode.SDLK_6 => GameKey.D6,
                         _ => GameKey.Other,
-                    }));
+                    }, ctrl));
                     break;
                 case SDL_EventType.SDL_EVENT_TEXT_INPUT:
                     events.Add(new TextEvent(Marshal.PtrToStringUTF8((IntPtr)e.text.text) ?? ""));

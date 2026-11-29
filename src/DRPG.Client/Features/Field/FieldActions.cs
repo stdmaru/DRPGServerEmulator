@@ -38,8 +38,7 @@ public sealed class FieldActions(WorldSession session, FieldState state)
                 if (inRange && (byte)wild.Entity.State != WildBattleState && (byte)tamer.State <= 3)
                 {
                     state.SetTargetWild(wild.Serial);
-                    // ❓ Sending C2S 0x61 (session.SendBattleStart) puts the server-side player into PlayerStates.InBattle,
-                    // which blocks C2S 0x20 movement/portals until the battle scene exists; keep the target highlight only for now.
+                    session.SendBattleStart(wild.Serial);
                     _held = target;
                     return;
                 }

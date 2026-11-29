@@ -12,7 +12,8 @@ namespace DRPG.Client.Ui;
 /// <summary>What the basic HUD shows (the real values of the <c>0x02</c> packet and of the map).</summary>
 public sealed record HudValues(
     string TamerName, int TamerId, int TamerClass, int TamerLevel, string ChannelName, int MapId, string MapName, int CellX, int CellY,
-    DigimonStatus? Leader, DateTime ClockUtc, bool MiniMapOpen = false, ExpEventState? ExpEvent = null);
+    DigimonStatus? Leader, DateTime ClockUtc, bool MiniMapOpen = false, ExpEventState? ExpEvent = null,
+    bool InBattle = false, int BattleGaugePercent = 0);
 
 /// <summary>
 /// The basic UI of the field (✅ v322 main bar <c>0x00b8a850</c>, docs/cliente/cena-jogo.md#ui-do-campo-hud): the tamer panel in the
@@ -158,17 +159,23 @@ public sealed class FieldHud(GameContext game, UiSprites sprites, WindowManager 
 
         renderer.BeginUi(TamerGroup);
         DrawTamerPanel(renderer, v);
-        DrawLeftNotifications(renderer, topLeftMouse, v.ExpEvent);
+        if (!v.InBattle)
+            DrawLeftNotifications(renderer, topLeftMouse, v.ExpEvent);
 
         renderer.BeginUi(MiniMapSideGroup);
-        DrawClock(renderer, v);
+        if (!v.InBattle)
+            DrawClock(renderer, v);
 
         renderer.BeginUi(BottomBarGroup);
         DrawDigimonPanel(renderer, v.Leader, bottomMouse);
-        DrawSideButtons(renderer, bottomMouse);
+        if (v.InBattle)
+            DrawBattleTpGauge(renderer, v.BattleGaugePercent);
+        else
+            DrawSideButtons(renderer, bottomMouse);
 
         renderer.BeginUi(MiniMapSideGroup);
-        DrawTeleportButtons(renderer, topRightMouse, v);
+        if (!v.InBattle)
+            DrawTeleportButtons(renderer, topRightMouse, v);
 
         renderer.BeginUi(BottomBarGroup);
         DrawMenuHints(renderer);
@@ -382,8 +389,25 @@ public sealed class FieldHud(GameContext game, UiSprites sprites, WindowManager 
         Frame(renderer, frames, frame, x, y);
     }
 
-    // ✅ the gauges' sprites (dr2_main_000_0NN): HP +0x1ac, VP +0x200, EVP +0x254, EXP +0x2a8
+    // ✅ the gauges' sprites (dr2_main_000_0NN): HP +0x1ac, VP +0x200, EVP +0x254, EXP +0x2a8, TP (battle) 6/7/8
     private const int HpGauge = 2, VpGauge = 5, EvpGauge = 4, ExpGauge = 3;
+    private const int TpGaugeSprite = 6, TpFrameSprite = 7, TpBadgeSprite = 8;
+
+    /// <summary>✅ <c>0x00b8cc87</c> (battle only): TP bar frame (454, 473), gauge (464, 481) and badge (672, 479).</summary>
+    public const int TpFrameX = 454, TpFrameY = 473, TpGaugeX = 464, TpGaugeY = 481, TpBadgeX = 672, TpBadgeY = 479;
+
+    private void DrawBattleTpGauge(IRenderer renderer, int percent)
+    {
+        Frame(renderer, Gui(TpFrameSprite), 0, TpFrameX, TpFrameY);
+        var gauge = Gui(TpGaugeSprite);
+        if (gauge.Length > 0)
+        {
+            renderer.DrawPart(gauge[0], TpGaugeX, TpGaugeY, 0,
+                Math.Min(gauge[0].Width, GaugeWidth(gauge[0].Width, percent)));
+            Frame(renderer, gauge, 1, TpGaugeX, TpGaugeY);
+        }
+        Frame(renderer, Gui(TpBadgeSprite), 0, TpBadgeX, TpBadgeY);
+    }
 
     /// <summary>
     /// ✅ <c>0x007e3560</c>: frame 0 clipped to the gauge's width, then frame 1 whole over it. ✅ With the mouse on the gauge

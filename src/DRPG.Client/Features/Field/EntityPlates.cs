@@ -31,6 +31,9 @@ public enum PlateStyle
 
     /// <summary>✅ Mode 2: a wild digimon: the grade icon and the name in yellow (<c>+0x2830</c>).</summary>
     Wild = 2,
+
+    /// <summary>✅ Mode 3: a dead digimon in battle (<c>0x00a0d340</c> line 1427): red (<c>+0x2834</c> = <c>0xFF</c>).</summary>
+    Dead = 3,
 }
 
 /// <summary>✅ The HP bar of the player's leader digimon under the mouse (<c>0x00a13e60</c>, one row in the field).</summary>
@@ -48,8 +51,8 @@ public sealed class EntityPlates(UiSprites sprites, UiText text, MonsterRegenTab
         GradeSprite = "interface\\draw_Monster_class.spr", ClassSprite = "interface\\draw_tamer_class.spr",
         GuildEmblemSprite = "interface\\draw_guild_emblem_S.spr", GuildEmblem2Sprite = "interface\\draw_guild_emblem2_S.spr";
 
-    /// <summary>✅ <c>0x00a166b0</c>: the pass's text colours (COLORREF): <c>+0x282c</c> white, <c>+0x2830</c> yellow for a wild.</summary>
-    public const uint PlainColor = 0xFFFFFF, WildColor = 0xFFFF;
+    /// <summary>✅ <c>0x00a159a0</c> lines 193-195: the pass's text colours (COLORREF): <c>+0x282c</c> white, <c>+0x2830</c> yellow for a wild, <c>+0x2834</c> red for dead.</summary>
+    public const uint PlainColor = 0xFFFFFF, WildColor = 0xFFFF, DeadColor = 0xFF;
 
     /// <summary>✅ <c>0x00a11b8a</c> / <c>0x00a11be3</c> / <c>0x00a10e10</c>: tamer green, guild cyan, speech bubble light yellow.</summary>
     public const uint TamerColor = 0xFF00, GuildColor = 0x99FFFF, BubbleColor = 0xCCFFFF;
@@ -78,8 +81,8 @@ public sealed class EntityPlates(UiSprites sprites, UiText text, MonsterRegenTab
     /// <summary>✅ <c>0x00a10be4</c>: plates without the tamer's icon start 7 px further left.</summary>
     public const int PlateShift = 7;
 
-    /// <summary>✅ <c>0x00a102f4</c>: the HP bar sits 10 px below the leader's feet.</summary>
-    public const int BarDrop = 10;
+    /// <summary>✅ <c>0x00a102f4</c>: the HP bar sits 10 px below the leader's feet in the field, and 13 px (<c>0xd</c>) in battle (<c>0x00a0fe2d</c>).</summary>
+    public const int BarDrop = 10, BattleBarDrop = 0xd, BattleBarRowStep = 5;
 
     /// <summary>✅ <c>0x00a0f65f</c>: with the <c>[LANGUAGE]</c> option above 1 a digimon's text stays empty.</summary>
     public const int LastNamedLanguage = 1;
@@ -341,9 +344,20 @@ public sealed class EntityPlates(UiSprites sprites, UiText text, MonsterRegenTab
                 color = TamerColor;
                 break;
             case PlateStyle.Wild:
-                Frame(renderer, sprites.Load(GradeSprite), plate.Icon, x + TextLeft - IconShift, y - 1);
-                textX = x + IconTextLeft;
+                if (plate.Icon != 0)
+                {
+                    Frame(renderer, sprites.Load(GradeSprite), plate.Icon, x + TextLeft - IconShift, y - 1);
+                    textX = x + IconTextLeft;
+                }
                 color = WildColor;
+                break;
+            case PlateStyle.Dead:
+                if (plate.Icon != 0)
+                {
+                    Frame(renderer, sprites.Load(GradeSprite), plate.Icon, x + TextLeft - IconShift, y - 1);
+                    textX = x + IconTextLeft;
+                }
+                color = DeadColor;
                 break;
         }
         text.Draw(renderer, plate.Text, textX, y + 1, color, shadow: false);
@@ -395,6 +409,53 @@ public sealed class EntityPlates(UiSprites sprites, UiText text, MonsterRegenTab
             return;
         renderer.Draw(frames[0], bar.X, bar.Y);
         renderer.DrawPart(frames[1], bar.X, bar.Y + 1, 0, Math.Clamp(FillWidth(frames[0].Width, bar.Hp, bar.MaxHp), 0, frames[1].Width));
+    }
+
+    /// <summary>
+    /// ✅ <c>0x00a13e60</c>, <c>0x00a0fe2d</c> (player: <c>y + 13</c>, 3 bars) &amp; <c>0x00a0ff34</c> (enemy hover: <c>y + 10</c>, 2 bars):
+    /// draws 1, 2 (enemy hover: HP + Server Action Gauge), or 3 (player: HP + VP + Local Action Gauge)
+    /// stacked 5 px bars of <c>gui\dr2_sub_007_014.spr</c>.
+    /// </summary>
+    public void DrawBattleBars(IRenderer renderer, int centerX, int footY,
+        long hp, long maxHp, long vp, long maxVp, long gauge, long maxGauge, int barCount, int yDrop = BattleBarDrop)
+    {
+        if (barCount <= 0)
+            return;
+        var frames = sprites.Load(BarSprite);
+        if (frames.Length < 4)
+            return;
+        int w = frames[0].Width;
+        int x = centerX - w / 2;
+        int y = footY + yDrop;
+
+        // Row 1: HP (frame 0 bg, frame 1 fill at y + 1)
+        renderer.Draw(frames[0], x, y);
+        renderer.DrawPart(frames[1], x, y + 1, 0, Math.Clamp(FillWidth(w, hp, maxHp), 0, frames[1].Width));
+
+        if (barCount == 2)
+        {
+            // Row 2: Action Gauge (frame 0 bg at y + 5, frame 3 fill at y + 6)
+            renderer.Draw(frames[0], x, y + BattleBarRowStep);
+            renderer.DrawPart(frames[3], x, y + BattleBarRowStep + 1, 0, Math.Clamp(FillWidth(w, gauge, maxGauge), 0, frames[3].Width));
+            return;
+        }
+        if (barCount >= 3)
+        {
+            // Row 2: VP (frame 0 bg at y + 5, frame 2 fill at y + 6)
+            renderer.Draw(frames[0], x, y + BattleBarRowStep);
+            renderer.DrawPart(frames[2], x, y + BattleBarRowStep + 1, 0, Math.Clamp(FillWidth(w, vp, maxVp), 0, frames[2].Width));
+            // Row 3: Action Gauge (frame 0 bg at y + 10, frame 3 fill at y + 11)
+            renderer.Draw(frames[0], x, y + BattleBarRowStep * 2);
+            renderer.DrawPart(frames[3], x, y + BattleBarRowStep * 2 + 1, 0, Math.Clamp(FillWidth(w, gauge, maxGauge), 0, frames[3].Width));
+        }
+    }
+
+    /// <summary>✅ <c>0x00a0d340</c>: draws a digimon's hover name plate (<c>LV%d %s</c>) at screen coordinates.</summary>
+    public void DrawDigimonPlate(IRenderer renderer, SpriteOptions options, int species, string name, int level, int stage,
+        bool wild, byte grade, int screenX, int screenY, int language, bool dead = false)
+    {
+        if (DigimonPlate(renderer, species, name, level, stage, wild, grade, screenX, screenY, language, dead) is { } plate)
+            DrawPlate(renderer, options, plate);
     }
 
     /// <summary>
@@ -455,16 +516,16 @@ public sealed class EntityPlates(UiSprites sprites, UiText text, MonsterRegenTab
     /// title effects (<c>+0x940</c>, <c>0x00a09580</c>) wait for the titles.
     /// </summary>
     private EntityPlate? DigimonPlate(IRenderer renderer, int species, string name, int level, int stage, bool wild, byte grade,
-        int x, int y, int language)
+        int x, int y, int language, bool dead = false)
     {
         if (language > LastNamedLanguage)
             return null;
         var label = $"LV{level} {regen.FullName(species, name)}";
         int width = text.Measure(renderer, label).Width;
         int top = y - SpeciesTables.NameHeight(species, stage);
-        return wild
-            ? new EntityPlate(label, x - width / 2 - PlateShift, top, grade, PlateStyle.Wild)
-            : new EntityPlate(label, x - width / 2 - PlateShift, top, 0, PlateStyle.Plain);
+        var style = dead ? PlateStyle.Dead : wild ? PlateStyle.Wild : PlateStyle.Plain;
+        int icon = wild ? grade : 0;
+        return new EntityPlate(label, x - width / 2 - PlateShift, top, icon, style);
     }
 
     /// <summary>✅ <c>0x00a0db55</c> (queue type 6): <c>"[%s]"</c> of the NPC's name at (x − w/2 − 7, y − 100), 50 px higher for 0x93.</summary>

@@ -38,6 +38,11 @@ public sealed class GameData(
     /// <summary>✅ Digimon title sprites of <c>digimon_title_us</c> (<c>0x00739c60</c> / <c>0x00a097e0</c>).</summary>
     public DigimonTitleTable DigimonTitles { get; } = DigimonTitleTable.From(tables);
 
+    /// <summary>✅ Skill names of <c>digimon_skill_us</c> with <c>Language\Digimon_Skill_US.bin</c> applied (<c>0x00b58ce0</c>).</summary>
+    public DigimonSkillTable Skills { get; } = language.TryGetValue(TableList.LanguageFile("Digimon_Skill"), out var skillLang)
+        ? DigimonSkillTable.From(tables).WithLanguage(skillLang)
+        : DigimonSkillTable.From(tables);
+
     /// <summary>Raw <c>Language\*_US.bin</c> files by file name. ❓ Only <c>TextAttach</c>, <c>ProhibitedWords</c> and <c>MonsterRegen</c> are applied so far.</summary>
     public IReadOnlyDictionary<string, byte[]> Language { get; } = language;
 
@@ -59,6 +64,23 @@ public sealed class GameData(
     /// file is <c>map\r079.map</c>. Null when the map has no row or no code.
     /// </summary>
     public string? MapFile(int mapId) => MapRow(mapId) is { Length: >= 5 } row && row[4].Length > 0 ? $"map\\{row[4]}.map" : null;
+
+    /// <summary>
+    /// The pack path of a battle map for <paramref name="mapId"/> (✅ v322 <c>0x0078e480</c> / <c>0x00b39340</c>):
+    /// column 6 is the battle map count and columns <c>7..7+count-1</c> hold the battle map codes (<c>map\{code}.map</c>).
+    /// Falls back to <see cref="MapFile"/> when a map has no dedicated battle maps.
+    /// </summary>
+    public string? BattleMapFile(int mapId, Random random)
+    {
+        if (MapRow(mapId) is not { Length: >= 8 } row || !int.TryParse(row[6], out int count) || count <= 0)
+            return MapFile(mapId);
+        int available = Math.Min(count, row.Length - 7);
+        if (available <= 0)
+            return MapFile(mapId);
+        int index = random.Next(available);
+        var code = row[7 + index];
+        return code.Length > 0 ? $"map\\{code}.map" : MapFile(mapId);
+    }
 
     /// <summary>
     /// ✅ The four portals of the map's <c>Map</c> row (<c>+0x84</c>, step 0x24; columns 16 + 4·n: destination name, on, x, y), which

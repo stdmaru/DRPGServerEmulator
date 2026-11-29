@@ -28,7 +28,6 @@ public static class MapDecoder
         [0x7F] = 2708,          // seven pages
         [0x74] = 60,
         [0x152] = 7048,
-        [0xB4] = 696,           // the leader's status block
         [0x73] = 280,
         [0x10] = 204,           // answer to 0x04
         [0xF0] = 28,            // answer to the rename query
@@ -65,6 +64,48 @@ public static class MapDecoder
                 return ClientPacket.Parse<ChatNoticeMessage>(frame.Payload);
             case (ushort)MapOpcode.SystemMessage:
                 return ClientPacket.Parse<SystemNoticeMessage>(frame.Payload);
+            case (ushort)MapOpcode.BattleActionReq:
+                return ClientPacket.Parse<BattleActionResponseS2CPacket>(frame.Payload);
+            case (ushort)MapOpcode.BattleStartRes:
+                return ClientPacket.Parse<BattleStartResPacket>(frame.Payload);
+            case (ushort)MapOpcode.BattleCreate:
+                return ClientPacket.Parse<BattleCreateS2CPacket>(frame.Payload);
+            case (ushort)MapOpcode.BattleSummon:
+                return ClientPacket.Parse<BattleSummonS2CPacket>(frame.Payload);
+            case (ushort)MapOpcode.BattleFleeDigimon:
+                return ClientPacket.Parse<BattleFleeDigimonS2CPacket>(frame.Payload);
+            case (ushort)MapOpcode.BattleActionResults:
+                return ClientPacket.Parse<BattleActionResultsS2CPacket>(frame.Payload);
+            case (ushort)MapOpcode.BattleLockActionBar:
+                return ClientPacket.Parse<BattleLockActionBarS2CPacket>(frame.Payload);
+            case (ushort)MapOpcode.BattleBegin:
+                return ClientPacket.Parse<BattleBeginS2CPacket>(frame.Payload);
+            case (ushort)MapOpcode.BattleFleeTamer:
+                return ClientPacket.Parse<BattleFleeTamerS2CPacket>(frame.Payload);
+            case (ushort)MapOpcode.BattleActionCooldown:
+                return ClientPacket.Parse<BattleActionCooldownS2CPacket>(frame.Payload);
+            case (ushort)MapOpcode.BattleEnd:
+                return ClientPacket.Parse<BattleEndS2CPacket>(frame.Payload);
+            case (ushort)MapOpcode.BattleRewardBitExp:
+                return ClientPacket.Parse<BattleRewardBitExpS2CPacket>(frame.Payload);
+            case (ushort)MapOpcode.BattleLevelUp:
+                return ClientPacket.Parse<BattleLevelUpS2CPacket>(frame.Payload);
+            case (ushort)MapOpcode.DigimonEvolved:
+                return ClientPacket.Parse<DigimonEvolvedS2CPacket>(frame.Payload);
+            case (ushort)MapOpcode.BattleEvolve:
+                return ClientPacket.Parse<BattleEvolveS2CPacket>(frame.Payload);
+            case (ushort)MapOpcode.BattleDigimonStatus:
+                return ClientPacket.Parse<BattleDigimonStatusS2CPacket>(frame.Payload);
+            case (ushort)MapOpcode.EvolutionList:
+                return ClientPacket.Parse<BattleEvolutionListS2CPacket>(frame.Payload);
+            case (ushort)MapOpcode.TamerExp:
+                return ClientPacket.Parse<BattleTamerExpS2CPacket>(frame.Payload);
+            case (ushort)MapOpcode.RefreshDigimonStatus:
+                return ClientPacket.Parse<DigimonRecoveryS2CPacket>(frame.Payload);
+            case (ushort)MapOpcode.BattleCapture:
+                return ClientPacket.Parse<BattleCaptureS2CPacket>(frame.Payload);
+            case (ushort)MapOpcode.SingleDigimonInfo:
+                return ClientPacket.Parse<BattleSingleDigimonPacket>(frame.Payload);
         }
         if (IgnoredSizes.TryGetValue(frame.Opcode, out int size))
         {
