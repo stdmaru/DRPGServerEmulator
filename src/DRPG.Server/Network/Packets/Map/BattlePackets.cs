@@ -146,7 +146,7 @@ public sealed class ActionResultsPacket(
     IReadOnlyDictionary<Combatant, byte> targetHits, byte attackType = Data.GameData.SkillInfo.TypeMelee,
     ushort skillId = 0, IReadOnlyDictionary<Combatant, ActivatedCards>? activatedCards = null,
     IReadOnlyList<ushort>? attackCharacteristics = null, IReadOnlyDictionary<Combatant, IReadOnlyList<ushort>>? defenseCharacteristics = null,
-    IReadOnlyList<uint>? actorExclusive = null)
+    IReadOnlyList<uint>? actorExclusive = null, byte damageFont = 0)
     : ServerPacket
 {
     public const int EntryLength = 136;
@@ -161,7 +161,7 @@ public sealed class ActionResultsPacket(
         w.WriteI32(skillId);                    // ✅ skill (0 = ataque básico)
         for (int slot = 0; slot < 3; slot++)    // ✅ 1368..1370: 1 por slot de card ativado (ataque ou defesa)
             w.WriteU8(activatedCards?.Values.Any(cards => cards[slot] is not null) == true ? (byte)1 : (byte)0);
-        w.WriteU8(0);                           // 1371 ❓ fonte de dano (df_*_num.spr), item cosmético ainda sem suporte
+        w.WriteU8(damageFont);                  // 1371 ✅ fonte de dano (+0x3735): item [FONT] equipado, coluna 14 + 1; 0 sem item
     }
 
     private void WriteTeam(PacketWriter w, IReadOnlyList<Combatant> team)

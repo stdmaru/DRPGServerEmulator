@@ -46,6 +46,11 @@ public sealed record ItemInfo(uint Id, string Name)
     public bool IsTimed => DurationSeconds > 0;
     /// <summary>❓ Coluna 32 (0 ou 1), repetida em <c>ItemRecord +99</c>.</summary>
     public byte UnknownCol32 { get; init; }
+    /// <summary>
+    /// ✅ Coluna 14 dos itens <c>[FONT]</c> (tipo 43): o conjunto de fonte de dano menos 1 (Sweet Candy 0 → <c>df_candy</c> 1, Old DR 1 →
+    /// <c>df_old</c> 2, Halloween 6 → <c>df_2020Halloween</c> 7; tabela de <c>0x00a151b0</c>).
+    /// </summary>
+    public byte FontColumn { get; init; }
     public string Description { get; init; } = "";
     /// <summary>Bônus do item equipado (<c>Resources/Item/EquipmentEffects.xml</c>).</summary>
     public StatModifiers Modifiers { get; init; } = StatModifiers.None;

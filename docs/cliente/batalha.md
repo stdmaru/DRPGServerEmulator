@@ -164,7 +164,27 @@ Servidor (capturas, 3 evoluções escolhidas): a forma nova chega com HP e VP ch
 - Efeitos: dos 2913 pares (id, direção) usados pela coreografia, 2117 têm movimento extraído e 210 batem passo a passo com o modelo; o resto (`Exact = 0`: se move, pisca, segura quadro ou muda alpha) usa só a parte do modelo; os 796 sem modelo usam o padrão do registro (velocidade 2, centralizado, aditivo).
 - Correntes de combo de espécies especiais no passo 9 (`0x34`, `0x291`, 200, `0xe2`, `0x3f3`, `0xb2`, `0xb5`, `0x11e`, `0x321`).
 - Conjunto de sprites do popup pelo byte `+0x3735` do `0x67`; sobrescrita do tipo de golpe por `+0x2d08` (cards).
-- Limite de Card Slash (`0x00afb2a0` → `[DAT_011584f0]+0xe374`, cópia em `+0x2ce8`): modo `[DAT_0135a2fc]+0x6d5` → 20 ou 40 (flag `+4`); flag `+4` → 40; senão, sem item no registro de equipamento `+0x3714` → 20, efeito 0 com código `0x26c` → 33, senão o valor do efeito 0; soma os efeitos de código `0x31` dos registros `+0x3c9c`/`+0x3d08`/`+0x3d74` e do `+0x3c30`; buff `0x82` nível 1 → 10, buff `0x90` → −7 (`+0x4078`, 35 × 8 B). ❓ Falta saber qual slot do `0x02` vira `+0x3714` e quais pacotes trazem os buffs.
+- ✅ **Limite de Card Slash** (`0x00afb2a0` → `[DAT_011584f0]+0xe374`, cópia em `+0x2ce8`; `CardSlashCount`):
+  - Digivice (`+0x3714`, a cauda do `0x02` em 4832):
+    - sem Digivice, 20;
+    - com o 1º efeito de código `0x26c`, 33;
+    - senão, o valor do 1º efeito (`+0x3740` = registro +44).
+  - Somam os efeitos de código `0x31` dos Spirits 1..3 (`+0x3c98`/`+0x3d04`/`+0x3d70`, cauda em 1520/1628/1736) e o primeiro do Dark Card (`+0x3c2c`, cauda 1412).
+  - O servidor grava o `CardSlashLimit` dos D-arks como 1º efeito do registro (código `0x31` ❓, ausente das capturas; o cliente só lê o valor) e o `ExtraCardSlashes` com código `0x31`. Um D-ark sem limite leva (0x31, 20).
+  - ❓ Não portado:
+    - os modos Battle Zone/ladder (`[DAT_0135a2fc]+0x6d5`/`+4` → 20 ou 40);
+    - os buffs `+0x4078` (0x82 nível 1 → 10, 0x90 → −7, 0x8c nível 0x0f → −7 / 0x11 → −5), de pacote desconhecido.
+- ✅ **Fonte de dano no servidor:** o byte 1371 do `0x67` é a coluna 14 do item `[FONT]` equipado (tipo 43) + 1; sem item, 0.
+  - Exemplos: Sweet Candy 0 → `df_candy` 1; Old DR 1 → `df_old` 2; Halloween 6 → `df_2020Halloween` 7.
+  - Nenhuma captura tem fonte equipada (o byte é sempre 0).
+  - ❓ Com vários jogadores, usa-se a fonte do 1º participante.
+- ❓ **Slash da Battle Zone** (`0x00b39760`):
+  - Mapeado:
+    - a cada `0x67`, os 6 slots `+0x18368` (esquerda, lado 1, do índice 2 para baixo) e `+0x18374` (direita, lado 2, do 0 para cima) recebem o ícone de cada card normal que ativou (coluna 11 − 1);
+    - os bytes `+0x18380..+0x18385` recebem o tipo (coluna 2), mais `+0x18388` à direita (= `[+0x1d0]/2`);
+    - os efeitos 8..0xd (`effect_cardslash_base_00.spr`) ficam em y = 200 e x = 100/180/260/500/580/660, avançam um quadro por passo e somem no quadro 17 (update `0x00a503e5`);
+    - o desenho (`0x00a4583b..`) põe o quadro do slot e o ícone de `Sprite\nc_002.spr` em (+0xe, +0x18).
+  - Não portado: o emulador não tem Battle Zone, e não se sabe o que é `+0x1d0` nem a origem exata das coordenadas de desenho.
 - ❓ Contador `+0x2d0c` (característica adicionada da entrada, offset 96; `0x00af8880..0x00af8974`). Num CRIT (resultado 4, ou atributo 4/0x0c/0x14):
   - ids 10 100 000..10 109 999 dão +1 Card Slash (até o limite `+0x2ce8`);
   - ids 10 090 000..10 099 999 tiram 1 por digimon nosso atingido (5 se o ator for a espécie `0x120` com `+0x92c == 6`);

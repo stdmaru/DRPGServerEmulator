@@ -87,6 +87,7 @@ public static class ClientTables
                     MaxStack = col26 is >= 1 and <= 999 ? col26 : 1u,
                     DurationSeconds = col26 > 999 ? col26 : 0u,
                     UnknownCol32 = Byte(f, 32),
+                    FontColumn = Byte(f, 14),
                 });
             }
         return items.ToFrozenDictionary();

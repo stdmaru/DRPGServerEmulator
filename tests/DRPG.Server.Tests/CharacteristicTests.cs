@@ -70,6 +70,39 @@ public class CharacteristicTests
         Assert.Contains(targetEntry[37], new byte[] { Battle.HitCritical, Battle.HitMissed });
     }
 
+    [Fact]
+    public void Equipped_font_item_sets_the_damage_font_byte_of_0x67()
+    {
+        var world = TestSupport.NewWorld();
+        var zones = new ZoneSystem(TestSupport.Data, world, TestSupport.Clock, NullLogger<ZoneSystem>.Instance);
+        var battles = TestSupport.NewBattles(world, TestSupport.Data, TestSupport.GameOptions(o => o.CharacteristicChance = 0));
+        var oldDr = new Data.GameData.ItemInfo(9003, "Old DR [FONT]") { Type = Battle.FontItemType, FontColumn = 1 };
+        var inventory = new Inventory(id => id == 9003 ? oldDr : TestSupport.Data.FindItem(id), 999, _ => null, TestSupport.Clock);
+        inventory.Equipment.Place(inventory.Create(9003, (int)ItemPlace.Font, 1));
+        var leader = new Digimon(TestSupport.Data, TestSupport.Data.Species[10], 30) { Uid = 10, Name = "Guilmon" };
+        var character = new Character(leader, inventory)
+        {
+            Uid = 1, AccountUid = 1, Slot = 0, Name = "Tamer", TamerId = 1, MapId = 79, X = 56, Y = 56,
+        };
+        var session = TestSupport.NewSession();
+        var player = new Player(session, new AuthenticatedAccount(1, "u", Authority.None), character);
+        session.Player = player;
+        zones.Find(79)!.Enter(player);
+        var battle = battles.StartPve(player, player.StandBy(zones.Find(79)!.WildDigimons.First()))!;
+        battle.SendTeams(player);
+        battle.ClientReady(player);
+        session.DrainOutgoing();
+        var me = battle.TeamA[0];
+        foreach (var e in battle.TeamB) e.Gauge = int.MinValue / 2;
+        me.Gauge = BattleFormulas.MaxGauge;
+        battle.RequestAction(player, BattleIcon.Attack, me.Digimon.Serial, battle.TeamB[0].Digimon.Serial);
+        for (int i = 0; i < 20 && battle.IsRunning; i++)
+            battle.Update(Battle.TickInterval);
+
+        var frame = session.DrainOutgoing().First(f => PacketHeader.Read(f).Opcode == (ushort)MapOpcode.BattleActionResults);
+        Assert.Equal(2, frame[PacketHeader.Length + 1371]);   // ✅ Old DR (col. 14 = 1) → df_old (set 2)
+    }
+
     private sealed class LowRandom : Random
     {
         public override double NextDouble() => 0.0;

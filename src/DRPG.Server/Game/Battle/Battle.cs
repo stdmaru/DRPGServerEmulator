@@ -393,7 +393,7 @@ public sealed class Battle
         byte attackType = skill?.Type ?? Data.GameData.SkillInfo.TypeMelee;
         Broadcast(new ActionResultsPacket(acting, other, actor, hits, attackType, skill?.Id ?? 0,
             plan.ActivatedCards.Count > 0 ? plan.ActivatedCards : null,
-            plan.AttackCharacteristics.Select(c => c.Id).ToList(), defenses, exclusive));
+            plan.AttackCharacteristics.Select(c => c.Id).ToList(), defenses, exclusive, DamageFont()));
 
         if (_teamB.All(c => c.Digimon.IsKnockedOut)) End(BattleResult.Win);
         else if (_teamA.All(c => c.Digimon.IsKnockedOut)) End(BattleResult.Lose);
@@ -709,6 +709,17 @@ public sealed class Battle
         if (second is null) return first;
         return random.NextDouble() < WildFirstSkillShare ? first : second;
     }
+
+    /// <summary>
+    /// ✅ Byte 1371 do <c>0x67</c> (<c>+0x3735</c>, <c>0x00a151b0</c>): o item <c>[FONT]</c> equipado, coluna 14 + 1; 0 sem item.
+    /// ❓ Com vários jogadores, de quem é a fonte não é conhecido (nenhuma captura tem fonte); usa-se a do 1º participante.
+    /// </summary>
+    private byte DamageFont() =>
+        _participants.FirstOrDefault()?.Character.Inventory.EquippedAt(ItemPlace.Font)?.Info is { Type: FontItemType } font
+            ? (byte)(font.FontColumn + 1) : (byte)0;
+
+    /// <summary>Tipo (coluna 2) dos itens <c>[FONT]</c>.</summary>
+    public const byte FontItemType = 43;
 
     public int CaptureAttempts(Player player) => _captureAttempts.GetValueOrDefault(player);
 
