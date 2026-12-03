@@ -11,7 +11,7 @@ Especificação 1:1 do sistema de batalha no cliente novo (`src/DRPG.Client/Feat
 | Criação | S2C `0x63` (6960 B) → C2S `0x69` (46 B) | `0x00afb2a0`, `0x00afc404`, `0x00ae9140` | Popula Team B (0..4) e Team A (0..4), imprime `text[0xdb6]` (`Start Battle`, amarelo), carrega mapa de batalha (`0x00b39340`), fecha janelas do campo (`0x00aba0e0`), inicia BGM (`sound\bgm_bt1.ogg`) e envia `0x69` |
 | Barras | S2C `0x6B` (24 B), `0x68` (0 B), `0x69` (0 B) | `0x00afc930`, `0x0085dfd0` | `0x6B` grava apenas `ServerGauge` (`+0x8bc`); barra visual (`+0xac0`) preenche exclusivamente a cada 30 ms (`floor(min(50, (4 − 2.5/L)·4 + AGI/25))`); sincronia com o servidor em [barras](#-sincronia-das-barras-cliente--servidor) |
 | Escolha | C2S `0x35` (50 B) ↔ S2C `0x35` (36 B) | `0x00ae89b0`, `0x00ae8e40`, `0x00ae9a00`, `0x00aed390` | Ataque (`0x0A`), Skill 1 (`0x0B`), Skill 2 (`0x0C`), Captura (`0x01`), Invocação (`0x02`), Fuga (`0x04`), Evolução (`0x14`..`0x16`) |
-| Resultado de ação | S2C `0x67` (1372 B) → C2S `0x69` (46 B) | `0x00af4f60`, `0x007f3df0` | O ator recebe o comando de ataque/skill para o slot do 1º alvo ± 1 e a lista de alvos (dano = HP atual − HP do pacote; 0 = MISS); o resto segue o [motor do combatente](#-motor-do-combatente-0x007f3df0); `0x69` sai quando o ator volta ao slot (ou morre atacando) |
+| Resultado de ação | S2C `0x67` (1372 B; [layout](#-layout-do-0x67)) → C2S `0x69` (46 B) | `0x00af4f60`, `0x007f3df0` | O ator recebe o comando de ataque/skill para o slot do 1º alvo ± 1 e a lista de alvos (dano = HP atual − HP do pacote; 0 = MISS); o resto segue o [motor do combatente](#-motor-do-combatente-0x007f3df0); `0x69` sai quando o ator volta ao slot (ou morre atacando) |
 | Captura | S2C `0xB3` (744 B) | `0x00af9a30`, `0x00ae8e40`, `0x00b4e550` | Até 3 tentativas (`CapturesUsed < 3`), cursor `Interface\cursor_capture.spr` (`0xb`) + aviso central `text[0xede]`, erros de validação `0xb2e..0xb32`, sons `be_dgcapt` + `be_captwin`/`be_captlose` (atrasado) e inclusão do capturado na party (`0x00b5a7d0`) |
 | Invocação / Evolução | S2C `0x64` (720 B), `0x9E` (8 B), `0x80` (696 B), `0x81` (720 B) | `0x00afa2c0`, `0x00af9e30`, `0x00ae9ac0` | Invocado entra correndo (`0x00ad0300`) e o `0x69` sai **na hora**; evolução: efeito `0x01`, som 6 e `0x69` na hora; valida EVP (30/50/60, erro `0xda2`), atalhos `Shift+Q/A/Z` |
 | Card Slash | C2S `0xA0` / `0xA1` (98 B) | `0x00b598c0`, `0x00b59ef0`, `0x009b8ac0`, `0x00b4e550` | 3 slots de batalha + dropdown 6 linhas com ícones `Sprite\nc_001.spr` (`Card_Info_US.dat` col. 11), contador superior esquerdo `GUI\dr2_main_001_013.spr` (limite padrão `20`) e sincronia de pilha no consumo |
@@ -40,6 +40,28 @@ Cada digimon roda a própria lógica por passo de 30 Hz (`BattleCombatant.Tick`)
 - **Barras e anel** (`0x00a13e60`, `0x00a0d340`): Team A 3 barras em `y + 13` (vivo e parado), Team B 2 barras em `y + 10` só sob o mouse; `effect_turn.spr` aditivo sob o ativo, animado quando `+0x8bc ≥ +0x8e8`.
 - **Captura** (`0x00af9a30`, `0x00a4b1a3`): efeitos 0x7a + 0x79 no alvo, som 0x12, sem `0x69`; no quadro 0x15 do 0x79: sucesso → 0x7b, "Taming success", som 0x11 e o alvo some aos poucos; falha → 0x7c, "Taming failure", popup 0 e som 0x16.
 
+## ✅ Layout do `0x67`
+
+Entradas de 136 B (0..4 time que age, 5..9 o outro), depois o trailer (`0x00af4f60`):
+
+| Offset | Campo |
+|---|---|
+| 0 | serial (16 B) |
+| 16 / 20 / 24 / 28 | HP, VP, EVP, barra |
+| 36 / 37 | tipo de ataque (≠ 0 = ator), resultado no alvo (1 HIT, 3 MISS, 4 CRIT, 5 especial) |
+| 40..51 / 52..63 | cards ativados por slot / quantidade restante |
+| 64, 68 | atributos de ataque que ativaram (`attribute_us`; 0 e 100 = nenhum) |
+| 72, 76 | atributos de defesa que ativaram |
+| 80..95 | atributos EC (`ec_attribute`/`ec_battle_attribute`) |
+| 134 | ações na batalha (u16) |
+| 1360 / 1364 | lado que age (1 inimigo, 2 jogador), skill |
+| 1368..1370 | Card Slash por slot (✅ 1 = card do slot ativou; capturas 56/58) |
+| 1371 | fonte de dano (`+0x3735`) |
+
+- **Card Slash** (linhas 380-470): o maior dos 3 bytes escolhe a animação. 1/2 → `6` (colour-key) + `5` (aditivo), e na Battle Zone (`0x00b39760`, linhas 7..12 da tabela de servidores) também `8..0xd` (❓ update/desenho próprios não extraídos, não tocados); `0x0b..0x14` → par de skin `0x0e + 2·(n − 0x0b)` e o seguinte (RK1..RK6, MK, US, UF, Emotional Runaway); 3..10 só o som. Ids `6..0x21` usam o init `0x00a1bdaa` (centro de 800×600, velocidade 1, liga `+0x2cfd`); pares desenham como o 6, ímpares como o 5. Antes o cliente disparava o slash só por haver card na entrada, e o servidor mandava os bytes zerados.
+- **Fonte de dano** (`DamageFonts`, `tools/re/extract_damage_fonts.py`): 48 conjuntos de `0x00a151b0` (número, texto, marca `_ef`); acima de `0x2f`, o 0. Conjunto 2 (`old`) sobe 2 px por passo na entrada e 10 px por passo na saída (alpha `0x32 − passo`); a partir do 5, um quadro por glifo (dígito; dígito + 10 em CRIT/especial; texto 0 HIT, 1 MISS, 2 CRIT, 3 especial) e a marca à esquerda dos dígitos em CRIT/especial. ❓ O servidor ainda manda 0 (item cosmético sem suporte); ❓ a troca do número por `+0xb14` não foi portada.
+- **Tipo do golpe por atributo** (`+0x2d08`, linhas 2598-2614): com dano e sem MISS, o último atributo de ataque do ator vira especial (Double Attack `0x1d`) ou CRIT (Stroke 4, Sniping `0xc`, Sharpshooter `0x14`). ❓ Texto `0xdb8` (cor `0x7c, 0xff, 0`), efeitos (`0x00ad05b0`) e balão dos atributos, atributos de defesa e efeitos/textos EC ficam para o sistema de atributos.
+
 ## ✅ Sincronia das barras (cliente × servidor)
 
 O cliente não trava a ação: ele manda o `0x35` e o servidor executa quando a barra **dele** chega a 500. A barra que o jogador vê é a local (`+0xac0`). Para a ação nunca sair antes da barra visual encher, o servidor tem de começar sempre depois do cliente.
@@ -51,7 +73,8 @@ O cliente não trava a ação: ele manda o `0x35` e o servidor executa quando a 
 
 ## ✅ Fim de batalha (`0x00b4e550`)
 
-- `S2C 0x6D` (`0x00abecd1`): 1 → vitória, 2 → derrota, 3 → fuga (texto `0xbb1`, branco); 0 depende de `+0xd20` (❓ aqui: pelo time que sobrou).
+- `S2C 0x6D` (despacho, `0x00abecd1` → `0x00ab9df0`): 1 → vitória, 2 → derrota, 3 → fuga (texto `0xbb1`, branco); acima de 3, antes as linhas `0xbae`, `0xb2a`, `0xbb0` (fim anormal) e depois a fuga. 0 segue `+0xd20`: 3 (todo `0x67`) → vitória se todos os inimigos saíram, derrota se todos os nossos, senão fuga; 2 (nossa fuga, `0x00afaae0`) → derrota; 1 (fuga de inimigo) → fuga.
+- **BITs** (`0x6E` no despacho, `0x00abe8f0`): a EXP positiva vai para `+0x258` e os BITs para `+0x260` do digimon; sem passo de ação, ele ganha o passo `0x0d`. `0x00afde90` mostra `text[0xafa]` (cinza) e o som `0x0d` quando ele está parado com passo 0; o contador de fim zera o passo `0x0d` em `0xf0`. Assim o atacante mostra ao voltar ao slot e os demais no fim. ❓ O original só imprime com `[DAT_01158508]+0x1a8 == 1` (opção não identificada).
 - O contador (`+0x34c`) começa em 200 e sobe a cada passo, exceto durante Card Slash. A marca entra num passo que depende da animação do último ator (`+0x7a0`): 280 por padrão; 290/300/310/320 conforme o número de quadros (25..34, 35..38, 40..44, ≥ 45); 300 para 0xb5; 360 para 0xfe/0xff/0x3f2 em skill 1; 290 para 0xe1 em skill 2.
 - Vitória: para a música, efeito 0x59 (`effect_winmark`) e som 0x0b; derrota: 0x5a (`effect_defeatmark`) e som 0x0c; centralizados em 800×600. A marca anda 1 quadro a cada 2 passos, segura o quadro 8 (vitória) ou 3 (derrota) por mais 0x28 avanços; a de vitória some a partir do quadro 12. Fuga: sem marca.
 - A batalha fecha quando o contador passa de 0x18d **e** a marca terminou (`+0x18395`). Volta: contador 100 → 0x71 com escuridão `min(8, (0x74 − (c + 1)) / 2)`.
@@ -62,7 +85,8 @@ O cliente não trava a ação: ele manda o `0x35` e o servidor executa quando a 
 - Efeitos: dos 2913 pares (id, direção) usados pela coreografia, 2117 têm movimento extraído e 210 batem passo a passo com o modelo; o resto (`Exact = 0`: se move, pisca, segura quadro ou muda alpha) usa só a parte do modelo; os 796 sem modelo usam o padrão do registro (velocidade 2, centralizado, aditivo).
 - Correntes de combo de espécies especiais no passo 9 (`0x34`, `0x291`, 200, `0xe2`, `0x3f3`, `0xb2`, `0xb5`, `0x11e`, `0x321`).
 - Conjunto de sprites do popup pelo byte `+0x3735` do `0x67`; sobrescrita do tipo de golpe por `+0x2d08` (cards).
-- Limite de Card Slash além de 20 (premium, item 0x26c, equipamento 0x31, buffs); flags `+0x2d14`, `+0x2d15`, `+0x3e7d` no contador; mensagem de BITs só quando o tamer está parado (`0x00afde90`).
+- Limite de Card Slash (`0x00afb2a0` → `[DAT_011584f0]+0xe374`, cópia em `+0x2ce8`): modo `[DAT_0135a2fc]+0x6d5` → 20 ou 40 (flag `+4`); flag `+4` → 40; senão, sem item no registro de equipamento `+0x3714` → 20, efeito 0 com código `0x26c` → 33, senão o valor do efeito 0; soma os efeitos de código `0x31` dos registros `+0x3c9c`/`+0x3d08`/`+0x3d74` e do `+0x3c30`; buff `0x82` nível 1 → 10, buff `0x90` → −7 (`+0x4078`, 35 × 8 B). ❓ Falta saber qual slot do `0x02` vira `+0x3714` e quais pacotes trazem os buffs.
+- Flags `+0x2d14`/`+0x2d15` (efeito EC do ator/alvo) e `+0x3e7d` (EC 100 Alpha inForce: o `0x67` é guardado e repetido como 2º golpe) seguram o contador de fim; vêm com o sistema EC.
 - Lado `+0x799` (PvP): só o lado 2 (PvE) é montado. Rota dos digimons ao correr (`0x0085dda0`): direção reta para o destino.
 
 ## ✅ Posições dos 10 slots e câmera (`0x00abc1f0`, `0x00afe310`)
