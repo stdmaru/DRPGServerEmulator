@@ -266,7 +266,8 @@ public sealed class GameScene(GameContext game, Random random) : IScene
         _handlers = new FieldHandlers(state, actions, Data.Npcs);
         _chatHandlers = new ChatHandlers(_chat, character.Name, state.TamerBubble);
         _battleActions = new BattleActions(session, _battle, _chat, game.Texts);
-        _battleHandlers = new BattleHandlers(session, _battle, _battleActions, _chat, game.Texts, Data.Skills, Data.Cards);
+        _battleHandlers = new BattleHandlers(session, _battle, _battleActions, _chat, game.Texts, Data.Skills, Data.Cards,
+            Data.Characteristics);
         _battleHud = new BattleHudWindow(game, _ui, _tooltips, _battle, _battleActions);
         // ✅ the minimap is open when the field first shows (the capture); ❓ who opens it is not read
         _miniMap = new MiniMapWindow(game, _ui, _tooltips, state, Data.Npcs, Data.MapPortals);

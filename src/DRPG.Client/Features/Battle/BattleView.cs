@@ -220,12 +220,28 @@ public sealed class BattleView(IFieldSprites sprites, UiSprites ui, EntityPlates
         }
     }
 
-    /// <summary>✅ <c>0x00a1bdaa</c> / <c>0x00a452b6</c> / <c>0x00a46e0a</c>: draws active screen-centered battle effects (Card Slash) in <c>UiGroup.Center</c>.</summary>
+    /// <summary>
+    /// ✅ <c>0x00a1bdaa</c> / <c>0x00a452b6</c> / <c>0x00a46e0a</c>: draws active screen-centered battle effects (Card Slash) in
+    /// <c>UiGroup.Center</c>; before them the exclusive characteristic banners at their screen point (<c>0x00a245e0</c>, colour-key).
+    /// </summary>
     private void DrawScreenEffects(IRenderer renderer, BattleState state)
     {
-        if (state.Effects.Count == 0)
+        if (state.Effects.Count == 0 && state.Banners.Count == 0)
             return;
         bool began = false;
+        for (int i = 0; i < state.Banners.Count; i++)
+        {
+            var banner = state.Banners[i];
+            var frames = ui.Load(banner.SpritePath);
+            if (banner.Finished || banner.FrameIndex < 0 || banner.FrameIndex >= frames.Length)
+                continue;
+            if (!began)
+            {
+                renderer.BeginUi(UiGroup.Center);
+                began = true;
+            }
+            DrawEffectFrame(renderer, frames[banner.FrameIndex], banner.WorldX, banner.WorldY, banner.Blend, banner.Alpha);
+        }
         for (int i = 0; i < state.Effects.Count; i++)
         {
             var eff = state.Effects[i];

@@ -631,6 +631,104 @@ public sealed class BattleTests
         Assert.Equal(lines, chat.Lines.Count - linesBefore);
     }
 
+    private static (BattleState State, BattleHandlers Handlers, ChatLog Chat) StartWithCharacteristics()
+    {
+        var texts = new DRPG.Client.Text.TextAttach();
+        texts.AddTableRows([["3512", "%s's characteristic %s is activated."]]);
+        var characteristics = DRPG.Client.Startup.CharacteristicTable.From(new Dictionary<string, IReadOnlyList<string[]>>
+        {
+            ["attribute"] = [["4", "Stroke", "1", "1", "1", "Critical"], ["8", "Avoid", "2", "1", "1", "Evasion"]],
+            ["ec_attribute"] = [["2", "Sloth", "For all Skill attacks, ", "30%", "dr_addskill_extra.spr", "1", "Effect_Ex_Skill_2.spr"],
+                ["52", "Greed", "During battle, ", "35%", "dr_addskill_extra.spr", "51", "Effect_Ex_Skill_46.spr"]],
+            ["add_attribute"] = [["10010000", "1", "Power of Giant", "Increases the damage of all attacks by %d%%."]],
+        });
+        var chat = new ChatLog();
+        var state = NewState(new FakeAnimations(frames: 10, effectFrames: 4));
+        var session = DummySession();
+        var handlers = new BattleHandlers(session, state, new BattleActions(session, state), chat, texts, null, null, characteristics);
+        handlers.Handle(new BattleStartResPacket(BattleSer, 1, 2));
+        handlers.Handle(new BattleCreateS2CPacket([MakeDigimon(EnemySer, "Koromon", 2, 3, 1, 100, 100)],
+            [MakeDigimon(PlayerSer, "Agumon", 10, 12, 2, 300, 300)]));
+        state.AcknowledgeBattleMapLoaded();
+        state.AcknowledgeReadySent();
+        StepUntil(state, () => state.TeamA[0].IsStanding && state.TeamB[0].IsStanding);
+        return (state, handlers, chat);
+    }
+
+    private static ChatLine[] Characteristic(ChatLog chat) => chat.Lines.Where(l => l.Text.Contains("characteristic")).ToArray();
+
+    [Fact]
+    public void Characteristics_show_their_effect_and_text_and_attack_ones_hold_the_digimons()
+    {
+        var (state, handlers, chat) = StartWithCharacteristics();
+        var actorEntry = new BattleActionEntry(PlayerSer, 300, 100, 0, 0, BattleActionEntry.AttackMelee, 0, 0, 0, 0, 0, 0, 0, 1,
+            AttackAttribute0: 4, AddedAttribute: 1001);
+        var targetEntry = new BattleActionEntry(EnemySer, 60, 0, 0, 0, 0, BattleActionEntry.HitLanded, 0, 0, 0, 0, 0, 0, 0,
+            DefenseAttribute1: 8);
+        handlers.Handle(new BattleActionResultsS2CPacket([actorEntry], [targetEntry], BattleActionResultsS2CPacket.SidePlayer, 0));
+
+        // ✅ 0x00af4f60: added characteristic, then the attack one (actor colour), then the defense one (target colour)
+        Assert.Equal(["Agumon's characteristic Power of Giant is activated.", "Agumon's characteristic Stroke is activated.",
+            "Koromon's characteristic Avoid is activated."], Characteristic(chat).Select(l => l.Text).ToArray());
+        Assert.Equal((byte)0xff, Characteristic(chat)[1].Green);
+        Assert.Equal((byte)0xfc, Characteristic(chat)[2].Green);
+        // ✅ 0x00ad05b0: Stroke → 0x177 (holds the digimons, +0x2cff), Avoid → 0x17b (does not)
+        Assert.Single(state.Effects, e => e.Id == 0x177);
+        Assert.Single(state.Effects, e => e.Id == 0x17b);
+        Assert.True(state.DigimonsHeld);
+        Assert.False(state.FinishCounterHeld);
+        var actor = state.TeamA[0];
+        int x = actor.WorldX;
+        StepUntil(state, () => !state.DigimonsHeld);
+        Assert.Equal(x, actor.WorldX);
+        Assert.Equal(DamageKind.Critical, Assert.Single(actor.Targets).Kind);
+    }
+
+    [Fact]
+    public void Exclusive_characteristics_show_a_banner_and_greed_and_sloth_act_on_slashes_and_gauges()
+    {
+        var (state, handlers, chat) = StartWithCharacteristics();
+        var card = new CardData(55, 74, 1, 0, 0, 1, 0, 3, 99, 100, 50, 1, 1, 10, 9999, 0, 0, 0, 0, 0);
+        state.EquipBattleCard(0, 0, card);
+        state.EquipBattleCard(1, 1, card with { Uid = 56 });
+        var actorEntry = new BattleActionEntry(PlayerSer, 300, 100, 0, 0, BattleActionEntry.AttackMelee, 0, 74, 74, 0, 2, 2, 0, 1,
+            Ec0: 52, Ec1: 2);
+        var targetEntry = new BattleActionEntry(EnemySer, 60, 0, 0, 0, 0, BattleActionEntry.HitLanded, 0, 0, 0, 0, 0, 0, 0);
+        state.TeamB[0].FillGauge();
+        handlers.Handle(new BattleActionResultsS2CPacket([actorEntry], [targetEntry], BattleActionResultsS2CPacket.SidePlayer, 0,
+            CardSlash0: 1, CardSlash1: 1));
+
+        // ✅ two cards cost two slashes, Greed gives them back; Sloth empties the target's gauge (server gauge 0)
+        Assert.Equal(BattleState.DefaultCardSlashLimit, state.RemainingCardSlashes);
+        Assert.Equal(0, state.TeamB[0].Gauge);
+        // ✅ 0x00a1b480: banners at (0, 0x96) of the screen, darkness 7, sound 0x312; digimons and end counter wait
+        Assert.Equal(2, state.Banners.Count);
+        Assert.All(state.Banners, b => Assert.Equal((0, 0x96), (b.WorldX, b.WorldY)));
+        Assert.Equal("Effect\\Effect_Ex_Skill_46.spr", state.Banners[0].SpritePath);
+        Assert.True(state.ScreenDimOn);
+        Assert.Equal(7, state.ScreenDimLevel);
+        Assert.True(state.FinishCounterHeld);
+        Assert.Contains(chat.Lines, l => l.Text == "Agumon's characteristic Greed is activated.");
+        StepUntil(state, () => state.Banners.Count == 0 && !state.IsCardSlashPlaying);
+        Assert.False(state.ScreenDimOn);
+    }
+
+    [Fact]
+    public void Card_slashes_run_out_card_by_card_and_empty_the_battle_slots()
+    {
+        var (state, handlers, _) = StartWithCharacteristics();
+        var card = new CardData(55, 74, 1, 0, 0, 1, 0, 3, 99, 100, 50, 1, 1, 10, 9999, 0, 0, 0, 0, 0);
+        state.EquipBattleCard(0, 0, card);
+        var targetEntry = new BattleActionEntry(EnemySer, 90, 0, 0, 0, 0, BattleActionEntry.HitLanded, 0, 0, 0, 0, 0, 0, 0);
+        for (int turn = 0; turn < BattleState.DefaultCardSlashLimit; turn++)
+        {
+            var actorEntry = new BattleActionEntry(PlayerSer, 300, 100, 0, 0, BattleActionEntry.AttackMelee, 0, 74, 0, 0, 50, 0, 0, 1);
+            handlers.Handle(new BattleActionResultsS2CPacket([actorEntry], [targetEntry], BattleActionResultsS2CPacket.SidePlayer, 0, CardSlash0: 1));
+        }
+        Assert.Equal(0, state.RemainingCardSlashes);
+        Assert.All(state.EquippedCards, c => Assert.Null(c));
+    }
+
     [Fact]
     public void Damage_popup_is_one_per_digimon_and_lasts_0x30_steps()
     {

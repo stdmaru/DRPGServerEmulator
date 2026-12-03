@@ -18,7 +18,8 @@ public sealed class BattleHandlers(
     ChatLog? chat = null,
     TextAttach? texts = null,
     DigimonSkillTable? skills = null,
-    CardInfoTable? cards = null)
+    CardInfoTable? cards = null,
+    CharacteristicTable? characteristics = null)
 {
     // ✅ GameSceneSounds IDs (0x00b4bab0)
     private const int SoundCardSlash = 5;       // effect_slash
@@ -48,6 +49,15 @@ public sealed class BattleHandlers(
     private const uint AttributeDoubleAttack = 0x1d;
     private static bool IsCriticalAttribute(uint attribute) => attribute is 0x04 or 0x0c or 0x14;   // Stroke, Sniping, Sharpshooter
     private const uint AttributeNone = 100;
+
+    // ✅ 0x00af4f60: "%s's characteristic %s is activated." — actor (0x7c, 0xff, 0), target (0x7c, 0xfc, 0)
+    private const int TextCharacteristic = 0xdb8;
+    private const byte CharacteristicRed = 0x7c, ActorGreen = 0xff, TargetGreen = 0xfc;
+
+    // ✅ 0x00af4f60 lines 1333-1430 / 2856-2900: exclusive characteristics with their own handling
+    private const uint EcAlphaInForceTest = 100, EcAlphaInForce = 0x14, EcTargetNone = 0x65;
+    private static bool IsGreed(uint ec) => ec is 0x34 or 0x3b or 0x70;
+    private static bool IsSloth(uint ec) => ec is 0x02 or 0x3a;
 
     public bool Handle(object packet)
     {
@@ -180,6 +190,7 @@ public sealed class BattleHandlers(
         bool halfGauge = false;
         bool ourSideActs = packet.ActingSide == BattleActionResultsS2CPacket.SidePlayer;
         uint lastAttribute = 0;   // ✅ +0x2d08: the last attack attribute of the actor (cleared at the end, line 3115)
+        bool sloth = false;       // ✅ bVar60 (line 1371)
         // ✅ line 356: the damage font of the popups (+0x3735); lines 380-470: the Card Slash animation and its sound
         state.DamageFont = packet.DamageFont;
         if (packet.CardSlashKind != 0)
@@ -194,22 +205,46 @@ public sealed class BattleHandlers(
             if (entry.IsEmpty || state.Find(entry.Serial) is not { } combatant)
                 continue;
             if (entry.AttackType != 0)
+            {
                 actor = combatant;
+                // ✅ lines 609-639: the added characteristic (offset 96, type 1 names)
+                if (entry.AddedAttribute != 0)
+                    AnnounceCharacteristic(combatant, characteristics?.AddedName(entry.AddedAttribute), ActorGreen);
+            }
+            int fired = 0;
             if (entry.CardId0 != 0 || entry.CardId1 != 0 || entry.CardId2 != 0)
             {
-                state.ConsumeCardSlashTurn(entry, session.UpdateCardSlotAmount);
+                fired = state.ConsumeCardSlashTurn(entry, session.UpdateCardSlotAmount);
                 EchoActivatedCards(combatant.Status.Name, entry);
             }
             combatant.ApplyActionEntry(entry);
             ApplyGaugeCards(entry, ref halfGauge);
             if (entry.AttackType != 0)
             {
-                ApplyGaugeEcAttributes(packet, entry, ourSideActs, ref halfGauge);
-                // ✅ lines 1166-1331: the two attack attributes; 0 and 100 are none. ❓ Their effect (0x00ad05b0), text 0xdb8
-                //    in (0x7c, 0xff, 0) and the speech balloon are not ported yet.
+                // ✅ lines 1166-1331: the two attack characteristics (0 and 100 are none): effect, text, +0x2d08.
+                //    ❓ The names of table 0x13 (0x0071c5d0, the speech balloon of monsters) are not ported: the digimon's name is used.
                 foreach (uint attribute in (ReadOnlySpan<uint>)[entry.AttackAttribute0, entry.AttackAttribute1])
-                    if (attribute is not 0 and not AttributeNone)
-                        lastAttribute = attribute;
+                {
+                    if (attribute is 0 or AttributeNone)
+                        continue;
+                    ShowCharacteristic(combatant, attribute, ActorGreen);
+                    lastAttribute = attribute;
+                }
+                // ✅ lines 1333-1430: the exclusive characteristics of the actor
+                foreach (uint listed in entry.EcAttributes)
+                {
+                    if (listed == 0)
+                        continue;
+                    // ✅ 100 (the Alpha inForce test row) shows as 0x14 and stores the next 0x67 (+0x33b8). ❓ The replay belongs
+                    //    to the combo chains of the special species (0x007f4080 step 9), not ported.
+                    uint ec = listed == EcAlphaInForceTest ? EcAlphaInForce : listed;
+                    ShowExclusiveCharacteristic(combatant, ec, ActorGreen);
+                    if (IsSloth(ec))
+                        sloth = true;
+                    if (IsGreed(ec))
+                        state.RefundCardSlashes(fired);
+                }
+                ApplyGaugeEcAttributes(packet, entry, ourSideActs, ref halfGauge);
             }
         }
 
@@ -226,6 +261,20 @@ public sealed class BattleHandlers(
                 EchoActivatedCards(target.Status.Name, entry);
             }
             target.ApplyActionEntry(entry);
+            if (entry.HitResult != 0)
+            {
+                // ✅ lines 2829-2863: the defense characteristics of a target that was hit (offsets 72, 76)
+                foreach (uint attribute in (ReadOnlySpan<uint>)[entry.DefenseAttribute0, entry.DefenseAttribute1])
+                    if (attribute is not 0 and not AttributeNone)
+                        ShowCharacteristic(target, attribute, TargetGreen);
+                // ✅ lines 2864-2900: its exclusive characteristics (0x65 is none). ❓ Greed on a target adds a count not identified.
+                foreach (uint ec in entry.EcAttributes)
+                    if (ec is not 0 and not EcTargetNone)
+                        ShowExclusiveCharacteristic(target, ec, TargetGreen);
+                // ✅ line 1851: Sloth empties the target's local gauge when the server says 0
+                if (sloth && entry.Gauge == 0)
+                    target.SetLocalGauge(0);
+            }
             if (target.Status.Hp <= 0 || entry.HitResult == 0)
                 continue;
             firstTarget ??= target;
@@ -264,6 +313,29 @@ public sealed class BattleHandlers(
         int delta = packet.ActingSide == BattleActionResultsS2CPacket.SidePlayer ? 1 : -1;
         actor.Enqueue(new BattleCommand(command, firstTarget.HomeCell.X + delta, firstTarget.HomeCell.Y + delta));
     }
+
+    /// <summary>✅ <c>0x00ad05b0</c> on the digimon (facing 7 for the enemies, 3 for ours) and text 0xdb8 with the characteristic's name.</summary>
+    private void ShowCharacteristic(BattleCombatant digimon, uint attribute, byte green)
+    {
+        int effect = BattleEffectSprites.CharacteristicEffect(attribute);
+        if (effect != 0)
+            state.SpawnEffect(effect, digimon.WorldX, digimon.WorldY, FacingOf(digimon), digimon);
+        AnnounceCharacteristic(digimon, characteristics?.AttributeName(attribute), green);
+    }
+
+    /// <summary>✅ <c>0x00ad0aa0</c>: the banner of the exclusive characteristic and text 0xdb8 with its name (type 2).</summary>
+    private void ShowExclusiveCharacteristic(BattleCombatant digimon, uint ec, byte green)
+    {
+        if (characteristics?.ExclusiveSprite(ec) is { } sprite)
+            state.StartExclusiveBanner((int)ec, sprite);
+        AnnounceCharacteristic(digimon, characteristics?.ExclusiveName(ec), green);
+    }
+
+    private void AnnounceCharacteristic(BattleCombatant digimon, string? name, byte green) =>
+        AddOfficialFormattedTwo(TextCharacteristic, digimon.Status.Name, name ?? "", CharacteristicRed, green, 0x00);
+
+    private static DRPG.Shared.Protocol.Direction FacingOf(BattleCombatant digimon) =>
+        digimon.Side == BattleTeamSide.Enemy ? DRPG.Shared.Protocol.Direction.SouthEast : DRPG.Shared.Protocol.Direction.NorthWest;
 
     /// <summary>
     /// ✅ <c>0x00af4f60</c> lines 2598-2614: a landed hit (not MISS) becomes special with Double Attack (0x1d) or CRIT with

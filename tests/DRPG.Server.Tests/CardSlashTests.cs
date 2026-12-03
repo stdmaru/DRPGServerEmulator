@@ -340,7 +340,7 @@ public class CardSlashTests
         for (int i = 0; i < 10 && battle.IsRunning; i++)
             battle.Update(Battle.TickInterval);
 
-        Assert.Equal(19, battle.CardSlashesRemaining(player));
+        Assert.Equal(18, battle.CardSlashesRemaining(player));   // ✅ 1 por card ativado (2 cards)
         Assert.Equal(3u, defCard.Amount);               // defesa NÃO foi consumida no ataque
         Assert.Equal(49u, drillCard.Amount);            // 50 → 49
         Assert.Equal(0u, healCard.Amount);              // 1 → 0 (esvaziado)
@@ -369,7 +369,7 @@ public class CardSlashTests
         for (int i = 0; i < 10 && battle.IsRunning; i++)
             battle.Update(Battle.TickInterval);
 
-        Assert.Equal(18, battle.CardSlashesRemaining(player));
+        Assert.Equal(17, battle.CardSlashesRemaining(player));
         Assert.Equal(2u, defCard.Amount);           // 3 → 2
         Assert.Equal(49u, drillCard.Amount);        // ataque NÃO foi consumido na defesa
 

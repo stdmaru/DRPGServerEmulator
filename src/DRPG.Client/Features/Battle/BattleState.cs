@@ -38,6 +38,9 @@ public enum BattleEffectSpace : byte
 
     /// <summary>Centred in 800×600 (<c>UiGroup.Center</c>: <c>400 − w/2, 300 − h/2</c>, ✅ <c>0x00a1bdaa</c> Card Slash).</summary>
     ScreenCenter = 2,
+
+    /// <summary>At a fixed point of the 800×600 screen (<see cref="BattleEffect.WorldX"/>, <see cref="BattleEffect.WorldY"/>), ✅ the EC banners.</summary>
+    Screen = 3,
 }
 
 /// <summary>Blend of a <see cref="BattleEffect"/> (draw jump table <c>0x00a47e80</c>).</summary>
@@ -262,6 +265,53 @@ public sealed class BattleState(IBattleAnimations animations, DigimonSkillTable 
 
     public IReadOnlyList<ushort> EvolutionOptions => _evolutionOptions;
 
+    /// <summary>
+    /// ✅ <c>0x00afdba0</c>/<c>0x00afe1c0</c>: the digimons wait while a Card Slash (<c>+0x2cfd</c>), an attack characteristic
+    /// effect (<c>+0x2cff</c>) or an exclusive characteristic banner (<c>+0x2d14</c>/<c>+0x2d15</c>) plays.
+    /// </summary>
+    public bool DigimonsHeld => IsCardSlashPlaying || _banners.Count > 0 || AnyEffect(e => BattleEffectSprites.HoldsDigimons(e.Id));
+
+    /// <summary>✅ <c>0x00b4e550</c>: the end counter waits for <c>+0x2cfd</c>, <c>+0x2d14</c> and <c>+0x2d15</c> (not <c>+0x2cff</c>).</summary>
+    public bool FinishCounterHeld => IsCardSlashPlaying || _banners.Count > 0;
+
+    /// <summary>The exclusive characteristic banners on screen (<c>[+0x18304]</c>, <c>0x00a1b480</c>).</summary>
+    public IReadOnlyList<BattleEffect> Banners => _banners;
+    private readonly List<BattleEffect> _banners = [];
+
+    private bool AnyEffect(Func<BattleEffect, bool> match)
+    {
+        for (int i = 0; i < _effects.Count; i++)
+            if (!_effects[i].Finished && match(_effects[i]))
+                return true;
+        return false;
+    }
+
+    /// <summary>
+    /// ✅ <c>0x00ad0aa0</c> → <c>0x00a1b480</c>: the banner of an exclusive characteristic — speed 1, every frame, drawn at
+    /// (0, 0x96) of the 800×600 screen (<c>0x00a24680</c> rewrites it each step; (0, 0) for the ids of
+    /// <see cref="BattleEffectSprites.BannerAtTop"/>), the screen darkened to 7 while it plays and sound 0x312 on its first frame.
+    /// </summary>
+    public void StartExclusiveBanner(int id, string spritePath)
+    {
+        var motion = EffectMotion.Default with { Id = id, Speed = 1, Blend = (int)BattleEffectBlend.Opaque, XHalves = 0, YHalves = 0 };
+        _banners.Add(new BattleEffect(id, spritePath, BattleEffectSpace.Screen, 0, BattleEffectSprites.BannerAtTop(id) ? 0 : 0x96,
+            Direction.SouthEast, null, motion, animations.EffectFrameCount(spritePath), animations));
+        SetScreenDim(true, 7);
+        PlaySound(0x312);
+    }
+
+    private void StepBanners()
+    {
+        for (int i = _banners.Count - 1; i >= 0; i--)
+        {
+            _banners[i].Step();
+            if (!_banners[i].Finished)
+                continue;
+            _banners.RemoveAt(i);
+            SetScreenDim(false, 0);     // ✅ 0x00a24680: +0x18394 = +0x18397 = 0, +0x2d14 = +0x2d15 = 0
+        }
+    }
+
     /// <summary>✅ <c>+0x2cfd</c>: a Card Slash plays; the digimons and the end counter wait (<c>0x00afdba0</c>, <c>0x00afe1c0</c>).</summary>
     public bool IsCardSlashPlaying
     {
@@ -328,6 +378,7 @@ public sealed class BattleState(IBattleAnimations animations, DigimonSkillTable 
         _teamA.Clear();
         _teamB.Clear();
         _effects.Clear();
+        _banners.Clear();
         _endStatuses.Clear();
         _pendingChat.Clear();
         _bitsShown.Clear();
@@ -604,16 +655,36 @@ public sealed class BattleState(IBattleAnimations animations, DigimonSkillTable 
         }
     }
 
-    public void ConsumeCardSlashTurn(BattleActionEntry entry, Action<uint, uint>? onCardAmountChanged = null)
+    /// <summary>
+    /// ✅ <c>0x00af4f60</c> lines 1095-1164: each card that fired costs one Card Slash (<c>[DAT_011584f0]+0xe374</c>); at 0 the
+    /// three battle slots are emptied (<c>0x00b59ef0</c>). Returns how many fired (Greed gives them back).
+    /// </summary>
+    public int ConsumeCardSlashTurn(BattleActionEntry entry, Action<uint, uint>? onCardAmountChanged = null)
     {
-        if (entry.CardId0 == 0 && entry.CardId1 == 0 && entry.CardId2 == 0)
-            return;
-        if (RemainingCardSlashes > 0)
+        int fired = 0;
+        foreach (uint card in (ReadOnlySpan<uint>)[entry.CardId0, entry.CardId1, entry.CardId2])
+        {
+            if (card == 0)
+                continue;
+            fired++;
             RemainingCardSlashes--;
+        }
+        if (fired == 0)
+            return 0;
         UpdateCardSlotCount(0, entry.CardId0, entry.CardRemaining0, onCardAmountChanged);
         UpdateCardSlotCount(1, entry.CardId1, entry.CardRemaining1, onCardAmountChanged);
         UpdateCardSlotCount(2, entry.CardId2, entry.CardRemaining2, onCardAmountChanged);
+        if (RemainingCardSlashes < 1)
+        {
+            RemainingCardSlashes = 0;
+            for (int slot = 0; slot < _equippedCards.Length; slot++)
+                UnequipBattleCard(slot);
+        }
+        return fired;
     }
+
+    /// <summary>✅ <c>0x00af4f60</c> line 1374: Greed (EC 0x34, 0x3b, 0x70) gives back the Card Slashes this action spent.</summary>
+    public void RefundCardSlashes(int count) => RemainingCardSlashes += count;
 
     private void UpdateCardSlotCount(int slot, uint cardId, uint remaining, Action<uint, uint>? onCardAmountChanged)
     {
@@ -655,6 +726,7 @@ public sealed class BattleState(IBattleAnimations animations, DigimonSkillTable 
         _teamA.Clear();
         _teamB.Clear();
         _effects.Clear();
+        _banners.Clear();
         _endStatuses.Clear();
         _pendingCapture = null;
         _captureBeam = null;
@@ -676,7 +748,7 @@ public sealed class BattleState(IBattleAnimations animations, DigimonSkillTable 
         if (!IsInBattle)
             return;
 
-        if (!IsCardSlashPlaying)
+        if (!DigimonsHeld)
         {
             TickTeam(_teamB, nowMs);
             TickTeam(_teamA, nowMs);
@@ -717,6 +789,7 @@ public sealed class BattleState(IBattleAnimations animations, DigimonSkillTable 
 
     private void StepEffects()
     {
+        StepBanners();
         for (int i = _effects.Count - 1; i >= 0; i--)
         {
             var effect = _effects[i];
@@ -763,7 +836,7 @@ public sealed class BattleState(IBattleAnimations animations, DigimonSkillTable 
     {
         if (Phase != BattlePhase.Finishing || FinishCounter < FinishCounterStart)
             return;
-        if (!IsCardSlashPlaying)
+        if (!FinishCounterHeld)
             FinishCounter++;
         if (FinishCounter == RewardStepClearAt)
         {
