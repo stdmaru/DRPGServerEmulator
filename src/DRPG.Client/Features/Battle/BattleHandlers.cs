@@ -23,7 +23,6 @@ public sealed class BattleHandlers(
 {
     // ✅ GameSceneSounds IDs (0x00b4bab0)
     private const int SoundCardSlash = 5;       // effect_slash
-    private const int SoundEvolve = 6;          // effect_evol
     private const int SoundBitRinging = 0x0d;   // BIT_Ringing
     private const int SoundLevelUp = 0x15;      // be_levelup
 
@@ -102,10 +101,12 @@ public sealed class BattleHandlers(
                 OnLevelUp(levelUp);
                 return true;
             case DigimonEvolvedS2CPacket evolved:
-                OnEvolved(evolved.Digimon);
+                state.RecordLevelEvolution(evolved.Digimon);
+                session.UpdatePartyDigimon(evolved.Digimon);
                 return true;
             case BattleEvolveS2CPacket battleEvolve:
-                OnEvolved(battleEvolve.Digimon);
+                state.RecordEvolution(battleEvolve.Digimon);
+                session.UpdatePartyDigimon(battleEvolve.Digimon);
                 return true;
             case BattleEvolutionListS2CPacket evoList:
                 state.SetEvolutionOptions(evoList.Form1, evoList.Form2, evoList.Form3);
@@ -438,13 +439,6 @@ public sealed class BattleHandlers(
         state.PlaySound(SoundLevelUp);
         // ✅ 0x0085d3c0 lines 82-84: text 0x624 formatted with digimon name in orange (0xff, 0xa5, 0)
         AddOfficialFormatted(TextLevelUp, packet.Digimon.Name, 0xff, 0xa5, 0x00);
-    }
-
-    private void OnEvolved(DigimonStatus digimon)
-    {
-        state.RecordEvolution(digimon);
-        session.UpdatePartyDigimon(digimon);
-        state.PlaySound(SoundEvolve);
     }
 
     /// <summary>

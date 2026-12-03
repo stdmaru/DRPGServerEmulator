@@ -72,6 +72,9 @@ public interface IBattleWorld
 
     /// <summary>✅ <c>0x00af4f60</c> called again on a kept packet (<c>0x007f4080</c> step 9).</summary>
     void Replay(BattleActionResultsS2CPacket packet);
+
+    /// <summary>✅ <c>0x00b869a0</c>: a chat line in the given colour.</summary>
+    void AddChat(string text, byte r, byte g, byte b);
 }
 
 /// <summary>
@@ -402,6 +405,35 @@ public sealed class BattleCombatant
     /// <summary>Replaces the full status (level up <c>0x70</c>, evolution <c>0x80</c>/<c>0x81</c>, end <c>0x84</c>).</summary>
     public void UpdateStatus(DigimonStatus status) => Status = status;
 
+    /// <summary>✅ <c>+0x528</c>: S2C <c>0x84</c> kept (<c>0x00afb1b0</c>).</summary>
+    public const byte FormEndStatus = 1;
+    /// <summary>✅ <c>+0x528</c>: S2C <c>0x80</c> kept (<c>0x00afa0b0</c>, evolution by level in battle).</summary>
+    public const byte FormEvolved = 2;
+
+    /// <summary>✅ <c>+0x528</c>: which kept block waits in <see cref="PendingForm"/> (0 = none).</summary>
+    public byte PendingFormKind { get; private set; }
+
+    /// <summary>✅ <c>+0x530</c>: the 696-byte block applied when the digimon stands with no action step.</summary>
+    public DigimonStatus? PendingForm { get; private set; }
+
+    /// <summary>✅ <c>0x00afa0b0</c> / <c>0x00afb1b0</c>: keeps the block; nothing is shown and no <c>C2S 0x69</c> is sent.</summary>
+    public void KeepForm(DigimonStatus status, byte kind)
+    {
+        PendingForm = status;
+        PendingFormKind = kind;
+    }
+
+    /// <summary>
+    /// ✅ S2C <c>0x81</c> (<c>0x00af9e30</c>): the block is applied at once, <c>+0x149 = 1</c> (no frame reset) and the local gauge
+    /// (<c>+0xac0</c>) is zeroed; the caller plays effect 1, sound 6 and sends <c>C2S 0x69</c>.
+    /// </summary>
+    public void EvolveInPlace(DigimonStatus status)
+    {
+        Status = status;
+        State = Standing;
+        ResetGauge();
+    }
+
     /// <summary>✅ <c>0x00afaae0</c>: runs off the battlefield.</summary>
     public void StartFlee()
     {
@@ -602,7 +634,7 @@ public sealed class BattleCombatant
 
         int count = _animations.FrameCount(Status.SpeciesId, Animation, Direction);
         if (FrameOffset <= count - 1)
-            return true;
+            return AfterFrameEnd(world);
 
         if (ActionStep == StepImpact && (State < 3 || State == BattleIdle))
             ActionStep = StepReturn;
@@ -640,7 +672,7 @@ public sealed class BattleCombatant
                 {
                     SetState(StandingState());
                 }
-                return AfterFrameEnd();
+                return AfterFrameEnd(world);
             case Dead:
                 FrameOffset = count - 1;
                 if (_readyAfterDeath)
@@ -650,7 +682,7 @@ public sealed class BattleCombatant
                     ActionStep = StepNone;
                     _targets.Clear();
                 }
-                return AfterFrameEnd();
+                return AfterFrameEnd(world);
             case Skill1:
             case Skill2:
             {
@@ -676,7 +708,7 @@ public sealed class BattleCombatant
                 if ((byte)(State - 4) < 0xd)
                 {
                     SetState(Standing);
-                    return AfterFrameEnd();
+                    return AfterFrameEnd(world);
                 }
                 if (Status.Hp < 1)
                 {
@@ -686,7 +718,7 @@ public sealed class BattleCombatant
                 break;
         }
         FrameOffset = restartOffset;
-        return AfterFrameEnd();
+        return AfterFrameEnd(world);
     }
 
     /// <summary>✅ <c>0x007f4080</c> lines 249-282: a digimon that dies at the end of its skill drops the kept <c>0x67</c>.</summary>
@@ -787,16 +819,57 @@ public sealed class BattleCombatant
         combo.Holding = false;
     }
 
-    /// <summary>✅ <c>0x007f4935</c>: a lethal hit on a digimon that stands with nothing to do kills it at once.</summary>
-    private bool AfterFrameEnd()
+    /// <summary>
+    /// ✅ <c>0x007f4935</c> (lines 321-354), at the end of every call: standing, a lethal hit with step 6 kills it at once, and a
+    /// kept form (<see cref="PendingForm"/>) is applied with no action step.
+    /// </summary>
+    private bool AfterFrameEnd(IBattleWorld world)
     {
-        if (IsStanding && LethalHitPending && ActionStep == 6)
+        if (!IsStanding)
+            return true;
+        if (LethalHitPending && ActionStep == 6)
         {
             LethalHitPending = false;
             SetState(Dead);
         }
+        if (PendingForm is { } form && ActionStep == StepNone)
+        {
+            if (PendingFormKind == FormEvolved)
+                ApplyEvolvedForm(form, world);
+            else
+                ApplyEndForm(form, world);
+            PendingForm = null;
+            PendingFormKind = 0;
+            SetState(StandingState());
+        }
         return true;
     }
+
+    /// <summary>
+    /// ✅ <c>0x007f3980</c>: the new form, effect 1 and sound 6, then "%s Evolution Succeeded" with the new name in (0xff, 0x9f, 0xec).
+    /// ❓ The C2S <c>0x7b</c>/<c>0x7c</c> (encyclopedia, <c>0x00ae3e10</c>/<c>0x00ae3f50</c>) that follow are not sent: the client has no
+    /// global session.
+    /// </summary>
+    private void ApplyEvolvedForm(DigimonStatus form, IBattleWorld world)
+    {
+        Status = form;
+        world.SpawnEffect(BattleEffectSprites.Evolution, WorldX, WorldY, Direction, this);
+        world.PlaySound(SoundEvolve);
+        world.AddChat($"{form.Name} Evolution Succeeded", 0xff, 0x9f, 0xec);
+    }
+
+    /// <summary>✅ <c>0x007f3a60</c>: only a different species is applied, with effect 1 and sound 6 (back to the base form).</summary>
+    private void ApplyEndForm(DigimonStatus form, IBattleWorld world)
+    {
+        if (form.SpeciesId == Status.SpeciesId)
+            return;
+        world.SpawnEffect(BattleEffectSprites.Evolution, WorldX, WorldY, Direction, this);
+        world.PlaySound(SoundEvolve);
+        Status = form;
+    }
+
+    /// <summary>✅ Sound 6 (<c>effect_evol</c>) of every evolution.</summary>
+    public const int SoundEvolve = 6;
 
     /// <summary>✅ <c>0x007f3df0</c> (<c>+0xad0</c>, <c>0x00ae11c0</c>): one target per new frame receives hit command 7.</summary>
     private void DispatchHits(IBattleWorld world)

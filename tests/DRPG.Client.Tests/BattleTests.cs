@@ -108,6 +108,55 @@ public sealed class BattleTests
     }
 
     [Fact]
+    public void Chosen_evolution_0x81_applies_at_once_and_sends_0x69()
+    {
+        var (state, handlers) = StartPve(MakeDigimon(PlayerSer, "Agumon", 10, 12, 2, 300, 300), MakeDigimon(EnemySer, "Yuramon", 1, 2, 1, 100, 100));
+        var me = state.TeamA[0];
+        Assert.False(state.NeedsReadyPacket);
+        handlers.Handle(new BattleEvolveS2CPacket(MakeDigimon(PlayerSer, "Greymon", 20, 12, 3, 500, 500)));
+        // ✅ 0x00af9e30: block, +0x149 = 1, local gauge 0, effect 1, sound 6, C2S 0x69
+        Assert.Equal(20, me.Status.SpeciesId);
+        Assert.Equal(BattleCombatant.Standing, me.State);
+        Assert.Equal(0, me.Gauge);
+        Assert.True(state.NeedsReadyPacket);
+        Assert.Null(me.PendingForm);
+    }
+
+    [Fact]
+    public void Level_evolution_0x80_waits_until_the_digimon_stands_and_sends_no_0x69()
+    {
+        var (state, handlers) = StartPve(MakeDigimon(PlayerSer, "Agumon", 10, 20, 2, 300, 300), MakeDigimon(EnemySer, "Yuramon", 1, 2, 1, 100, 100));
+        var me = state.TeamA[0];
+        handlers.Handle(new DigimonEvolvedS2CPacket(MakeDigimon(PlayerSer, "Greymon", 20, 21, 3, 500, 500)));
+        // ✅ 0x00afa0b0: kept in +0x530 with +0x528 = 2; nothing shown, no C2S 0x69
+        Assert.Equal(10, me.Status.SpeciesId);
+        Assert.Equal(BattleCombatant.FormEvolved, me.PendingFormKind);
+        Assert.False(state.NeedsReadyPacket);
+        while (state.TryDequeueChat(out _)) { }
+
+        // ✅ 0x007f4080 lines 344-354 → 0x007f3980: standing with no step, the form is applied with "%s Evolution Succeeded"
+        StepUntil(state, () => me.PendingForm is null);
+        Assert.Equal(20, me.Status.SpeciesId);
+        var lines = new List<BattleState.BattleChatMessage>();
+        while (state.TryDequeueChat(out var line)) lines.Add(line);
+        Assert.Contains(new BattleState.BattleChatMessage("Greymon Evolution Succeeded", 0xff, 0x9f, 0xec), lines);
+    }
+
+    [Theory]
+    [InlineData(10, false)]   // same species: the block is not applied (0x007f3a60)
+    [InlineData(20, true)]    // back to the base form: effect 1, sound 6 and the block
+    public void End_status_0x84_is_kept_and_only_a_new_species_is_applied(ushort endSpecies, bool applied)
+    {
+        var (state, handlers) = StartPve(MakeDigimon(PlayerSer, "Agumon", 10, 20, 2, 300, 300), MakeDigimon(EnemySer, "Yuramon", 1, 2, 1, 100, 100));
+        var me = state.TeamA[0];
+        handlers.Handle(new BattleDigimonStatusS2CPacket(MakeDigimon(PlayerSer, "Other", endSpecies, 20, 2, 123, 300)));
+        Assert.Equal(BattleCombatant.FormEndStatus, me.PendingFormKind);
+        StepUntil(state, () => me.PendingForm is null);
+        Assert.Equal(applied ? endSpecies : (ushort)10, me.Status.SpeciesId);
+        Assert.Equal(applied ? 123 : 300, me.Status.Hp);
+    }
+
+    [Fact]
     public void Combatants_enter_running_from_four_cells_away_and_stand_facing_their_side()
     {
         var state = NewState();

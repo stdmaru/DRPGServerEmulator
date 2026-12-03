@@ -13,7 +13,7 @@ Especificação 1:1 do sistema de batalha no cliente novo (`src/DRPG.Client/Feat
 | Escolha | C2S `0x35` (50 B) ↔ S2C `0x35` (36 B) | `0x00ae89b0`, `0x00ae8e40`, `0x00ae9a00`, `0x00aed390` | Ataque (`0x0A`), Skill 1 (`0x0B`), Skill 2 (`0x0C`), Captura (`0x01`), Invocação (`0x02`), Fuga (`0x04`), Evolução (`0x14`..`0x16`) |
 | Resultado de ação | S2C `0x67` (1372 B; [layout](#-layout-do-0x67)) → C2S `0x69` (46 B) | `0x00af4f60`, `0x007f3df0` | O ator recebe o comando de ataque/skill para o slot do 1º alvo ± 1 e a lista de alvos (dano = HP atual − HP do pacote; 0 = MISS); o resto segue o [motor do combatente](#-motor-do-combatente-0x007f3df0); `0x69` sai quando o ator volta ao slot (ou morre atacando) |
 | Captura | S2C `0xB3` (744 B) | `0x00af9a30`, `0x00ae8e40`, `0x00b4e550` | Até 3 tentativas (`CapturesUsed < 3`), cursor `Interface\cursor_capture.spr` (`0xb`) + aviso central `text[0xede]`, erros de validação `0xb2e..0xb32`, sons `be_dgcapt` + `be_captwin`/`be_captlose` (atrasado) e inclusão do capturado na party (`0x00b5a7d0`) |
-| Invocação / Evolução | S2C `0x64` (720 B), `0x9E` (8 B), `0x80` (696 B), `0x81` (720 B) | `0x00afa2c0`, `0x00af9e30`, `0x00ae9ac0` | Invocado entra correndo (`0x00ad0300`) e o `0x69` sai **na hora**; evolução: efeito `0x01`, som 6 e `0x69` na hora; valida EVP (30/50/60, erro `0xda2`), atalhos `Shift+Q/A/Z` |
+| Invocação / Evolução | S2C `0x64` (720 B), `0x9E` (8 B), `0x80` (696 B), `0x81` (720 B) | `0x00afa2c0`, `0x00af9e30`, `0x00ae9ac0` | Invocado entra correndo (`0x00ad0300`) e o `0x69` sai **na hora**; evolução escolhida (`0x81`): efeito `0x01`, som 6 e `0x69` na hora; evolução por nível (`0x80`) e fim (`0x84`) ficam guardadas até o digimon parar ([evolução](#-evolução-em-batalha)); valida EVP (30/50/60, erro `0xda2`), atalhos `Shift+Q/A/Z` |
 | Card Slash | C2S `0xA0` / `0xA1` (98 B) | `0x00b598c0`, `0x00b59ef0`, `0x009b8ac0`, `0x00b4e550` | 3 slots de batalha + dropdown 6 linhas com ícones `Sprite\nc_001.spr` (`Card_Info_US.dat` col. 11), contador superior esquerdo `GUI\dr2_main_001_013.spr` (limite padrão `20`) e sincronia de pilha no consumo |
 | Recompensas e fim | S2C `0x6E` (32 B), `0x70` (696 B), `0xB1` (1252 B), `0x84` (696 B), `0x6D` (1 B) | `0x00abecd1`, `0x00ab9df0`, `0x00b4e550` | Ver [fim de batalha](#-fim-de-batalha-0x00b4e550) |
 | Volta ao campo | C2S `0xB4` (710 B = 696 + 14) × digimon | `0x00afdd70`, `0x00ada540` | Imprime `text[0xd9e]` (amarelo), envia `0xB4`, restaura mapa/BGM/minimapa e aplica fade de 14 quadros (`100..113`) |
@@ -80,6 +80,26 @@ O cliente não trava a ação: ele manda o `0x35` e o servidor executa quando a 
 - **`0x67` guardado** (`0x00af4f60` linhas 337-352): se nada está guardado (`+0x3e7d`) e um buffer está armado, o pacote vai para ele e não é tocado. Buffer A (`+0x33b8` → `+0x33bc`): armado pelo EC 100 (Alpha inForce, mostrado como `0x14`). Buffer B (`+0x3918` → `+0x391c`): armado pelos cards de chefe `0x254` (Marionete), `0x298` (Piemon), `0x2a0` (Apocalymon), "ataca mais uma vez".
 - **Repetição no passo 9:** Alphamon Ouryuken (`0xe2`, `0x3f3`) toca o A e Pinochimon (`0xb2`), Piemon (`0xb5`) e Apocalymon (`0x11e`) tocam o B, em vez de voltar: limpa os alvos (`0x007f37a0`), liga `+0x3e7f` (o ator mantém a barra), chama o handler do `0x67` com o pacote guardado e desarma o buffer. No passo 9 seguinte, com `+0x3e7f` e o buffer desarmado, esvazia o buffer e volta correndo. O pacote guardado segura o contador de fim (`+0x3e7d`); quem morre no fim da skill o descarta (linhas 249-282). ❓ Sinduramon (`0x321`) mantém `+0x3e7d` sem repetição aqui.
 - **Servidor:** o Alpha inForce do Alphamon Ouryuken (texto do EC 20: 15 % no ataque, 30 % na skill) manda o EC 100 e um segundo `0x67` no mesmo alvo. ❓ O dono do EC é suposição (nome); não há chefes com os cards do buffer B no emulador.
+
+
+## ✅ Evolução em batalha
+
+Três pacotes trocam a forma de um digimon na batalha (despacho: tabela de bytes `0x00acb6a4` → saltos `0x00acb2c4`, índice = opcode − 2):
+
+- **`0x81`, evolução escolhida** (`0x00af9e30`): aplica o bloco de 696 bytes (`+0x800`) na hora, `+0x149 = 1` sem reiniciar o quadro, barra local `+0xac0 = 0`, efeito 1 no digimon (dono = ele; direção −1, igual nas duas direções da tabela de movimento), som 6 e `C2S 0x69`. Apocalymon (`0x11e`) liga `+0x3e7c`, desligado se algum objeto da lista `+0x308` for `0x11e` (❓ uso desconhecido). Os contadores internos `+0xab8`/`+0xb00..+0xb0c` são zerados (não aparecem). ❓ O balão do tipo 6 (`0x00782260` → `0x00a16c10`, mesmo mecanismo do balão da tabela `0x13`) não foi portado.
+- **`0x80`, evolução por nível (L21/31/41)** (`0x00afa0b0`): só em batalha, guarda o bloco em `+0x530` com `+0x528 = 2`. **Nada aparece e nenhum `0x69` sai**: o servidor manda o `0x80` antes do `0x67`, no meio da ação.
+- **`0x84`, status do fim** (`0x00afb1b0`): guarda com `+0x528 = 1`.
+
+O bloco guardado é aplicado no fim de cada passo do motor (`0x007f4080` linhas 321-354, `BattleCombatant.AfterFrameEnd`), com o digimon parado (estado < 4 ou `0x11`) e sem passo de ação:
+
+- `2` → `0x007f3980`: aplica o bloco, efeito 1, som 6 e a linha `"%s Evolution Succeeded"` (nome novo) em `(0xff, 0x9f, 0xec)`. ❓ Em seguida o original manda `C2S 0x7b`/`0x7c` (enciclopédia, `0x00ae3e10`/`0x00ae3f50`, uma vez cada); o cliente não tem sessão global e não manda.
+- `1` → `0x007f3a60`: só uma espécie diferente é aplicada, com efeito 1 e som 6 (a volta à forma-base); com a mesma espécie o bloco é descartado.
+
+Depois, estado `0x11` se a espécie tem a animação, senão 1.
+
+Até este port, o cliente aplicava o `0x80` na hora e mandava `C2S 0x69`, o que fazia o servidor retomar as barras enquanto o golpe ainda animava.
+
+Servidor (capturas, 3 evoluções escolhidas): a forma nova chega com HP e VP cheios e o EVP não muda (`Digimon.EvolveTo`); ordem `0x68` → `0x81` → `0x35` 3.
 
 ## ✅ Fim de batalha (`0x00b4e550`)
 

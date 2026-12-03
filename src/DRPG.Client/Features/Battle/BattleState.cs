@@ -366,7 +366,7 @@ public sealed class BattleState(IBattleAnimations animations, DigimonSkillTable 
 
     public void Replay(BattleActionResultsS2CPacket packet) => ActionResultsHandler?.Invoke(packet);
 
-    internal void AddChat(string text, byte r, byte g, byte b) => _pendingChat.Enqueue(new BattleChatMessage(text, r, g, b));
+    public void AddChat(string text, byte r, byte g, byte b) => _pendingChat.Enqueue(new BattleChatMessage(text, r, g, b));
 
     /// <summary>✅ <c>0x00afaea0</c>.</summary>
     public void BeginConfirm(Serial battleSerial, byte battleType, byte teamSide)
@@ -589,21 +589,30 @@ public sealed class BattleState(IBattleAnimations animations, DigimonSkillTable 
     }
 
     /// <summary>✅ <c>0x00af9e30</c>: effect 0x01, sound 6, and <c>C2S 0x69</c> at once.</summary>
+    /// <summary>
+    /// ✅ S2C <c>0x81</c> (<c>0x00af9e30</c>): the chosen evolution happens at once: the block, effect 1 on the digimon, sound 6 and
+    /// <c>C2S 0x69</c>. Nothing happens when the digimon is not in the battle. ❓ The battle balloon it may start (type 6,
+    /// <c>0x00782260</c> → <c>0x00a16c10</c>) is not ported.
+    /// </summary>
     public void RecordEvolution(DigimonStatus status)
     {
-        if (Find(status.Serial) is { } combatant)
-        {
-            combatant.UpdateStatus(status);
-            combatant.ResetGauge();
-            SpawnEffect(BattleEffectSprites.Evolution, combatant.WorldX, combatant.WorldY, combatant.Direction);
-        }
+        if (Find(status.Serial) is not { } combatant)
+            return;
+        combatant.EvolveInPlace(status);
+        SpawnEffect(BattleEffectSprites.Evolution, combatant.WorldX, combatant.WorldY, combatant.Direction, combatant);
+        PlaySound(BattleCombatant.SoundEvolve);
         SendReady();
     }
 
+    /// <summary>✅ S2C <c>0x80</c> in battle (<c>0x00afa0b0</c>): the form is kept and shown when the digimon stands (<c>0x007f3980</c>).</summary>
+    public void RecordLevelEvolution(DigimonStatus status) =>
+        Find(status.Serial)?.KeepForm(status, BattleCombatant.FormEvolved);
+
+    /// <summary>✅ S2C <c>0x84</c> (<c>0x00afb1b0</c>): kept on the digimon and applied when it stands (<c>0x007f3a60</c>).</summary>
     public void RecordEndStatus(DigimonStatus status)
     {
         _endStatuses.Add(status);
-        Find(status.Serial)?.UpdateStatus(status);
+        Find(status.Serial)?.KeepForm(status, BattleCombatant.FormEndStatus);
     }
 
     public void RecordTamerExp(BattleTamerExpS2CPacket packet) => PendingTamerExp = packet;
