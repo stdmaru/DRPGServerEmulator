@@ -76,12 +76,19 @@ public sealed class Battle
     /// só conta depois da caminhada de entrada (~16 passos de 33 ms + 1 de relógio), então fica sempre à frente do servidor.
     /// </summary>
     public static readonly TimeSpan OpeningDelay = TimeSpan.FromMilliseconds(850);
+    /// <summary>✅ O oficial responde o <c>C2S 0x69</c> da abertura com o <c>S2C 0x69</c> ~330 ms depois (mediana 327 ms, 167 batalhas).</summary>
+    public static readonly TimeSpan OpeningReply = TimeSpan.FromMilliseconds(330);
     /// <summary>✅ Abertura dos selvagens: ~80 ms depois do <c>S2C 0x69</c> oficial (mediana 80 ms, 331 amostras) = 410 ms do <c>C2S 0x69</c>.</summary>
     public static readonly TimeSpan WildOpeningDelay = TimeSpan.FromMilliseconds(410);
     /// <summary>✅ Retomada pós-animação: as barras voltam ~190 ms depois do <c>S2C 0x69</c> (mediana 190 ms, 1160 amostras).</summary>
     public static readonly TimeSpan ResumeDelay = TimeSpan.FromMilliseconds(190);
-    /// <summary>✅ Selvagens usam skills em ~31 % dos turnos nas capturas v322 (22 de 70 ações) quando têm VP.</summary>
-    public const double WildSkillChance = 0.30;
+    /// <summary>
+    /// ✅ Capturas v322 (153 ações de selvagens): o grau do grupo decide. Veteran com skill aprendida (nível ≥ 1 no <c>0x63</c>)
+    /// usou skill em 79 de 79 ações; Beginner em 2 de 26 (❓ ~8 %, amostra pequena). Sem skill aprendida, sempre o básico.
+    /// </summary>
+    public const double WildBeginnerSkillChance = 0.08;
+    /// <summary>❓ Com as duas skills disponíveis, a 1ª saiu em 50 de 78 (~64 %); valor de projeto 2/3.</summary>
+    public const double WildFirstSkillShare = 2.0 / 3;
     public const int MaxPerSide = 5;
     /// <summary>❓ Chance do Digimon Graveyard levar o HP do alvo à metade (sem amostra; valor de projeto).</summary>
     public const double HalveEnemyHpProbability = 0.20;
@@ -101,6 +108,8 @@ public sealed class Battle
     private TimeSpan _timer;
     /// <summary>✅ <c>+0xd24</c> do cliente (Haste): as barras do jogador não param até a próxima ação.</summary>
     private bool _barsRunThrough;
+    /// <summary>Quem espera o <c>S2C 0x69</c> da abertura, e quando ele sai (<see cref="OpeningReply"/>).</summary>
+    private readonly List<(Player Player, TimeSpan At)> _pendingBegin = [];
 
     internal Battle(BattleSystem system, Player player, WildDigimon wild, Func<WildMember, Digimon> enemyOf, Random random)
     {
@@ -167,7 +176,10 @@ public sealed class Battle
                 player.Zone?.Broadcast(new RefreshCharacterInfoPacket(player.Character, TamerState.InBattle));
                 foreach (var c in All)
                     c.FillFrom = _now + (c.IsWild ? WildOpeningDelay : OpeningDelay);
-                break;
+                _pendingBegin.Add((player, _now + OpeningReply));
+                _phase = Phase.Running;
+                _timer = TimeSpan.Zero;
+                return;
             case Phase.Animating:
                 ClearDeadChoices();
                 foreach (var c in All)
@@ -180,6 +192,16 @@ public sealed class Battle
         player.Send(new BattleBeginPacket());
         _phase = Phase.Running;
         _timer = TimeSpan.Zero;
+    }
+
+    private void SendPendingBegin()
+    {
+        for (int i = _pendingBegin.Count - 1; i >= 0; i--)
+        {
+            if (_pendingBegin[i].At > _now) continue;
+            _pendingBegin[i].Player.Send(new BattleBeginPacket());
+            _pendingBegin.RemoveAt(i);
+        }
     }
 
     /// <summary>Com Haste, as barras do jogador seguem durante a animação (o cliente ignora o <c>0x68</c>).</summary>
@@ -195,9 +217,12 @@ public sealed class Battle
         {
             var chunk = TickInterval - _timer;
             if (chunk > dt) chunk = dt;
+            foreach (var (_, at) in _pendingBegin)
+                if (at > _now && at - _now < chunk) chunk = at - _now;
             FillGauges(chunk);
             dt -= chunk;
             _timer += chunk;
+            SendPendingBegin();
             if (_timer < TickInterval) continue;
             _timer = TimeSpan.Zero;
             Sample();
@@ -662,9 +687,11 @@ public sealed class Battle
         return list;
     }
 
-    private int? ChooseWildSkillSlot(Digimon digimon)
+    private int? ChooseWildSkillSlot(Digimon digimon) => ChooseWildSkillSlot(digimon, _system.Random);
+
+    internal static int? ChooseWildSkillSlot(Digimon digimon, Random random)
     {
-        if (_system.Random.NextDouble() >= WildSkillChance) return null;
+        if (digimon.WildGrade != WildFormulas.GradeVeteran && random.NextDouble() >= WildBeginnerSkillChance) return null;
         int? first = null;
         int? second = null;
         for (int slot = 0; slot < DigimonForm.SkillSlots; slot++)
@@ -676,7 +703,7 @@ public sealed class Battle
         }
         if (first is null) return null;
         if (second is null) return first;
-        return _system.Random.Next(2) == 0 ? first : second;
+        return random.NextDouble() < WildFirstSkillShare ? first : second;
     }
 
     public int CaptureAttempts(Player player) => _captureAttempts.GetValueOrDefault(player);
