@@ -53,7 +53,6 @@ Cada digimon roda a própria lógica por passo de 30 Hz (`BattleCombatant.Tick`)
 - Efeitos: dos 2913 pares (id, direção) usados pela coreografia, 2117 têm movimento extraído e 210 batem passo a passo com o modelo; o resto (`Exact = 0`: se move, pisca, segura quadro ou muda alpha) usa só a parte do modelo; os 796 sem modelo usam o padrão do registro (velocidade 2, centralizado, aditivo).
 - Correntes de combo de espécies especiais no passo 9 (`0x34`, `0x291`, 200, `0xe2`, `0x3f3`, `0xb2`, `0xb5`, `0x11e`, `0x321`).
 - Conjunto de sprites do popup pelo byte `+0x3735` do `0x67`; sobrescrita do tipo de golpe por `+0x2d08` (cards).
-- Posicionamento, velocidade e blend dos efeitos fora dos ids listados em `BattleEffectSprites.PlacementOf`.
 - Limite de Card Slash além de 20 (premium, item 0x26c, equipamento 0x31, buffs); flags `+0x2d14`, `+0x2d15`, `+0x3e7d` no contador; mensagem de BITs só quando o tamer está parado (`0x00afde90`).
 - Lado `+0x799` (PvP): só o lado 2 (PvE) é montado. Rota dos digimons ao correr (`0x0085dda0`): direção reta para o destino.
 
