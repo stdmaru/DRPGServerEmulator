@@ -350,6 +350,7 @@ public sealed class BattleState(IBattleAnimations animations, DigimonSkillTable 
         Phase = BattlePhase.Active;
         BarsUnlocked = false;
         BarsRunThrough = false;
+        EndReason = EndReasonAction;
         CaptureMode = false;
         CapturesUsed = 0;
         RemainingCardSlashes = DefaultCardSlashLimit;
@@ -435,10 +436,20 @@ public sealed class BattleState(IBattleAnimations animations, DigimonSkillTable 
     }
 
     /// <summary>✅ <c>0x00afaae0</c>.</summary>
+    /// <summary>✅ <c>+0xd20</c>: what a <c>0x6D</c> of 0 means (<c>0x00abecd1</c>).</summary>
+    public int EndReason { get; set; } = EndReasonAction;
+
+    /// <summary>✅ <c>0x00af4f60</c> line 322 (3), <c>0x00afaae0</c> (2 at a flight, 1 when the one fleeing is an enemy).</summary>
+    public const int EndReasonEnemyFled = 1, EndReasonPlayerFled = 2, EndReasonAction = 3;
+
+    /// <summary>✅ <c>0x00afaae0</c>.</summary>
     public void FleeDigimon(Serial serial)
     {
+        EndReason = EndReasonPlayerFled;
         if (Find(serial) is not { } combatant)
             return;
+        if (combatant.Side == BattleTeamSide.Enemy)
+            EndReason = EndReasonEnemyFled;
         combatant.StartFlee();
         if (ActiveDigimon == combatant)
             CycleActiveDigimon();

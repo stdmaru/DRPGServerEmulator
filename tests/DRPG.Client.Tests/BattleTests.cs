@@ -584,6 +584,53 @@ public sealed class BattleTests
         Assert.Equal(3, shown);
     }
 
+    [Theory]
+    [InlineData(1, "none", BattleOutcome.Victory, 0)]
+    [InlineData(2, "none", BattleOutcome.Defeat, 0)]
+    [InlineData(3, "none", BattleOutcome.Fled, 1)]
+    [InlineData(5, "none", BattleOutcome.Fled, 4)]          // ✅ above 3: three "abnormal end" lines, then the flight
+    [InlineData(0, "enemy-down", BattleOutcome.Victory, 0)] // ✅ +0xd20 = 3 after a 0x67, every enemy out
+    [InlineData(0, "action", BattleOutcome.Fled, 1)]        // ✅ +0xd20 = 3, both sides standing
+    [InlineData(0, "player-fled", BattleOutcome.Defeat, 0)] // ✅ +0xd20 = 2
+    [InlineData(0, "enemy-fled", BattleOutcome.Fled, 1)]    // ✅ +0xd20 = 1
+    public void Battle_end_value_and_end_reason_pick_the_outcome_like_0x00abecd1(byte result, string before, BattleOutcome expected,
+        int lines)
+    {
+        var texts = new DRPG.Client.Text.TextAttach();
+        texts.AddTableRows([["2993", "fled"], ["2990", "abnormal"], ["2858", "inquire"], ["2992", "judge"]]);
+        var chat = new ChatLog();
+        var state = NewState();
+        var session = DummySession();
+        var handlers = new BattleHandlers(session, state, new BattleActions(session, state), chat, texts);
+        handlers.Handle(new BattleCreateS2CPacket([MakeDigimon(EnemySer, "Koromon", 2, 3, 1, 100, 100)],
+            [MakeDigimon(PlayerSer, "Agumon", 10, 12, 2, 300, 300)]));
+        var actorEntry = new BattleActionEntry(PlayerSer, 300, 100, 0, 0, BattleActionEntry.AttackMelee, 0, 0, 0, 0, 0, 0, 0, 1);
+        switch (before)
+        {
+            case "enemy-down":
+                handlers.Handle(new BattleActionResultsS2CPacket([actorEntry],
+                    [new BattleActionEntry(EnemySer, 0, 0, 0, 0, 0, BattleActionEntry.HitLanded, 0, 0, 0, 0, 0, 0, 0)],
+                    BattleActionResultsS2CPacket.SidePlayer, 0));
+                StepUntil(state, () => state.TeamB.Count == 0 || !state.TeamB[0].IsAlive, 3000);
+                break;
+            case "action":
+                handlers.Handle(new BattleActionResultsS2CPacket([actorEntry],
+                    [new BattleActionEntry(EnemySer, 60, 0, 0, 0, 0, BattleActionEntry.HitLanded, 0, 0, 0, 0, 0, 0, 0)],
+                    BattleActionResultsS2CPacket.SidePlayer, 0));
+                break;
+            case "player-fled":
+                handlers.Handle(new BattleFleeDigimonS2CPacket(PlayerSer));
+                break;
+            case "enemy-fled":
+                handlers.Handle(new BattleFleeDigimonS2CPacket(EnemySer));
+                break;
+        }
+        int linesBefore = chat.Lines.Count;
+        handlers.Handle(new BattleEndS2CPacket((BattleEndResult)result));
+        Assert.Equal(expected, state.Outcome);
+        Assert.Equal(lines, chat.Lines.Count - linesBefore);
+    }
+
     [Fact]
     public void Damage_popup_is_one_per_digimon_and_lasts_0x30_steps()
     {

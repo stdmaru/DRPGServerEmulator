@@ -34,6 +34,8 @@ public sealed class BattleHandlers(
     private const int TextBitsGained = 0xafa;
     private const int TextLevelUp = 0x624;
     private const int TextBattleFled = 0xbb1;
+    // ✅ 0x00abecd1: S2C 0x6D above 3 ("Battle was finished abnormally.", "Please inquire…", "We need to judge…")
+    private const int TextAbnormalEnd = 0xbae, TextAbnormalInquire = 0xb2a, TextAbnormalJudge = 0xbb0;
 
     // ✅ 0x00af4f60 lines 1070-1090: cards that change the actor's gauge
     private const uint CardJumperRom = 0x34;
@@ -172,7 +174,8 @@ public sealed class BattleHandlers(
     private void OnActionResults(BattleActionResultsS2CPacket packet)
     {
         BattleCombatant? actor = null;
-        // ✅ line 372: +0xd24 off; line 357: local_b01 (half gauge) off
+        // ✅ line 322: +0xd20 = 3; line 372: +0xd24 off; line 357: local_b01 (half gauge) off
+        state.EndReason = BattleState.EndReasonAction;
         state.BarsRunThrough = false;
         bool halfGauge = false;
         bool ourSideActs = packet.ActingSide == BattleActionResultsS2CPacket.SidePlayer;
@@ -363,32 +366,40 @@ public sealed class BattleHandlers(
     /// ✅ <c>0x00abecd1</c>: 1 → victory, 2 → defeat, 3 → fled (text 0xbb1); 0 is decided by <c>+0xd20</c>
     /// (❓ not ported: decided here by which team is left).
     /// </summary>
+    /// <summary>
+    /// ✅ S2C <c>0x6D</c> (dispatcher, <c>0x00abecd1</c>, → <c>0x00ab9df0</c>): 1 victory, 2 defeat; above 3 the three
+    /// "abnormal end" lines first; 0 by <c>+0xd20</c> (<see cref="BattleState.EndReason"/>): after a <c>0x67</c> victory when every
+    /// enemy is out, defeat when every digimon of ours is, otherwise a flight; our flight (2) a defeat; an enemy flight (1) a
+    /// flight. A flight prints <c>text[0xbb1]</c> in white.
+    /// </summary>
     private void OnBattleEnd(BattleEndS2CPacket packet)
     {
-        BattleOutcome outcome;
-        switch ((byte)packet.Result)
+        byte result = (byte)packet.Result;
+        if (result > 3)
         {
-            case 1:
-                outcome = BattleOutcome.Victory;
-                break;
-            case 2:
-                outcome = BattleOutcome.Defeat;
-                break;
-            case 0:
-                if (state.TeamB.All(c => !c.IsAlive))
-                    outcome = BattleOutcome.Victory;
-                else if (state.TeamA.All(c => !c.IsAlive))
-                    outcome = BattleOutcome.Defeat;
-                else
-                    outcome = BattleOutcome.Fled;
-                break;
-            default:
-                outcome = BattleOutcome.Fled;
-                AddOfficialText(TextBattleFled, 0xff, 0xff, 0xff);
-                break;
+            AddOfficialText(TextAbnormalEnd, 0xff, 0xff, 0xff);
+            AddOfficialText(TextAbnormalInquire, 0xff, 0xff, 0xff);
+            AddOfficialText(TextAbnormalJudge, 0xff, 0xff, 0xff);
         }
+        var outcome = result switch
+        {
+            1 => BattleOutcome.Victory,
+            2 => BattleOutcome.Defeat,
+            0 => OutcomeByEndReason(),
+            _ => BattleOutcome.Fled,
+        };
+        if (outcome == BattleOutcome.Fled)
+            AddOfficialText(TextBattleFled, 0xff, 0xff, 0xff);
         state.BeginFinish(outcome);
     }
+
+    private BattleOutcome OutcomeByEndReason() => state.EndReason switch
+    {
+        BattleState.EndReasonAction when state.TeamB.Count > 0 && state.TeamB.All(c => !c.IsAlive) => BattleOutcome.Victory,
+        BattleState.EndReasonAction when state.TeamB.Count > 0 && state.TeamA.All(c => !c.IsAlive) => BattleOutcome.Defeat,
+        BattleState.EndReasonPlayerFled => BattleOutcome.Defeat,
+        _ => BattleOutcome.Fled,
+    };
 
     private void OnCapture(BattleCaptureS2CPacket packet)
     {
