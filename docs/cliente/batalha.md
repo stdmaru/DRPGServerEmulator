@@ -109,6 +109,21 @@ Servidor (capturas, 3 evoluções escolhidas): a forma nova chega com HP e VP ch
 - Vitória: para a música, efeito 0x59 (`effect_winmark`) e som 0x0b; derrota: 0x5a (`effect_defeatmark`) e som 0x0c; centralizados em 800×600. A marca anda 1 quadro a cada 2 passos, segura o quadro 8 (vitória) ou 3 (derrota) por mais 0x28 avanços; a de vitória some a partir do quadro 12. Fuga: sem marca.
 - A batalha fecha quando o contador passa de 0x18d **e** a marca terminou (`+0x18395`). Volta: contador 100 → 0x71 com escuridão `min(8, (0x74 − (c + 1)) / 2)`.
 
+## ✅ Itens em batalha: não existem no v322
+
+- Não há ícone de item no `0x35`. Os seis lugares que mandam o `C2S 0x35` são: ataque (`0x00ae89b0`), captura (`0x00ae8e40`), invocação (`0x00ae9530`), fuga (`0x00ae9a00`), evolução (`0x00ae9ac0`) e o ícone 3 (`0x00ae97f0`, ver abaixo).
+- O único que manda o `C2S 0x41` é `0x00ae73f0`, e quem o chama é o inventário, a barra rápida e as janelas de confirmação, sempre com o digimon líder.
+  - Inventário (`0x00b2a130`): com `[0x01158504]+0x80 == 2` (modo batalha), escreve `text[0xabd]` ("You can't use it during battle.") e não manda nada.
+  - Barra rápida (`0x00b06880`): também exige `+0x80 != 2`.
+  - O clique em digimon na batalha (`0x00b4c1a0`) só ataca, captura ou seleciona; a Taming Net desse arquivo é o ramo do mapa.
+- Isso bate com as capturas: nenhum `C2S 0x41` dentro das 167 batalhas.
+- O servidor já recusa o `0x41` em batalha com `0xC3` (`[RequiresState(Idle)]`, teste `Net_cannot_be_used_in_battle`).
+- ❓ Quando o inventário do cliente ganhar uso de item, ele deve mostrar o `0xabd` em batalha.
+- ❓ Ícone 3 (`0x00ae97f0`, painel do time `0x00b68870`):
+  - manda ação 2, ícone 3, o serial do membro clicado e nenhum alvo;
+  - só passa se `0x00ad2e70` aceitar: ela acha o ativo (`+0x79c`) na lista `+0x330` e olha `+0x180 == 8` nos outros;
+  - não aparece nas capturas, o servidor não trata (`Unhandled BattleIcon`) e o cliente não manda.
+
 ## ❓ Ainda não portado
 
 - Coreografia: ~1 % dos casos não extraídos (cai no padrão); eventos ignorados: `+0x2cfe`/câmera (`0x00859290`), `+0x210`, `0x00858e60`, sons por objeto (`0x00a18c00`), cálculos opacos de célula. Âncoras de efeito em célula de alvo usam o centro da célula (❓).
