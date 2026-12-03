@@ -33,45 +33,98 @@ public enum BattleOutcome : byte
 /// <summary>Anchoring of a <see cref="BattleEffect"/>.</summary>
 public enum BattleEffectSpace : byte
 {
-    /// <summary>Centred on (<see cref="BattleEffect.WorldX"/>, <see cref="BattleEffect.WorldY"/>) by frame size.</summary>
-    WorldCentered = 0,
-
-    /// <summary>At (<see cref="BattleEffect.WorldX"/> + <see cref="BattleEffect.OffsetX"/>, <see cref="BattleEffect.WorldY"/> + <see cref="BattleEffect.OffsetY"/>).</summary>
-    WorldOffset = 1,
+    /// <summary>In the world: x = (owner or spawn X) + K + halves·W/2, likewise y (<see cref="EffectMotion"/>).</summary>
+    World = 0,
 
     /// <summary>Centred in 800×600 (<c>UiGroup.Center</c>: <c>400 − w/2, 300 − h/2</c>, ✅ <c>0x00a1bdaa</c> Card Slash).</summary>
     ScreenCenter = 2,
 }
 
-/// <summary>Blend of a <see cref="BattleEffect"/> (<c>CEffectMgr::Draw</c>, jump table <c>0x00a47e80</c>).</summary>
+/// <summary>Blend of a <see cref="BattleEffect"/> (draw jump table <c>0x00a47e80</c>).</summary>
 public enum BattleEffectBlend : byte
 {
-    /// <summary>✅ <c>0x00a46e0a</c> (<c>push 5</c>): additive.</summary>
+    /// <summary>✅ <c>0x00a46e0a</c>: <c>0x00b569f0</c> mode 5, additive.</summary>
     Additive = 0,
 
-    /// <summary>✅ <c>0x00a452b6</c> (<c>0x00b56ff0</c>): colour-key opaque.</summary>
+    /// <summary>✅ <c>0x00b56ff0</c>: colour-key opaque.</summary>
     Opaque = 1,
+
+    /// <summary>✅ <c>0x00b569f0</c> other modes: alpha blend with <see cref="BattleEffect.Alpha"/>.</summary>
+    Alpha = 2,
 }
 
-/// <summary>One effect started by <c>0x00a1b670</c>; it ends after its last frame.</summary>
-public sealed class BattleEffect(int id, string spritePath, BattleEffectSpace space, int worldX, int worldY,
-    int offsetX, int offsetY, int stepsPerFrame, BattleEffectBlend blend, int frameCount)
+/// <summary>
+/// One effect started by <c>0x00a1b670</c> and updated every logic step (<c>0x00a49b10</c>): it starts on its first frame,
+/// advances one frame every speed + 1 steps (the speed of its owner's current <c>.ani</c> frame for some ids) and ends on its end
+/// frame. The update runs before the draw, so the first frame drawn is the one after the first step.
+/// </summary>
+public sealed class BattleEffect
 {
-    public int Id { get; } = id;
-    public string SpritePath { get; } = spritePath;
-    public BattleEffectSpace Space { get; } = space;
-    public int WorldX { get; } = worldX;
-    public int WorldY { get; } = worldY;
-    public int OffsetX { get; } = offsetX;
-    public int OffsetY { get; } = offsetY;
-    public int StepsPerFrame { get; } = Math.Max(1, stepsPerFrame);
-    public BattleEffectBlend Blend { get; } = blend;
-    public int FrameCount { get; } = frameCount;
-    public int ElapsedSteps { get; private set; }
-    public int FrameIndex => ElapsedSteps / StepsPerFrame;
-    public bool Finished => FrameIndex >= FrameCount;
+    private readonly int _fixedSpeed;
 
-    public void Step() => ElapsedSteps++;
+    public BattleEffect(int id, string spritePath, BattleEffectSpace space, int worldX, int worldY, Direction direction,
+        BattleCombatant? owner, EffectMotion motion, int frameCount, IBattleAnimations animations)
+    {
+        Id = id;
+        SpritePath = spritePath;
+        Space = space;
+        WorldX = worldX;
+        WorldY = worldY;
+        Direction = direction;
+        Owner = owner;
+        Motion = motion;
+        Animations = animations;
+        FrameIndex = motion.StartHalves * frameCount / 2 + motion.StartK;
+        EndFrame = motion.EndHalves * frameCount / 2 + motion.EndK;
+        _fixedSpeed = motion.Speed;
+    }
+
+    public int Id { get; }
+    public string SpritePath { get; }
+    public BattleEffectSpace Space { get; }
+    public int WorldX { get; }
+    public int WorldY { get; }
+    public Direction Direction { get; }
+    public BattleCombatant? Owner { get; }
+    public EffectMotion Motion { get; }
+    private IBattleAnimations Animations { get; }
+
+    /// <summary>✅ <c>+0x20</c>.</summary>
+    public int FrameIndex { get; private set; }
+
+    /// <summary>✅ <c>+0x24</c>.</summary>
+    public int EndFrame { get; }
+
+    /// <summary>✅ <c>+0x26</c>.</summary>
+    public int Tick { get; private set; }
+    public bool Finished => FrameIndex >= EndFrame;
+    public BattleEffectBlend Blend => (BattleEffectBlend)Motion.Blend;
+    public int Alpha => Motion.Alpha;
+
+    /// <summary>The world anchor before the frame-size part: the owner's live position when the effect follows it.</summary>
+    public int AnchorX => (Motion.FollowsOwner != 0 && Owner is not null ? Owner.WorldX : WorldX) + Motion.XK;
+    public int AnchorY => (Motion.FollowsOwner != 0 && Owner is not null ? Owner.WorldY : WorldY) + Motion.YK;
+
+    /// <summary>✅ One update: the frame advances when the step counter reaches the speed.</summary>
+    public void Step()
+    {
+        int speed = _fixedSpeed;
+        if (speed < 0)
+        {
+            speed = Owner is null
+                ? 2
+                : Animations.FrameDelay(Owner.Status.SpeciesId, Owner.Animation, Owner.Direction, Owner.FrameOffset);
+        }
+        if (Tick >= speed)
+        {
+            FrameIndex++;
+            Tick = 0;
+        }
+        else
+        {
+            Tick++;
+        }
+    }
 }
 
 /// <summary>
@@ -114,7 +167,7 @@ public sealed class BattleResultMark(BattleOutcome outcome, int frameCount)
 /// <c>0x00af4f60</c>, <c>0x00ab9df0</c>, <c>0x00b4e550</c>). The digimons run their own logic (<see cref="BattleCombatant"/>);
 /// this class steps them in the original order and owns the effects and the end sequence.
 /// </summary>
-public sealed class BattleState(IBattleAnimations animations, DigimonSkillTable skills) : IBattleWorld
+public sealed class BattleState(IBattleAnimations animations, DigimonSkillTable skills, Func<int>? rollSource = null) : IBattleWorld
 {
     /// <summary>✅ <c>0x00afb2a0</c> / <c>0x00ae8e40</c>: three capture attempts per battle (counter <c>+0x754</c> 1..4).</summary>
     public const int MaxCaptureAttempts = 3;
@@ -154,6 +207,7 @@ public sealed class BattleState(IBattleAnimations animations, DigimonSkillTable 
     private readonly ushort[] _evolutionOptions = new ushort[3];
     private PendingCaptureOutcome? _pendingCapture;
     private BattleEffect? _captureBeam;
+    private readonly Func<int> roll = rollSource ?? (() => Random.Shared.Next(2));
 
     public IBattleAnimations Animations => animations;
 
@@ -423,8 +477,8 @@ public sealed class BattleState(IBattleAnimations animations, DigimonSkillTable 
             actor.ResetGauge();
         if (FindEnemy(targetSerial) is { } target)
         {
-            SpawnEffect(BattleEffectSprites.CaptureB, target.WorldX, target.WorldY, target.Direction);
-            _captureBeam = StartEffect(BattleEffectSprites.CaptureA, target.WorldX, target.WorldY);
+            SpawnEffect(BattleEffectSprites.CaptureB, target.WorldX, target.WorldY, target.Direction, target);
+            _captureBeam = StartEffect(BattleEffectSprites.CaptureA, target.WorldX, target.WorldY, target.Direction, target);
             if (success)
                 target.MarkLethal();
             _pendingCapture = new PendingCaptureOutcome(success, target.Serial, target.WorldX, target.WorldY);
@@ -468,18 +522,37 @@ public sealed class BattleState(IBattleAnimations animations, DigimonSkillTable 
     public void RecordTamerExp(BattleTamerExpS2CPacket packet) => PendingTamerExp = packet;
 
     /// <summary>✅ <c>0x00a1b670</c>: starts an effect by id (<see cref="BattleEffectSprites"/>); ids with no known sprite are skipped.</summary>
-    public void SpawnEffect(int effectId, int worldX, int worldY, Direction direction) => _ = StartEffect(effectId, worldX, worldY);
+    public void SpawnEffect(int effectId, int worldX, int worldY, Direction direction, BattleCombatant? owner = null) =>
+        _ = StartEffect(effectId, worldX, worldY, direction, owner);
 
-    private BattleEffect? StartEffect(int effectId, int worldX, int worldY)
+    private BattleEffect? StartEffect(int effectId, int worldX, int worldY, Direction direction = Direction.SouthEast,
+        BattleCombatant? owner = null)
     {
         if (BattleEffectSprites.Path(effectId) is not { } path)
             return null;
-        var placement = BattleEffectSprites.PlacementOf(effectId);
-        var effect = new BattleEffect(effectId, path, placement.Space, worldX, worldY, placement.OffsetX, placement.OffsetY,
-            placement.StepsPerFrame, placement.Blend, animations.EffectFrameCount(path));
+        var space = effectId is BattleEffectSprites.CardSlashBlue or BattleEffectSprites.CardSlashLight
+            ? BattleEffectSpace.ScreenCenter
+            : BattleEffectSpace.World;
+        var effect = new BattleEffect(effectId, path, space, worldX, worldY, direction, owner,
+            BattleEffectSprites.MotionOf(effectId, direction), animations.EffectFrameCount(path), animations);
         _effects.Add(effect);
         return effect;
     }
+
+    /// <summary>✅ <c>[0x01158534]+0x18394</c> (on) and <c>+0x18397</c> (level).</summary>
+    public void SetScreenDim(bool? on, int? level)
+    {
+        if (on is { } value)
+            ScreenDimOn = value;
+        if (level is { } l)
+            ScreenDimLevel = l;
+    }
+
+    /// <summary>✅ <c>0x00b498d0</c>: the world darkens by <c>max(1, level)</c> while on (with the Card Slash option).</summary>
+    public bool ScreenDimOn { get; private set; }
+    public int ScreenDimLevel { get; private set; }
+
+    public int Roll() => roll();
 
     /// <summary>✅ <c>0x00af4f60</c> lines 397-400: Card Slash in the screen centre (0x06 blue, opaque, then 0x05 light, additive).</summary>
     public void StartCardSlash()
@@ -541,6 +614,8 @@ public sealed class BattleState(IBattleAnimations animations, DigimonSkillTable 
         _pendingCapture = null;
         _captureBeam = null;
         ResultMark = null;
+        ScreenDimOn = false;
+        ScreenDimLevel = 0;
         _returnFade = ReturnFadeStart;
         return snapshots;
     }

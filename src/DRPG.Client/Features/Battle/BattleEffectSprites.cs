@@ -1,3 +1,5 @@
+using DRPG.Shared.Protocol;
+
 namespace DRPG.Client.Features.Battle;
 
 /// <summary>Battle effect ids of the effect manager (<c>0x00a1b670</c>) used by the battle code, and their sprites.</summary>
@@ -27,24 +29,37 @@ public static partial class BattleEffectSprites
     /// <summary>The sprite of an effect id, or null when the original names it at run time (not extracted yet).</summary>
     public static string? Path(int id) => Paths.GetValueOrDefault(id);
 
-    /// <summary>Where and how an effect is drawn.</summary>
-    public readonly record struct Placement(BattleEffectSpace Space, int OffsetX, int OffsetY, int StepsPerFrame, BattleEffectBlend Blend);
+    private static readonly Dictionary<(int, int), EffectMotion> MotionsById = Motions.ToDictionary(m => (m.Id, m.Direction));
 
     /// <summary>
-    /// The placement of an effect id: ✅ evolution <c>0x00a4a865</c> (−150, −400); level up <c>0x00a4b5bc</c> and damage
-    /// <c>0x00a4f63e</c> centred (damage 1 step per frame); capture <c>0x00a4b069</c> (−100, −300), result (−125, −200);
-    /// Card Slash <c>0x00a1bdaa</c> screen centre; blends from <c>0x00a47e80</c>.
-    /// ❓ The other ids use the centred, 2 steps per frame, additive default until the effect manager is ported.
+    /// ✅ How effect <paramref name="id"/> moves and draws facing <paramref name="direction"/> (extracted, see <see cref="EffectMotion"/>);
+    /// ❓ ids the extractor could not model use <see cref="EffectMotion.Default"/>.
     /// </summary>
-    public static Placement PlacementOf(int id) => id switch
+    public static EffectMotion MotionOf(int id, Direction direction)
     {
-        Evolution => new(BattleEffectSpace.WorldOffset, -0x96, -0x190, 2, BattleEffectBlend.Additive),
-        CardSlashLight => new(BattleEffectSpace.ScreenCenter, 0, 0, 2, BattleEffectBlend.Additive),
-        CardSlashBlue => new(BattleEffectSpace.ScreenCenter, 0, 0, 2, BattleEffectBlend.Opaque),
-        >= DamageDefault and <= 0x57 => new(BattleEffectSpace.WorldCentered, 0, 0, 1, BattleEffectBlend.Additive),
-        CaptureA => new(BattleEffectSpace.WorldOffset, -0x64, -0x12c, 2, BattleEffectBlend.Opaque),
-        CaptureB => new(BattleEffectSpace.WorldOffset, -0x64, -0x12c, 2, BattleEffectBlend.Additive),
-        CaptureSuccess or CaptureFail => new(BattleEffectSpace.WorldOffset, -0x7d, -0xc8, 2, BattleEffectBlend.Additive),
-        _ => new(BattleEffectSpace.WorldCentered, 0, 0, 2, BattleEffectBlend.Additive),
-    };
+        int dir = direction == Direction.NorthWest ? 3 : 7;
+        if (MotionsById.TryGetValue((id, dir), out var motion))
+            return motion;
+        if (id is CardSlashBlue or CardSlashLight)
+        {
+            // ✅ 0x00a1bf04/0x00a9f7ec for 5 and 6: speed 1 at (400 − W/2, 300 − H/2); 6 drawn colour-key (0x00b56ff0), 5 additive
+            int blend = id == CardSlashBlue ? (int)BattleEffectBlend.Opaque : (int)BattleEffectBlend.Additive;
+            return EffectMotion.Default with { Id = id, Direction = dir, Speed = 1, Blend = blend, Exact = 1 };
+        }
+        return EffectMotion.Default with { Id = id, Direction = dir };
+    }
+}
+
+/// <summary>
+/// ✅ An effect's motion from <c>tools/re/extract_battle_effect_motion.py</c> (init <c>0x00a1bf04</c>, update <c>0x00a9f7ec</c>,
+/// draw <c>0x00a47e80</c>): first frame <c>StartHalves·N/2 + StartK</c>, end frame <c>EndHalves·N/2 + EndK</c> (N = sprite frames);
+/// speed (frame lasts speed + 1 steps; −1 = the owner's current <c>.ani</c> frame delay); screen
+/// <c>x = (owner or spawn X) − camera + XHalves·W/2 + XK</c> (W/H = frame size), likewise y; blend 0 additive, 1 colour-key,
+/// 2 alpha; <see cref="Exact"/> 0 when the effect also does things the model leaves out (moves, fades, holds).
+/// </summary>
+public readonly record struct EffectMotion(int Id, int Direction, int StartHalves, int StartK, int EndHalves, int EndK, int Speed,
+    int FollowsOwner, int XHalves, int XK, int YHalves, int YK, int Blend, int Alpha, int Exact)
+{
+    /// <summary>❓ The record defaults of <c>0x00a1b670</c> (speed 2, whole sprite) drawn centred and additive.</summary>
+    public static EffectMotion Default { get; } = new(0, 7, 0, 0, 2, 0, 2, 0, -1, 0, -1, 0, 0, 0x10, 0);
 }

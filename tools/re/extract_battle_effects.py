@@ -14,7 +14,7 @@ import struct
 import subprocess
 import sys
 
-START, STOP = 0x00A26AB0, 0x00A2A000
+START, STOP = 0x00A26AB0, 0x00A3F650
 
 
 def sections(data):

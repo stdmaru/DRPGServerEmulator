@@ -20,6 +20,7 @@
 
   <ItemGroup>
     <EmbeddedResource Include="Startup\preload-*.txt" LogicalName="%(Filename)%(Extension)" />
+    <EmbeddedResource Include="Features\Battle\battle-choreography.bin" LogicalName="battle-choreography.bin" />
   </ItemGroup>
 
   <ItemGroup>

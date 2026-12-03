@@ -252,6 +252,35 @@ public sealed class BattleTests
             BattleAttackCells.Skill((ushort)species, skill2, ranged: false, direction, new Cell(12, 18), new Cell(8, 13)));
 
     [Fact]
+    public void Choreography_table_holds_the_species_cases_of_0x007f55d0_and_0x0082a030()
+    {
+        // ✅ attack of species 0x12: effect 0x80 on frame 0, impact with effect 0x29 on frame 7 (0x007f55d0 case 0x12)
+        var attack = BattleChoreographyTable.Instance.Find(0, 0x12, Direction.NorthWest, 0)!;
+        Assert.Contains(attack, e => e is { Frame: 0, Action: ChoreographyAction.Effect, A: 0x80, Anchors: 0, C: 0, D: 0 });
+        Assert.Contains(attack, e => e is { Frame: 7, Action: ChoreographyAction.Impact, A: 0x29 });
+        // ✅ Patamon (0x36) skill 2: effect 0xb4 (effect_054_sa2) on frame 8, impact on frame 11
+        var air = BattleChoreographyTable.Instance.Find(2, 0x36, Direction.NorthWest, 0)!;
+        Assert.Contains(air, e => e is { Frame: 8, Action: ChoreographyAction.Effect, A: 0xb4 });
+        Assert.Contains(air, e => e is { Frame: 11, Action: ChoreographyAction.Impact, A: 0x24 });
+    }
+
+    [Fact]
+    public void Effect_motion_of_directional_skill_follows_0x00a1b7a0_and_its_update()
+    {
+        // ✅ 0xb4: NW plays frames 0..N/2 at (x − (w − 200), y − (h − 200)), SE plays N/2..N at (x − 200, y − 200),
+        //    one frame per owner frame delay + 1 steps
+        var nw = BattleEffectSprites.MotionOf(0xb4, Direction.NorthWest);
+        Assert.Equal((0, 0, 1, 0, -1), (nw.StartHalves, nw.StartK, nw.EndHalves, nw.EndK, nw.Speed));
+        Assert.Equal((-2, 200, -2, 200), (nw.XHalves, nw.XK, nw.YHalves, nw.YK));
+        var se = BattleEffectSprites.MotionOf(0xb4, Direction.SouthEast);
+        Assert.Equal((1, 0, 2, 0), (se.StartHalves, se.StartK, se.EndHalves, se.EndK));
+        Assert.Equal((0, -200, 0, -200), (se.XHalves, se.XK, se.YHalves, se.YK));
+        // ✅ 0x24 (effect_damage_1): whole sprite, 1 step per frame, centred, additive
+        var hit = BattleEffectSprites.MotionOf(0x24, Direction.SouthEast);
+        Assert.Equal((0, 2, 0, -1, -1, 0), (hit.StartHalves, hit.EndHalves, hit.Speed, hit.XHalves, hit.YHalves, hit.Blend));
+    }
+
+    [Fact]
     public void Miss_steps_aside_and_walks_back_and_damage_zero_shows_miss()
     {
         var player = MakeDigimon(PlayerSer, "Agumon", 10, 12, 2, 300, 300);
@@ -303,9 +332,10 @@ public sealed class BattleTests
 
         handlers.Handle(new BattleCaptureS2CPacket(Success: true, Tamer: Serial.Empty, Target: enemy, Actor: PlayerSer));
         var beam = Assert.Single(state.Effects, e => e.SpritePath == "Effect\\effect_capture_a.spr");
-        Assert.Equal(BattleEffectBlend.Opaque, beam.Blend);
-        Assert.Equal(-0x64, beam.OffsetX);
-        Assert.Equal(-0x12c, beam.OffsetY);
+        // ✅ 0x00a4b069 (extracted motion): (x − 100, y − 300) following the target
+        Assert.Equal(-0x64, beam.Motion.XK);
+        Assert.Equal(-0x12c, beam.Motion.YK);
+        Assert.Equal(1, beam.Motion.FollowsOwner);
 
         StepUntil(state, () => state.Effects.Any(e => e.SpritePath == "Effect\\effect_capture_sucess.spr"));
         Assert.Equal(0x15, beam.FrameIndex);
@@ -353,7 +383,7 @@ public sealed class BattleTests
         });
         var player = MakeDigimon(PlayerSer, "Patamon", 54, 5, 2, 100, 100, skill2: new DigimonSkill(90, 1, 1));
         var enemy = MakeDigimon(EnemySer, "Koromon", 2, 3, 1, 100, 100);
-        var (state, handlers) = StartPve(player, enemy, skills: skills);
+        var (state, handlers) = StartPve(player, enemy, new FakeAnimations(frames: 20), skills);
 
         var actorEntry = new BattleActionEntry(PlayerSer, 100, 79, 0, 0, BattleActionEntry.AttackRanged, 0, 0, 0, 0, 0, 0, 0, 1);
         var targetEntry = new BattleActionEntry(EnemySer, 60, 0, 0, 0, 0, BattleActionEntry.HitLanded, 0, 0, 0, 0, 0, 0, 0);
@@ -363,9 +393,10 @@ public sealed class BattleTests
         Assert.Equal(new Cell(11, 16), state.TeamA[0].Destination);
         Assert.Equal(BattleCombatant.StepSkill2, state.TeamA[0].ActionStep);
         StepUntil(state, () => state.TeamA[0].State == BattleCombatant.Skill2);
-        // ✅ 0x0082a030 default: the skill 2 impact is on frame 8
+        // ✅ 0x0082a030 Patamon case: Air Shot (effect 0xb4) on frame 8, the impact on frame 11
+        StepUntil(state, () => state.Effects.Any(e => e.Id == 0xb4));
         StepUntil(state, () => state.TeamA[0].ActionStep == BattleCombatant.StepImpact);
-        Assert.Equal(9, state.TeamA[0].FrameOffset);
+        Assert.Equal(12, state.TeamA[0].FrameOffset);
     }
 
     [Fact]

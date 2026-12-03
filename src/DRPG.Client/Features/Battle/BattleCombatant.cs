@@ -52,8 +52,14 @@ public interface IBattleWorld
     /// <summary>✅ <c>0x00a18890</c>: plays a sound effect.</summary>
     void PlaySound(int soundId);
 
-    /// <summary>✅ <c>0x00a1b670</c>: starts an effect by id at a world position.</summary>
-    void SpawnEffect(int effectId, int worldX, int worldY, Direction direction);
+    /// <summary>✅ <c>0x00a1b670</c>: starts an effect by id at a world position, owned by <paramref name="owner"/>.</summary>
+    void SpawnEffect(int effectId, int worldX, int worldY, Direction direction, BattleCombatant? owner = null);
+
+    /// <summary>✅ <c>[0x01158534]+0x18394</c> / <c>+0x18397</c>: the battle screen darkening (null leaves a value).</summary>
+    void SetScreenDim(bool? on, int? level);
+
+    /// <summary>✅ <c>rand() % 2</c> for the choreographies that branch on it.</summary>
+    int Roll();
 
     /// <summary>✅ <c>0x00ae9140</c>: sends <c>C2S 0x69</c>.</summary>
     void SendReady();
@@ -166,6 +172,28 @@ public sealed class BattleCombatant
 
     public DamagePopup? Popup { get; private set; }
 
+    /// <summary>Position when the attack/skill animation started (the choreography moves relative to it).</summary>
+    public int OriginX { get; private set; }
+    public int OriginY { get; private set; }
+
+    /// <summary>✅ <c>rand() % 2</c> drawn when the animation started (which branch of the choreography plays).</summary>
+    public int ChoreographyRoll { get; private set; }
+
+    /// <summary>✅ <c>+0x212</c>/<c>+0x21c</c>: the cell the action aims at (the target's slot ± 1).</summary>
+    public Cell AttackCell { get; private set; }
+
+    /// <summary>✅ Choreography move (<c>+0x168</c>/<c>+0x16c</c>): the cell and destination follow (<c>+0x178</c>..<c>+0x17e</c>).</summary>
+    internal void MoveTo(int worldX, int worldY)
+    {
+        WorldX = worldX;
+        WorldY = worldY;
+        Cell = Cell.AtPixel(WorldX, WorldY);
+        Destination = Cell;
+    }
+
+    /// <summary>✅ <c>0x0085e8e0</c>: jumps to a cell (pixel at its centre).</summary>
+    internal void JumpTo(Cell cell) => Place(cell);
+
     /// <summary>Current visual action gauge (✅ <c>+0xac0</c>), filled locally every 30 ms (<c>0x0085dfd0</c>).</summary>
     public int Gauge { get; private set; }
 
@@ -223,6 +251,7 @@ public sealed class BattleCombatant
     /// <summary>One logic step (✅ <c>0x007f3df0</c>, battle mode).</summary>
     public void Tick(IBattleWorld world, ulong nowMs, bool barsUnlocked)
     {
+        _world = world;
         if (AtCellCentre())
             RunCommand(world);
         if (!RunStateMachine(world))
@@ -273,7 +302,15 @@ public sealed class BattleCombatant
         Animation = state;
         FrameOffset = 0;
         FrameTick = 0;
+        if (state is Attacking or Skill1 or Skill2)
+        {
+            OriginX = WorldX;
+            OriginY = WorldY;
+            ChoreographyRoll = _world?.Roll() ?? 0;
+        }
     }
+
+    private IBattleWorld? _world;
 
     /// <summary>✅ S2C <c>0x6B</c> (<c>0x00afc930</c>).</summary>
     public void SyncGauge(int gauge) => ServerGauge = Math.Clamp(gauge, 0, MaxGauge);
@@ -381,6 +418,7 @@ public sealed class BattleCombatant
     private void StartAttack(BattleCommand command, IBattleWorld world)
     {
         ActionStep = StepAttack;
+        AttackCell = new Cell(command.A, command.B);
         Destination = BattleAttackCells.Attack(Status.SpeciesId, Direction, Cell, new Cell(command.A, command.B)).NotNegative();
         SetState(Run);
     }
@@ -393,6 +431,7 @@ public sealed class BattleCombatant
         if (skill.Id == 0)
             return;
         var target = new Cell(command.A, command.B);
+        AttackCell = target;
         if (BattleAttackCells.CastsInPlace(Status.SpeciesId, second))
         {
             // ✅ 0x0085ab82 (0x34, 200, 0x291) / 0x0085ae20 (0xbd): the skill plays where it stands, without the action step.
@@ -434,7 +473,7 @@ public sealed class BattleCombatant
             return;
         }
         ShowPopup(damage, kind);
-        world.SpawnEffect(effect, WorldX, WorldY - NameHeight + 0x23, Direction);
+        world.SpawnEffect(effect, WorldX, WorldY - NameHeight + 0x23, Direction, this);
         world.PlaySound(effect switch
         {
             0x24 or 0x25 or 0x26 => 3,

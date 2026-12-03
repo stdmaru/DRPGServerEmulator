@@ -198,30 +198,27 @@ public sealed class BattleView(IFieldSprites sprites, UiSprites ui, EntityPlates
         DrawDamagePopups(renderer, state, cameraX, cameraY);
     }
 
-    /// <summary>✅ <c>0x00a1b670</c> / <c>0x00a45230</c> (<c>0x00a47e80</c>): draws the world effects inside <c>BeginWorld</c>.</summary>
+    /// <summary>
+    /// ✅ <c>0x00a45230</c> (draw table <c>0x00a47e80</c>): each world effect at its anchor − camera + halves·W/2 (and H), with its
+    /// blend. Before them, the darkening of the skills (<c>0x00b498d0</c>: <c>max(1, +0x18397)</c> while <c>+0x18394</c>, with the
+    /// <c>card</c> option).
+    /// </summary>
     private void DrawWorldEffects(IRenderer renderer, BattleState state, int cameraX, int cameraY)
     {
+        if (state.ScreenDimOn && options.Card)
+            renderer.Darken(Math.Clamp(Math.Max(1, state.ScreenDimLevel) * 28, 0, 224));
         for (int i = 0; i < state.Effects.Count; i++)
         {
             var eff = state.Effects[i];
             if (eff.Finished || eff.Space == BattleEffectSpace.ScreenCenter)
                 continue;
             var frames = ui.Load(eff.SpritePath);
-            if (eff.FrameIndex >= frames.Length)
+            if (eff.FrameIndex < 0 || eff.FrameIndex >= frames.Length)
                 continue;
             var frame = frames[eff.FrameIndex];
-            int dx, dy;
-            if (eff.Space == BattleEffectSpace.WorldOffset)
-            {
-                dx = eff.WorldX - cameraX + eff.OffsetX;
-                dy = eff.WorldY - cameraY + eff.OffsetY;
-            }
-            else
-            {
-                dx = eff.WorldX - cameraX - frame.Width / 2;
-                dy = eff.WorldY - cameraY - frame.Height / 2;
-            }
-            DrawEffectFrame(renderer, frame, dx, dy, eff.Blend);
+            int dx = eff.AnchorX - cameraX + eff.Motion.XHalves * frame.Width / 2;
+            int dy = eff.AnchorY - cameraY + eff.Motion.YHalves * frame.Height / 2;
+            DrawEffectFrame(renderer, frame, dx, dy, eff.Blend, eff.Alpha);
         }
     }
 
@@ -247,18 +244,26 @@ public sealed class BattleView(IFieldSprites sprites, UiSprites ui, EntityPlates
             var frame = frames[eff.FrameIndex];
             int sx = OriginalScreen.Width / 2 - frame.Width / 2;
             int sy = OriginalScreen.Height / 2 - frame.Height / 2;
-            DrawEffectFrame(renderer, frame, sx, sy, eff.Blend);
+            DrawEffectFrame(renderer, frame, sx, sy, eff.Blend, eff.Alpha);
         }
         if (began)
             renderer.BeginUi();
     }
 
-    private static void DrawEffectFrame(IRenderer renderer, ITexture frame, int x, int y, BattleEffectBlend blend)
+    private void DrawEffectFrame(IRenderer renderer, ITexture frame, int x, int y, BattleEffectBlend blend, int alpha)
     {
-        if (blend == BattleEffectBlend.Additive)
-            renderer.DrawAdditive(frame, x, y);
-        else
-            renderer.Draw(frame, x, y);
+        switch (blend)
+        {
+            case BattleEffectBlend.Additive:
+                renderer.DrawAdditive(frame, x, y);
+                break;
+            case BattleEffectBlend.Alpha:
+                DrawAlpha(renderer, frame, x, y, alpha);
+                break;
+            default:
+                renderer.Draw(frame, x, y);
+                break;
+        }
     }
 
     /// <summary>
