@@ -19,7 +19,8 @@ public sealed class BattleHandlers(
     TextAttach? texts = null,
     DigimonSkillTable? skills = null,
     CardInfoTable? cards = null,
-    CharacteristicTable? characteristics = null)
+    CharacteristicTable? characteristics = null,
+    PatternMessageTable? patternMessages = null)
 {
     // ✅ GameSceneSounds IDs (0x00b4bab0)
     private const int SoundCardSlash = 5;       // effect_slash
@@ -199,6 +200,7 @@ public sealed class BattleHandlers(
         bool ourSideActs = packet.ActingSide == BattleActionResultsS2CPacket.SidePlayer;
         uint lastAttribute = 0;   // ✅ +0x2d08: the last attack attribute of the actor (cleared at the end, line 3115)
         bool sloth = false;       // ✅ bVar60 (line 1371)
+        var attackerCards = new MonsterCardEffects();
         // ✅ line 356: the damage font of the popups (+0x3735); lines 380-470: the Card Slash animation and its sound
         state.DamageFont = packet.DamageFont;
         if (packet.CardSlashKind != 0)
@@ -219,11 +221,25 @@ public sealed class BattleHandlers(
                 if (entry.AddedAttribute != 0)
                     AnnounceCharacteristic(combatant, characteristics?.AddedName(entry.AddedAttribute), ActorGreen);
             }
+            if (entry.AttackType != 0)
+                ActorOwnChanges(combatant, entry);
             int fired = 0;
-            if (entry.CardId0 != 0 || entry.CardId1 != 0 || entry.CardId2 != 0)
+            if (entry.AttackType != 0 && IsXuanwumonHere(combatant))
             {
-                fired = state.ConsumeCardSlashTurn(entry, session.UpdateCardSlotAmount);
-                EchoActivatedCards(combatant.Status.Name, entry);
+                // ✅ 0x00af597d: Xuanwumon on map 'u' prints its phase lines instead of its cards
+                if (combatant.Side == BattleTeamSide.Enemy)
+                    XuanwumonLines(entry, attacking: true, actorIsOurs: false);
+            }
+            else if (entry.CardId0 != 0 || entry.CardId1 != 0 || entry.CardId2 != 0)
+            {
+                var normal = MonsterCards(combatant, entry, entry.AttackType != 0 ? attackerCards : null);
+                if (normal.CardId0 != 0 || normal.CardId1 != 0 || normal.CardId2 != 0)
+                {
+                    fired = state.ConsumeCardSlashTurn(normal, session.UpdateCardSlotAmount);
+                    if (state.MapId == MapLeviamon && combatant.Side == BattleTeamSide.Player)
+                        state.SlashesSinceAid += fired;
+                    EchoActivatedCards(combatant.Status.Name, normal);
+                }
             }
             combatant.ApplyActionEntry(entry);
             ApplyGaugeCards(entry, ref halfGauge);
@@ -265,11 +281,8 @@ public sealed class BattleHandlers(
             var entry = packet.OtherTeam[i];
             if (entry.IsEmpty || state.Find(entry.Serial) is not { } target)
                 continue;
-            if (entry.CardId0 != 0 || entry.CardId1 != 0 || entry.CardId2 != 0)
-            {
-                state.ConsumeCardSlashTurn(entry, session.UpdateCardSlotAmount);
-                EchoActivatedCards(target.Status.Name, entry);
-            }
+            ApplyAttackerMonsterCards(attackerCards, target, entry);
+            TargetCards(target, entry, actor);
             target.ApplyActionEntry(entry);
             if (entry.HitResult != 0)
             {
@@ -489,6 +502,210 @@ public sealed class BattleHandlers(
         state.RecordCaptureResult(packet.Success, packet.Target.Serial, packet.Actor, isLocalTamer);
     }
 
+    private const int TextHpRecovered = 0xdb9, TextVpRecovered = 0xdba, TextEvpRecovered = 0xdbb;
+    private const uint AddedRecovery = 3002;   // ✅ add_attribute % 10 000 == 0xbba
+
+    /// <summary>
+    /// ✅ <c>0x00af5713..0x00af592a</c>, the actor's own HP, VP and EVP in the packet (while alive):
+    /// <list type="bullet">
+    /// <item>lower HP: set at once with its popup (<c>0x0085e380</c>, HIT; and MISS when byte 37 is 3);</item>
+    /// <item>higher HP: <c>text[0xdb9]</c> with the gain, or, with added characteristic 3002 and HP not full, with bytes 104..107;
+    /// effects 0x77/0x78 and sound 0x17;</item>
+    /// <item>higher VP / EVP: <c>text[0xdba]</c> / <c>text[0xdbb]</c>.</item>
+    /// </list>
+    /// All lines in yellow (0xff, 0xff, 0). ❓ <c>+0x268 != 0</c> skips it (flag not identified, taken as 0).
+    /// </summary>
+    private void ActorOwnChanges(BattleCombatant actor, BattleActionEntry entry)
+    {
+        var status = actor.Status;
+        if (status.Hp <= 0)
+            return;
+        int lost = status.Hp - entry.Hp;
+        if (lost > 0)
+        {
+            actor.Heal(entry.Hp);
+            actor.ShowPopup(lost, DamageKind.Hit);
+            if (entry.HitResult == BattleActionEntry.HitMissed)
+                actor.ShowPopup(lost, DamageKind.Miss);
+        }
+        if (lost < 0)
+            ActorRecovered(actor, entry.Hp, -lost);
+        else if (entry.AddedAttribute % 10000 == AddedRecovery && actor.Status.Hp != status.MaxHp)
+            ActorRecovered(actor, entry.Hp, entry.AddedValue);
+        if (status.Vp - entry.Vp < 0)
+            AddOfficialFormattedTwo(TextVpRecovered, status.Name, (entry.Vp - status.Vp).ToString(), 0xff, 0xff, 0x00);
+        if (status.Evp - entry.Evp < 0)
+            AddOfficialFormattedTwo(TextEvpRecovered, status.Name, (entry.Evp - status.Evp).ToString(), 0xff, 0xff, 0x00);
+    }
+
+    private void ActorRecovered(BattleCombatant actor, int hp, int shown)
+    {
+        actor.Heal(hp);
+        AddOfficialFormattedTwo(TextHpRecovered, actor.Status.Name, shown.ToString(), 0xff, 0xff, 0x00);
+        state.SpawnEffect(BattleEffectSprites.RecoveryA, actor.WorldX, actor.WorldY, actor.Direction, actor);
+        state.SpawnEffect(BattleEffectSprites.RecoveryB, actor.WorldX, actor.WorldY, actor.Direction, actor);
+        state.PlaySound(0x17);
+    }
+
+    // ✅ Maps of the boss texts: 'u' (0x75) Xuanwumon (0xcc), 'w' (0x77) the aid card 0x281
+    private const int MapXuanwumon = 0x75, MapLeviamon = 0x77;
+    private const ushort SpeciesXuanwumon = 0xcc;
+    private const byte BossRed = 0xff, BossGreen = 0x00, BossBlue = 0xff;
+    private const int TextXuanwumonFog = 0x10d7;
+
+    /// <summary>What the actor's monster cards do to every target (<c>0x00af5d12..0x00af5e43</c> → <c>0x00af76c0..0x00af7d10</c>).</summary>
+    private sealed class MonsterCardEffects
+    {
+        public bool CapGauge, HoldOnHit;
+        public int HoldCount, SlashCost;
+    }
+
+    private bool IsXuanwumonHere(BattleCombatant digimon) =>
+        state.MapId == MapXuanwumon && digimon.Status.SpeciesId == SpeciesXuanwumon;
+
+    /// <summary>
+    /// ✅ <c>0x00af5b44</c> (actor) / <c>0x00af8047</c> (target): a monster card (<see cref="CardInfoTable.IsMonster"/>) prints its
+    /// <c>M_Pattern_Message</c> line (species, map, card) in magenta and is taken out of the "used card" echo and the Card Slash
+    /// count. On the actor it also sets what it does to the targets. Returns the entry with only the normal cards.
+    /// </summary>
+    private BattleActionEntry MonsterCards(BattleCombatant digimon, BattleActionEntry entry, MonsterCardEffects? effects)
+    {
+        uint[] ids = [entry.CardId0, entry.CardId1, entry.CardId2];
+        for (int i = 0; i < ids.Length; i++)
+        {
+            uint card = ids[i];
+            if (card == 0 || cards?.IsMonster(card) != true)
+                continue;
+            ids[i] = 0;
+            string line = patternMessages?.Find(digimon.Status.SpeciesId, (uint)state.MapId, card) ?? "";
+            if (line.Length > 0)
+                chat?.AddSystem(line, BossRed, BossGreen, BossBlue);
+            if (effects is not null)
+                AddActorEffect(effects, card);
+        }
+        return entry with { CardId0 = ids[0], CardId1 = ids[1], CardId2 = ids[2] };
+    }
+
+    /// <summary>✅ <c>0x00af5d12..0x00af5e43</c>: the actor's monster cards (0x254/0x298/0x2a0 keep the next <c>0x67</c>, see <see cref="IsBossComboCard"/>).</summary>
+    private static void AddActorEffect(MonsterCardEffects effects, uint card)
+    {
+        switch (card)
+        {
+            case 0x1fe or 0x212 or 0x283:
+                effects.CapGauge = true;
+                break;
+            case 0x209 or 0x221:
+                effects.HoldOnHit = true;
+                break;
+            case 0x247:
+                effects.HoldOnHit = true;
+                effects.CapGauge = true;
+                break;
+            case 0x234:
+                effects.SlashCost += 3;
+                break;
+            case 0x255:
+                effects.SlashCost += 1;
+                break;
+            case 0x25e:
+                effects.SlashCost += 8;
+                break;
+            case 0x2b1:
+                effects.HoldCount = 100;
+                break;
+            case 0x2f3:
+                effects.SlashCost += 1;
+                break;
+        }
+    }
+
+    /// <summary>
+    /// ✅ <c>0x00af76c0..0x00af7d10</c>, for every digimon of the other team: the gauge hold and cap, then the Card Slashes
+    /// lost when it is one of ours (0x234 −3, 0x255 −1, 0x25e −8, 0x2f3 −1).
+    /// </summary>
+    private void ApplyAttackerMonsterCards(MonsterCardEffects effects, BattleCombatant target, BattleActionEntry entry)
+    {
+        target.ApplyMonsterCardHold(entry.Gauge, target.Status.Hp, entry.Hp, effects.CapGauge, effects.HoldOnHit, effects.HoldCount);
+        if (effects.SlashCost > 0 && target.Side == BattleTeamSide.Player)
+            state.SpendCardSlashes(effects.SlashCost);
+    }
+
+    /// <summary>
+    /// ✅ <c>0x00af7d16..0x00af8398</c>: the target's cards. Xuanwumon on map 'u' prints its phase lines; on map 'w' a target
+    /// without card 0x281 ends the aid count; monster cards print their line and 0x259/0x260 hold the actor's gauge, 0x279
+    /// costs 2 Card Slashes and 0x281 gives back the ones spent (both when the actor is ours); normal cards are echoed and counted.
+    /// </summary>
+    private void TargetCards(BattleCombatant target, BattleActionEntry entry, BattleCombatant? actor)
+    {
+        bool actorIsOurs = actor?.Side == BattleTeamSide.Player;
+        if (IsXuanwumonHere(target))
+        {
+            if (target.Side == BattleTeamSide.Enemy)
+                XuanwumonLines(entry, attacking: false, actorIsOurs);
+            return;
+        }
+        if (state.MapId == MapLeviamon && entry.CardId0 != 0x281 && entry.CardId1 != 0x281 && entry.CardId2 != 0x281)
+            state.SlashesSinceAid = 0;
+        if (entry.CardId0 == 0 && entry.CardId1 == 0 && entry.CardId2 == 0)
+            return;
+        foreach (uint card in (ReadOnlySpan<uint>)[entry.CardId0, entry.CardId1, entry.CardId2])
+        {
+            if (card == 0 || cards?.IsMonster(card) != true)
+                continue;
+            switch (card)
+            {
+                case 0x259 or 0x260:
+                    actor?.HoldGauge();
+                    break;
+                case 0x279 when actorIsOurs:
+                    state.SpendCardSlashes(2);
+                    break;
+                case 0x281 when actorIsOurs:
+                    state.RefundCardSlashes(state.SlashesSinceAid);
+                    state.SlashesSinceAid = 0;
+                    break;
+            }
+        }
+        var normal = MonsterCards(target, entry, null);
+        if (normal.CardId0 != 0 || normal.CardId1 != 0 || normal.CardId2 != 0)
+        {
+            state.ConsumeCardSlashTurn(normal, session.UpdateCardSlotAmount);
+            EchoActivatedCards(target.Status.Name, normal);
+        }
+    }
+
+    /// <summary>
+    /// ✅ <c>0x00af59ad</c> (attacking: phase 1/2/3 × card 589/590 → <c>text[0xdbc..0xdc1]</c>) and <c>0x00af7d6b</c> (defending:
+    /// phase 3 589/590 → <c>0xdc0</c>/<c>0xdc1</c>; phase 2 0x24b → <c>0xdcd</c>, 0x24c → <c>0xdce</c>, 0x24f → <c>0x10d7</c> and, when the
+    /// actor is ours, 2 Card Slashes): the pairs of bytes 110..133, in magenta.
+    /// </summary>
+    private void XuanwumonLines(BattleActionEntry entry, bool attacking, bool actorIsOurs)
+    {
+        if (entry.BossPhases is not { } phases)
+            return;
+        foreach (var (card, phase) in phases)
+        {
+            int text = (attacking, phase, card) switch
+            {
+                (true, 1, 0x24d) => 0xdbc,
+                (true, 1, 0x24e) => 0xdbd,
+                (true, 2, 0x24d) => 0xdbe,
+                (true, 2, 0x24e) => 0xdbf,
+                (_, 3, 0x24d) => 0xdc0,
+                (_, 3, 0x24e) => 0xdc1,
+                (false, 2, 0x24b) => 0xdcd,
+                (false, 2, 0x24c) => 0xdce,
+                (false, 2, 0x24f) => TextXuanwumonFog,
+                _ => 0,
+            };
+            if (text == 0)
+                continue;
+            AddOfficialText(text, BossRed, BossGreen, BossBlue);
+            if (text == TextXuanwumonFog && actorIsOurs)
+                state.SpendCardSlashes(2);
+        }
+    }
+
     /// <summary>✅ <c>0x00af6066..0x00af6218</c>: echoes <c>text[0xdc5]</c> (<c>"'%s' used card %s ."</c>) in mint green <c>(0xa4, 0xe5, 0xc5)</c>.</summary>
     private void EchoActivatedCards(string digimonName, BattleActionEntry entry)
     {
@@ -548,7 +765,11 @@ public sealed class BattleHandlers(
             return;
         }
         string withFirst = string.Concat(fmt.AsSpan(0, first), arg1, fmt.AsSpan(first + 2));
-        int second = withFirst.IndexOf("%s", first + arg1.Length, StringComparison.Ordinal);
+        int afterFirst = first + arg1.Length;
+        int second = withFirst.IndexOf("%s", afterFirst, StringComparison.Ordinal);
+        int number = withFirst.IndexOf("%d", afterFirst, StringComparison.Ordinal);
+        if (number >= 0 && (second < 0 || number < second))
+            second = number;
         string formatted = second >= 0
             ? string.Concat(withFirst.AsSpan(0, second), arg2, withFirst.AsSpan(second + 2))
             : withFirst;

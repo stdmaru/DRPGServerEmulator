@@ -5,7 +5,11 @@ using System.Text;
 namespace DRPG.Client.Startup;
 
 /// <summary>One entry of <c>Card_Info_US.dat</c> (✅ v322 <c>0x007509d0</c>, <c>0x009b8ac0</c>, <c>0x009b8d30</c>).</summary>
-public sealed record CardEntry(uint Id, string Name, int IconIndex, string Description);
+/// <param name="IsMonster">
+/// ✅ Column 29 (<c>+0x90</c>) is 0: a monster card (bosses). In battle it prints its <c>M_Pattern_Message</c> line instead of
+/// "'%s' used card" and never costs the player a Card Slash (<c>0x00af5b44</c>, <c>0x00af8047</c>).
+/// </param>
+public sealed record CardEntry(uint Id, string Name, int IconIndex, string Description, bool IsMonster = false);
 
 /// <summary>
 /// Card metadata by id from <c>card_info</c> (<c>Card_Info_US.dat</c>) with optional <c>Language\Card_Info_US.bin</c>
@@ -25,6 +29,9 @@ public sealed class CardInfoTable
     /// <summary>Frame index in <c>Sprite\nc_001.spr</c> for <paramref name="cardId"/>, or -1 if unknown.</summary>
     public int IconIndex(uint cardId) => _entries.TryGetValue(cardId, out var entry) ? entry.IconIndex : -1;
 
+    /// <summary>✅ Column 29 is 0 (see <see cref="CardEntry.IsMonster"/>).</summary>
+    public bool IsMonster(uint cardId) => _entries.TryGetValue(cardId, out var entry) && entry.IsMonster;
+
     public static CardInfoTable From(IReadOnlyDictionary<string, IReadOnlyList<string[]>> tables)
     {
         if (!tables.TryGetValue("card_info", out var rows) || rows.Count == 0)
@@ -36,7 +43,8 @@ public sealed class CardInfoTable
                 continue;
             int iconIndex = int.TryParse(row[11], CultureInfo.InvariantCulture, out int idx) ? idx : -1;
             string description = row.Length > 25 && row[25].Length > 0 ? row[25] : row[4];
-            map[id] = new CardEntry(id, row[1], iconIndex, description);
+            bool monster = row.Length > 29 && row[29] == "0";
+            map[id] = new CardEntry(id, row[1], iconIndex, description, monster);
         }
         return new CardInfoTable(map.ToFrozenDictionary());
     }

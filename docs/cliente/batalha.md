@@ -109,6 +109,40 @@ Servidor (capturas, 3 evoluções escolhidas): a forma nova chega com HP e VP ch
 - Vitória: para a música, efeito 0x59 (`effect_winmark`) e som 0x0b; derrota: 0x5a (`effect_defeatmark`) e som 0x0c; centralizados em 800×600. A marca anda 1 quadro a cada 2 passos, segura o quadro 8 (vitória) ou 3 (derrota) por mais 0x28 avanços; a de vitória some a partir do quadro 12. Fuga: sem marca.
 - A batalha fecha quando o contador passa de 0x18d **e** a marca terminou (`+0x18395`). Volta: contador 100 → 0x71 com escuridão `min(8, (0x74 − (c + 1)) / 2)`.
 
+
+## ✅ Cards de monstro e casos especiais do `0x67`
+
+- **Card de monstro:** coluna 29 da `card_info` = 0 (`+0x90`); são 335 cards de chefe.
+  - No ator (`0x00af5b44`) e no alvo (`0x00af8047`), escreve a linha do `M_Pattern_Message` em magenta `(0xff, 0, 0xff)`.
+    - A busca é `0x00782470` por (espécie, mapa, card), e depois por (espécie, 0, card).
+    - Tabela: card | mapa | espécie | ? | texto, com o `Language\M_Pattern_Message_US.bin` (card | mapa | espécie | texto) por cima.
+  - Não ecoa "'%s' used card" e não custa Card Slash ao jogador. Antes, um card de chefe tirava 1 do nosso contador.
+- **Cards de monstro do ator** (`0x00af5d12..0x00af5e43`), aplicados a cada digimon do outro time (`0x00af76c0..0x00af7d10`):
+  - `0x1fe`, `0x212`, `0x283`: barra local acima de 1,5 × a do pacote cai para ela;
+  - `0x209`, `0x221`: perder HP segura a barra (`+0xac4`); sem isso, a espera conta para baixo (`+0xac6`) e termina em 0;
+  - `0x247`: as duas coisas acima;
+  - `0x2b1`: perder HP segura a barra por mais 100 pacotes;
+  - quando o alvo é nosso, custam Card Slash: `0x234` −3, `0x255` −1, `0x25e` −8, `0x2f3` −1;
+  - `0x254`, `0x298`, `0x2a0` guardam o próximo `0x67` (correntes de combo).
+- **Cards de monstro do alvo** (`0x00af818e..0x00af8353`):
+  - `0x259`/`0x260` seguram a barra do ator;
+  - `0x279` tira 2 Card Slash se o ator é nosso;
+  - `0x281` devolve os Card Slash gastos no mapa `'w'` (`+0x3e78`, que soma cada slash nosso nesse mapa e zera quando um alvo não tem o `0x281`).
+- **Barra segurada:** `0x0085dfd0` não enche, mas o relógio anda (`BattleCombatant.GaugeHeld`).
+- **Xuanwumon (`0xcc`) no mapa `'u'` (0x75), do lado inimigo:** os pares (card, fase) dos bytes 110..133 da entrada trocam os cards por textos em magenta.
+  - Atacando (`0x00af59ad`): fase 1/2/3 × 589/590 → `0xdbc..0xdc1`.
+  - Defendendo (`0x00af7d6b`):
+    - fase 3: 589/590 → `0xdc0`/`0xdc1`;
+    - fase 2: `0x24b` → `0xdcd`, `0x24c` → `0xdce`, `0x24f` → `0x10d7` (e −2 Card Slash se o ator é nosso).
+- **HP/VP/EVP do próprio ator** (`0x00af5713..0x00af592a`, vivo):
+  - HP menor: aplica na hora com popup HIT (e MISS se o byte 37 é 3);
+  - HP maior: `text[0xdb9]` com o ganho;
+    - com a característica adicionada 3002 e HP não cheio, usa o valor dos bytes 104..107;
+    - efeitos 0x77/0x78 e som 0x17;
+  - VP/EVP maiores: `0xdba`/`0xdbb`;
+  - tudo em amarelo.
+  - ❓ `+0x268 != 0` pula tudo isso (flag não identificada).
+
 ## ✅ Itens em batalha: não existem no v322
 
 - Não há ícone de item no `0x35`. Os seis lugares que mandam o `C2S 0x35` são: ataque (`0x00ae89b0`), captura (`0x00ae8e40`), invocação (`0x00ae9530`), fuga (`0x00ae9a00`), evolução (`0x00ae9ac0`) e o ícone 3 (`0x00ae97f0`, ver abaixo).
@@ -131,7 +165,12 @@ Servidor (capturas, 3 evoluções escolhidas): a forma nova chega com HP e VP ch
 - Correntes de combo de espécies especiais no passo 9 (`0x34`, `0x291`, 200, `0xe2`, `0x3f3`, `0xb2`, `0xb5`, `0x11e`, `0x321`).
 - Conjunto de sprites do popup pelo byte `+0x3735` do `0x67`; sobrescrita do tipo de golpe por `+0x2d08` (cards).
 - Limite de Card Slash (`0x00afb2a0` → `[DAT_011584f0]+0xe374`, cópia em `+0x2ce8`): modo `[DAT_0135a2fc]+0x6d5` → 20 ou 40 (flag `+4`); flag `+4` → 40; senão, sem item no registro de equipamento `+0x3714` → 20, efeito 0 com código `0x26c` → 33, senão o valor do efeito 0; soma os efeitos de código `0x31` dos registros `+0x3c9c`/`+0x3d08`/`+0x3d74` e do `+0x3c30`; buff `0x82` nível 1 → 10, buff `0x90` → −7 (`+0x4078`, 35 × 8 B). ❓ Falta saber qual slot do `0x02` vira `+0x3714` e quais pacotes trazem os buffs.
-- Casos especiais do `0x67` ainda não portados: padrões de chefes (Xuanwumon, Leviamon: textos `0xdbc..0xdc1`, itens `0x24d`/`0x24e` em 110..133), contador de combo `+0x2d0c` (skills 10 100 000.. / 0x99f610..), recuperação `0xdb9..0xdbb`.
+- ❓ Contador `+0x2d0c` (característica adicionada da entrada, offset 96; `0x00af8880..0x00af8974`). Num CRIT (resultado 4, ou atributo 4/0x0c/0x14):
+  - ids 10 100 000..10 109 999 dão +1 Card Slash (até o limite `+0x2ce8`);
+  - ids 10 090 000..10 099 999 tiram 1 por digimon nosso atingido (5 se o ator for a espécie `0x120` com `+0x92c == 6`);
+  - `% 10000 == 0xbbf` com resultado 2/3 tem outro ramo.
+  - Não portado: falta saber o que é `bVar57`, e o servidor não manda característica adicionada.
+- ❓ Leviamon: os textos `0xdc2`/`0xdc3` não aparecem como constante no `0x00af4f60` (devem vir do `M_Pattern_Message` ou de outra função).
 - Lado `+0x799` (PvP): só o lado 2 (PvE) é montado. Rota dos digimons ao correr (`0x0085dda0`): direção reta para o destino.
 
 ## ✅ Posições dos 10 slots e câmera (`0x00abc1f0`, `0x00afe310`)

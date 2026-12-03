@@ -374,6 +374,43 @@ public sealed class BattleCombatant
         ServerGauge = DefaultMaxGauge;
     }
 
+    /// <summary>✅ <c>+0xac4</c>: the local gauge does not fill (<c>0x0085dfd0</c> leaves its loop; the clock still moves).</summary>
+    public bool GaugeHeld { get; private set; }
+
+    /// <summary>✅ <c>+0xac6</c>: how many more <c>0x67</c> as a target keep <see cref="GaugeHeld"/> (monster card 0x2b1).</summary>
+    public int GaugeHoldCount { get; private set; }
+
+    /// <summary>✅ <c>0x00af81aa</c>: monster cards 0x259/0x260 on the target hold the actor's gauge.</summary>
+    public void HoldGauge() => GaugeHeld = true;
+
+    /// <summary>
+    /// ✅ <c>0x00af76c0..0x00af7759</c>, for every digimon of the other team in a <c>0x67</c>, from the actor's monster cards:
+    /// <list type="bullet">
+    /// <item><paramref name="capGauge"/> (0x1fe, 0x212, 0x247, 0x283): a local gauge above 1.5 × the packet's drops to it;</item>
+    /// <item><paramref name="holdOnHit"/> (0x209, 0x221, 0x247): losing HP holds the gauge; otherwise the hold counts down
+    /// (<c>+0xac6</c>) and ends at 0;</item>
+    /// <item><paramref name="holdCount"/> (0x2b1: 100): losing HP holds it for that many more.</item>
+    /// </list>
+    /// <paramref name="hpBefore"/> is <c>+0x8c0</c>, the HP before this packet's hit.
+    /// </summary>
+    public void ApplyMonsterCardHold(int packetGauge, int hpBefore, int packetHp, bool capGauge, bool holdOnHit, int holdCount)
+    {
+        bool lostHp = hpBefore - packetHp > 0;
+        if (capGauge && Gauge > packetGauge * 1.5)
+            Gauge = packetGauge;
+        if (holdOnHit && lostHp)
+            GaugeHeld = true;
+        else if (GaugeHoldCount == 0)
+            GaugeHeld = false;
+        else
+            GaugeHoldCount--;
+        if (holdCount > 0 && lostHp)
+        {
+            GaugeHeld = true;
+            GaugeHoldCount = holdCount;
+        }
+    }
+
     public void ResetGauge()
     {
         Gauge = 0;
@@ -909,8 +946,8 @@ public sealed class BattleCombatant
     /// ✅ <c>0x0085dfd0</c> (player digimon only, vtable <c>0x0100733c</c>): every 30 ms while standing and the bars run
     /// (after S2C <c>0x69</c>), the gauge grows by <see cref="LocalGaugeStepPer30Ms"/> while below the maximum, then holds it.
     /// Dead, it is 0. With <c>+0xd24</c> (<paramref name="barsRunThrough"/>, Haste) it fills while acting or moving and
-    /// ignores the lock. ❓ Map <c>'k'</c> with buff 0x84 (levels 0x15..0x18) divides the step by 4 and <c>+0xac4</c> stops
-    /// it (skills 0x259/0x260): not ported.
+    /// ignores the lock. <see cref="GaugeHeld"/> (<c>+0xac4</c>) stops it, the clock still moving. ❓ Map <c>'k'</c> with buff
+    /// 0x84 (levels 0x15..0x18) divides the step by 4: not ported.
     /// </summary>
     private void UpdateLocalGauge(ulong nowMs, bool barsUnlocked, bool barsRunThrough)
     {
@@ -937,7 +974,7 @@ public sealed class BattleCombatant
         }
         ulong ticks = nowMs >= _lastGaugeTickMs ? (nowMs - _lastGaugeTickMs) / GaugeStepIntervalMs : 0;
         int step = LocalGaugeStepPer30Ms(Status.Level, Status.Agi);
-        for (ulong i = 0; i < ticks; i++)
+        for (ulong i = 0; i < ticks && !GaugeHeld; i++)
             Gauge = Gauge < MaxGauge ? Gauge + step : MaxGauge;
         _lastGaugeTickMs = nowMs;
     }

@@ -267,7 +267,8 @@ public sealed class GameScene(GameContext game, Random random) : IScene
         _chatHandlers = new ChatHandlers(_chat, character.Name, state.TamerBubble);
         _battleActions = new BattleActions(session, _battle, _chat, game.Texts);
         _battleHandlers = new BattleHandlers(session, _battle, _battleActions, _chat, game.Texts, Data.Skills, Data.Cards,
-            Data.Characteristics);
+            Data.Characteristics, Data.PatternMessages);
+        _battle.MapId = area.MapId;
         _battleHud = new BattleHudWindow(game, _ui, _tooltips, _battle, _battleActions);
         // ✅ the minimap is open when the field first shows (the capture); ❓ who opens it is not read
         _miniMap = new MiniMapWindow(game, _ui, _tooltips, state, Data.Npcs, Data.MapPortals);
@@ -299,6 +300,7 @@ public sealed class GameScene(GameContext game, Random random) : IScene
         if (LoadArea(renderer, target.MapId) is not { } area)
             return;
         state.EnterArea(area, target.Cell);
+        _battle.MapId = area.MapId;
         _loading.MapLoaded();
     }
 

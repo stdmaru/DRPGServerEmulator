@@ -163,9 +163,10 @@ public sealed record BattleActionEntry(
     uint CardId0, uint CardId1, uint CardId2, uint CardRemaining0, uint CardRemaining1, uint CardRemaining2,
     ushort Actions, uint Ec0 = 0, uint Ec1 = 0, uint Ec2 = 0, uint Ec3 = 0,
     uint AttackAttribute0 = 0, uint AttackAttribute1 = 0, uint DefenseAttribute0 = 0, uint DefenseAttribute1 = 0,
-    uint AddedAttribute = 0)
+    uint AddedAttribute = 0, BossCardPhase[]? BossPhases = null, int AddedValue = 0)
 {
     public const int Length = 136;
+    public const int BossPhaseCount = 6;
     public const byte AttackMelee = 1, AttackRanged = 2;
     public const byte HitLanded = 1, HitMissed = 3;
 
@@ -193,9 +194,21 @@ public sealed record BattleActionEntry(
         uint d0 = r.ReadU32(), d1 = r.ReadU32();  // 72..79: ... and defending
         uint e0 = r.ReadU32(), e1 = r.ReadU32(), e2 = r.ReadU32(), e3 = r.ReadU32();  // 80..95: EC attributes
         uint added = r.ReadU32();               // 96: added characteristic (add_attribute_us; below 10 000 ×10 000)
-        r.Skip(34);                             // 100..133
+        r.Skip(4);                              // 100..103
+        int addedValue = r.ReadI32();           // 104: ✅ the HP the added characteristic 3002 recovers (0x00af57b8)
+        r.Skip(2);                              // 108..109
+        BossCardPhase[]? phases = null;         // 110..133: ✅ (card, phase) × 6 of the Xuanwumon texts (0x00af59ad, 0x00af7d6b)
+        for (int i = 0; i < BossPhaseCount; i++)
+        {
+            var phase = new BossCardPhase(r.ReadU16(), r.ReadI16());
+            if (phase.Card == 0 && phase.Phase == 0)
+                continue;
+            phases ??= new BossCardPhase[BossPhaseCount];
+            phases[i] = phase;
+        }
         ushort actions = r.ReadU16();           // 134
-        return new(serial, hp, vp, evp, gauge, attackType, hitResult, c0, c1, c2, r0, r1, r2, actions, e0, e1, e2, e3, a0, a1, d0, d1, added);
+        return new(serial, hp, vp, evp, gauge, attackType, hitResult, c0, c1, c2, r0, r1, r2, actions, e0, e1, e2, e3, a0, a1, d0, d1, added,
+            phases, addedValue);
     }
 
     public void Write(PacketWriter w)
@@ -224,10 +237,21 @@ public sealed record BattleActionEntry(
         w.WriteU32(Ec2);
         w.WriteU32(Ec3);
         w.WriteU32(AddedAttribute);
-        w.WriteZeros(34);
+        w.WriteZeros(4);
+        w.WriteI32(AddedValue);
+        w.WriteZeros(2);
+        for (int i = 0; i < BossPhaseCount; i++)
+        {
+            var phase = BossPhases is { } phases && i < phases.Length ? phases[i] : default;
+            w.WriteU16(phase.Card);
+            w.WriteI16(phase.Phase);
+        }
         w.WriteU16(Actions);
     }
 }
+
+/// <summary>✅ One pair of bytes 110..133 of a <c>0x67</c> entry: a boss card and its phase (1..3).</summary>
+public readonly record struct BossCardPhase(ushort Card, short Phase);
 
 /// <summary>
 /// ✅ <c>0x67</c> S2C (1372 B, v322; <c>0x00af4f60</c>): result of one battle action.

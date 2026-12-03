@@ -67,13 +67,15 @@ public sealed class BattlePacketTests
         var target = new BattleActionEntry(S2, 120, 40, 0, 210, 0, BattleActionEntry.HitLanded,
             0, 0, 0, 0, 0, 0, 1);
 
-        var packet = new BattleActionResultsS2CPacket([actor with { Ec1 = 0xa8 }], [target], BattleActionResultsS2CPacket.SidePlayer, 144,
+        var packet = new BattleActionResultsS2CPacket([actor with { Ec1 = 0xa8, BossPhases = [default, new BossCardPhase(0x24e, 2)] }], [target], BattleActionResultsS2CPacket.SidePlayer, 144,
             CardSlash0: 1, CardSlash2: 0x0c, DamageFont: 7);
         var parsed = RoundTrip(packet, 1372);
 
         Assert.Equal((byte)0x0c, parsed.CardSlashKind);
         Assert.Equal((byte)7, parsed.DamageFont);
         Assert.Equal([0u, 0xa8u, 0u, 0u], parsed.ActingTeam[0].EcAttributes);
+        Assert.Equal(new BossCardPhase(0x24e, 2), parsed.ActingTeam[0].BossPhases![1]);   // ✅ bytes 114..117
+        Assert.Null(parsed.OtherTeam[0].BossPhases);
 
         Assert.Equal(BattleActionResultsS2CPacket.SidePlayer, parsed.ActingSide);
         Assert.Equal(144, parsed.SkillId);

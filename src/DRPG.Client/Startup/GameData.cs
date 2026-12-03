@@ -46,6 +46,9 @@ public sealed class GameData(
     /// <summary>✅ Characteristic, added characteristic and exclusive characteristic names and banners (<c>0x00a05b70</c>, <c>0x00a26860</c>).</summary>
     public CharacteristicTable Characteristics { get; } = CharacteristicTable.From(tables, language);
 
+    /// <summary>✅ The battle lines of the monster cards (<c>m_pattern_message</c>, <c>0x00782470</c>).</summary>
+    public PatternMessageTable PatternMessages { get; } = PatternMessageTable.From(tables, language);
+
     /// <summary>✅ Card icons and names of <c>card_info</c> with <c>Language\Card_Info_US.bin</c> applied (<c>0x007506b0</c>, <c>0x009b8ac0</c>).</summary>
     public CardInfoTable Cards { get; } = language.TryGetValue(TableList.LanguageFile("Card_Info"), out var cardLang)
         ? CardInfoTable.From(tables).WithLanguage(cardLang)

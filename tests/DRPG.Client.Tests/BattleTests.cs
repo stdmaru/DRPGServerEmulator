@@ -704,6 +704,124 @@ public sealed class BattleTests
         return (state, handlers, chat);
     }
 
+    private static string[] CardRow(uint id, string name, bool monster)
+    {
+        var row = Enumerable.Repeat("0", 31).ToArray();
+        row[0] = id.ToString();
+        row[1] = name;
+        row[29] = monster ? "0" : "1";
+        return row;
+    }
+
+    /// <summary>Koromon (2) against Agumon (10), with monster cards 0x25e/0x2b1/0x259 and normal card 74, on <paramref name="mapId"/>.</summary>
+    private static (BattleState State, BattleHandlers Handlers, ChatLog Chat) StartWithMonsterCards(int mapId = 0x10,
+        ushort enemySpecies = 2)
+    {
+        var texts = new DRPG.Client.Text.TextAttach();
+        texts.AddTableRows([["3516", "Xuanwumon is furious and his body begins to glow red."], ["3525", "'%s' used card %s ."],
+            ["3513", "%s, HP recovered by %d."], ["3514", "%s, VP recovered by %d."]]);
+        var tables = new Dictionary<string, IReadOnlyList<string[]>>
+        {
+            ["card_info"] = [CardRow(74, "Plug-In", false), CardRow(0x25e, "Hunger", true), CardRow(0x2b1, "Freeze", true),
+                CardRow(0x259, "Sleeping Pill", true), CardRow(0x24d, "Wrath of Xuanwumon", true)],
+            ["m_pattern_message"] = [["606", "0", "2", "1", "Koromon devours the Card Slashes."]],
+        };
+        var chat = new ChatLog();
+        var state = NewState(new FakeAnimations(frames: 10, effectFrames: 4));
+        state.MapId = mapId;
+        var session = DummySession();
+        var handlers = new BattleHandlers(session, state, new BattleActions(session, state), chat, texts, null,
+            DRPG.Client.Startup.CardInfoTable.From(tables), null, DRPG.Client.Startup.PatternMessageTable.From(tables));
+        handlers.Handle(new BattleStartResPacket(BattleSer, 1, 2));
+        handlers.Handle(new BattleCreateS2CPacket([MakeDigimon(EnemySer, "Koromon", enemySpecies, 3, 1, 100, 100)],
+            [MakeDigimon(PlayerSer, "Agumon", 10, 12, 2, 300, 300)]));
+        state.AcknowledgeBattleMapLoaded();
+        state.AcknowledgeReadySent();
+        StepUntil(state, () => state.TeamA[0].IsStanding && state.TeamB[0].IsStanding);
+        return (state, handlers, chat);
+    }
+
+    [Fact]
+    public void Monster_card_prints_its_pattern_line_and_costs_our_card_slashes_instead_of_counting_one()
+    {
+        var (state, handlers, chat) = StartWithMonsterCards();
+        var actorEntry = new BattleActionEntry(EnemySer, 100, 0, 0, 0, BattleActionEntry.AttackMelee, 0, 0x25e, 0, 0, 1, 0, 0, 1);
+        var targetEntry = new BattleActionEntry(PlayerSer, 250, 100, 0, 0, 0, BattleActionEntry.HitLanded, 0, 0, 0, 0, 0, 0, 0);
+        handlers.Handle(new BattleActionResultsS2CPacket([actorEntry], [targetEntry], BattleActionResultsS2CPacket.SideEnemy, 0,
+            CardSlash0: 1));
+
+        // ✅ 0x00af5b44: M_Pattern_Message (species 2, map 0 fallback, card 606) in magenta, no "used card" echo
+        var line = Assert.Single(chat.Lines, l => l.Text == "Koromon devours the Card Slashes.");
+        Assert.Equal((0xff, 0x00, 0xff), (line.Red, line.Green, line.Blue));
+        Assert.DoesNotContain(chat.Lines, l => l.Text.Contains("used card"));
+        // ✅ 0x00af7be0: card 0x25e takes 8 Card Slashes from a target of ours; the monster card itself costs none
+        Assert.Equal(BattleState.DefaultCardSlashLimit - 8, state.RemainingCardSlashes);
+    }
+
+    [Fact]
+    public void Monster_card_0x2b1_holds_our_gauge_for_100_more_packets_after_a_hit()
+    {
+        var (state, handlers, _) = StartWithMonsterCards();
+        var me = state.TeamA[0];
+        var actorEntry = new BattleActionEntry(EnemySer, 100, 0, 0, 0, BattleActionEntry.AttackMelee, 0, 0x2b1, 0, 0, 1, 0, 0, 1);
+        var hit = new BattleActionEntry(PlayerSer, 250, 100, 0, 0, 0, BattleActionEntry.HitLanded, 0, 0, 0, 0, 0, 0, 0);
+        handlers.Handle(new BattleActionResultsS2CPacket([actorEntry], [hit], BattleActionResultsS2CPacket.SideEnemy, 0));
+        Assert.True(me.GaugeHeld);
+        Assert.Equal(100, me.GaugeHoldCount);
+
+        // ✅ 0x00af7713: every later 0x67 where it is a target counts the hold down
+        var plain = actorEntry with { CardId0 = 0, CardRemaining0 = 0 };
+        handlers.Handle(new BattleActionResultsS2CPacket([plain], [hit with { Hp = 250 }], BattleActionResultsS2CPacket.SideEnemy, 0));
+        Assert.True(me.GaugeHeld);
+        Assert.Equal(99, me.GaugeHoldCount);
+    }
+
+    [Fact]
+    public void Sleeping_pill_on_the_target_holds_the_attackers_gauge()
+    {
+        var (state, handlers, _) = StartWithMonsterCards();
+        var actorEntry = new BattleActionEntry(PlayerSer, 300, 100, 0, 0, BattleActionEntry.AttackMelee, 0, 0, 0, 0, 0, 0, 0, 1);
+        var targetEntry = new BattleActionEntry(EnemySer, 60, 0, 0, 0, 0, BattleActionEntry.HitLanded, 0x259, 0, 0, 1, 0, 0, 0);
+        handlers.Handle(new BattleActionResultsS2CPacket([actorEntry], [targetEntry], BattleActionResultsS2CPacket.SidePlayer, 0));
+        // ✅ 0x00af81aa: monster cards 0x259/0x260 of the target set the actor's +0xac4
+        Assert.True(state.TeamA[0].GaugeHeld);
+        Assert.Equal(BattleState.DefaultCardSlashLimit, state.RemainingCardSlashes);
+    }
+
+    [Fact]
+    public void Actor_recovering_hp_and_vp_prints_the_recovery_lines_and_losing_hp_shows_its_popup()
+    {
+        var (state, handlers, chat) = StartWithMonsterCards();
+        var me = state.TeamA[0];
+        var actorEntry = new BattleActionEntry(PlayerSer, 320, 110, 0, 0, BattleActionEntry.AttackMelee, 0, 0, 0, 0, 0, 0, 0, 1);
+        var targetEntry = new BattleActionEntry(EnemySer, 60, 0, 0, 0, 0, BattleActionEntry.HitLanded, 0, 0, 0, 0, 0, 0, 0);
+        handlers.Handle(new BattleActionResultsS2CPacket([actorEntry], [targetEntry], BattleActionResultsS2CPacket.SidePlayer, 0));
+        // ✅ 0x00af5786..0x00af58bd: HP 300 → 320 and VP 100 → 110, in yellow, effects 0x77/0x78
+        Assert.Equal(320, me.Status.Hp);
+        Assert.Contains(chat.Lines, l => l.Text == "Agumon, HP recovered by 20." && (l.Red, l.Green, l.Blue) == (0xff, 0xff, 0x00));
+        Assert.Contains(chat.Lines, l => l.Text == "Agumon, VP recovered by 10.");
+        Assert.Contains(state.Effects, e => e.Id == BattleEffectSprites.RecoveryA);
+
+        // ✅ 0x00af5731: losing HP sets it at once with a HIT popup
+        handlers.Handle(new BattleActionResultsS2CPacket([actorEntry with { Hp = 290 }], [targetEntry],
+            BattleActionResultsS2CPacket.SidePlayer, 0));
+        Assert.Equal(290, me.Status.Hp);
+        Assert.Equal(new DamagePopup(30, DamageKind.Hit, 0), me.Popup);
+    }
+
+    [Fact]
+    public void Xuanwumon_on_map_u_prints_its_phase_line_instead_of_its_cards()
+    {
+        var (_, handlers, chat) = StartWithMonsterCards(mapId: 0x75, enemySpecies: 0xcc);
+        var actorEntry = new BattleActionEntry(EnemySer, 100, 0, 0, 0, BattleActionEntry.AttackMelee, 0, 0x24d, 0, 0, 1, 0, 0, 1,
+            BossPhases: [new BossCardPhase(0x24d, 1)]);
+        var targetEntry = new BattleActionEntry(PlayerSer, 250, 100, 0, 0, 0, BattleActionEntry.HitLanded, 0, 0, 0, 0, 0, 0, 0);
+        handlers.Handle(new BattleActionResultsS2CPacket([actorEntry], [targetEntry], BattleActionResultsS2CPacket.SideEnemy, 0));
+        // ✅ 0x00af59ad: phase 1 × card 589 → text[0xdbc] in magenta
+        var line = Assert.Single(chat.Lines, l => l.Text.StartsWith("Xuanwumon is furious"));
+        Assert.Equal((0xff, 0x00, 0xff), (line.Red, line.Green, line.Blue));
+    }
+
     private static ChatLine[] Characteristic(ChatLog chat) => chat.Lines.Where(l => l.Text.Contains("characteristic")).ToArray();
 
     [Fact]

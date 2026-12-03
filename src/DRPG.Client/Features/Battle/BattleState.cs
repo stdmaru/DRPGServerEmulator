@@ -414,6 +414,7 @@ public sealed class BattleState(IBattleAnimations animations, DigimonSkillTable 
         CaptureMode = false;
         CapturesUsed = 0;
         RemainingCardSlashes = DefaultCardSlashLimit;
+        SlashesSinceAid = 0;
         Outcome = null;
         ResultMark = null;
         FinishCounter = 0;
@@ -700,6 +701,18 @@ public sealed class BattleState(IBattleAnimations animations, DigimonSkillTable 
         }
         return fired;
     }
+
+    /// <summary>✅ <c>[DAT_011584f8]+0x511c98</c>: the map the battle is on (the monster card texts and lines depend on it).</summary>
+    public int MapId { get; set; }
+
+    /// <summary>
+    /// ✅ <c>+0x3e78</c>: on map <c>'w'</c> (0x77) the Card Slashes the player spent since the last target without card 0x281;
+    /// that card gives them back (<c>0x00af627e</c>, <c>0x00af7fd7</c>, <c>0x00af8341</c>).
+    /// </summary>
+    public int SlashesSinceAid { get; set; }
+
+    /// <summary>✅ <c>[DAT_011584f0]+0xe374 −= n</c>: the monster cards that cost the player Card Slashes (no floor here).</summary>
+    public void SpendCardSlashes(int count) => RemainingCardSlashes -= count;
 
     /// <summary>✅ <c>0x00af4f60</c> line 1374: Greed (EC 0x34, 0x3b, 0x70) gives back the Card Slashes this action spent.</summary>
     public void RefundCardSlashes(int count) => RemainingCardSlashes += count;
