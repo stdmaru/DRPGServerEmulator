@@ -74,6 +74,13 @@ O cliente não trava a ação: ele manda o `0x35` e o servidor executa quando a 
 - **Modelo do servidor:** a barra enche em contínuo (`6·step` por 200 ms) desde o início e é amostrada a cada 200 ms. O 1º `0x6B` vem com valor parcial, como no original (ex.: 103 com step 19; 1 logo depois da retomada).
 - **Cards e EC no `0x67`** (`0x00af4f60`): todo `0x67` desliga `+0xd24`. Jumper ROM (`0x34`, se `+0xd24` ainda está desligado) deixa a barra do ator em `max/2`; Haste/Haste X/Ladder (`0x51`, `0x77`, `0x2711`, `0x2712`) ligam `+0xd24` e zeram a do ator. Na lista EC do ator (`+0x50`, 4 ids de `ec_attribute`/`ec_battle_attribute`): Quick (`0x11`) e Ulforce (`0x27`) põem 500 em `+0xac0`/`+0x8bc` dos outros digimons do time que age, se for o nosso; Ulforce e Fastest Speed (`0xa8`, o próprio ator) ligam `+0xd24`. O servidor espelha o Haste: zera a barra do ator e deixa as barras do jogador enchendo até a próxima ação, sem esperar o `ResumeDelay`.
 
+## ✅ Correntes de combo (`0x007f4080` passo 9, `BattleCombo`)
+
+- **Volta pulando:** Renamon (`0x34`, `0x291`) e Lord Knightmon (200), quando o estado anterior (`+0x148`) é a skill 1, vão direto ao slot (`0x0085e8e0`) e passam ao passo 10, sem correr.
+- **`0x67` guardado** (`0x00af4f60` linhas 337-352): se nada está guardado (`+0x3e7d`) e um buffer está armado, o pacote vai para ele e não é tocado. Buffer A (`+0x33b8` → `+0x33bc`): armado pelo EC 100 (Alpha inForce, mostrado como `0x14`). Buffer B (`+0x3918` → `+0x391c`): armado pelos cards de chefe `0x254` (Marionete), `0x298` (Piemon), `0x2a0` (Apocalymon), "ataca mais uma vez".
+- **Repetição no passo 9:** Alphamon Ouryuken (`0xe2`, `0x3f3`) toca o A e Pinochimon (`0xb2`), Piemon (`0xb5`) e Apocalymon (`0x11e`) tocam o B, em vez de voltar: limpa os alvos (`0x007f37a0`), liga `+0x3e7f` (o ator mantém a barra), chama o handler do `0x67` com o pacote guardado e desarma o buffer. No passo 9 seguinte, com `+0x3e7f` e o buffer desarmado, esvazia o buffer e volta correndo. O pacote guardado segura o contador de fim (`+0x3e7d`); quem morre no fim da skill o descarta (linhas 249-282). ❓ Sinduramon (`0x321`) mantém `+0x3e7d` sem repetição aqui.
+- **Servidor:** o Alpha inForce do Alphamon Ouryuken (texto do EC 20: 15 % no ataque, 30 % na skill) manda o EC 100 e um segundo `0x67` no mesmo alvo. ❓ O dono do EC é suposição (nome); não há chefes com os cards do buffer B no emulador.
+
 ## ✅ Fim de batalha (`0x00b4e550`)
 
 - `S2C 0x6D` (despacho, `0x00abecd1` → `0x00ab9df0`): 1 → vitória, 2 → derrota, 3 → fuga (texto `0xbb1`, branco); acima de 3, antes as linhas `0xbae`, `0xb2a`, `0xbb0` (fim anormal) e depois a fuga. 0 segue `+0xd20`: 3 (todo `0x67`) → vitória se todos os inimigos saíram, derrota se todos os nossos, senão fuga; 2 (nossa fuga, `0x00afaae0`) → derrota; 1 (fuga de inimigo) → fuga.
@@ -89,7 +96,6 @@ O cliente não trava a ação: ele manda o `0x35` e o servidor executa quando a 
 - Correntes de combo de espécies especiais no passo 9 (`0x34`, `0x291`, 200, `0xe2`, `0x3f3`, `0xb2`, `0xb5`, `0x11e`, `0x321`).
 - Conjunto de sprites do popup pelo byte `+0x3735` do `0x67`; sobrescrita do tipo de golpe por `+0x2d08` (cards).
 - Limite de Card Slash (`0x00afb2a0` → `[DAT_011584f0]+0xe374`, cópia em `+0x2ce8`): modo `[DAT_0135a2fc]+0x6d5` → 20 ou 40 (flag `+4`); flag `+4` → 40; senão, sem item no registro de equipamento `+0x3714` → 20, efeito 0 com código `0x26c` → 33, senão o valor do efeito 0; soma os efeitos de código `0x31` dos registros `+0x3c9c`/`+0x3d08`/`+0x3d74` e do `+0x3c30`; buff `0x82` nível 1 → 10, buff `0x90` → −7 (`+0x4078`, 35 × 8 B). ❓ Falta saber qual slot do `0x02` vira `+0x3714` e quais pacotes trazem os buffs.
-- `+0x3e7d`/`+0x33b8`/`+0x3918` (EC 100 Alpha inForce: o `0x67` seguinte é guardado e repetido no passo 9 das espécies `0xe2`, `0x3f3`, `0xb2`, `0xb5`, `0x11e`, `0x321`, com `+0x3e7f` mantendo a barra): fica com as correntes de combo dessas espécies.
 - Casos especiais do `0x67` ainda não portados: padrões de chefes (Xuanwumon, Leviamon: textos `0xdbc..0xdc1`, itens `0x24d`/`0x24e` em 110..133), contador de combo `+0x2d0c` (skills 10 100 000.. / 0x99f610..), recuperação `0xdb9..0xdbb`.
 - Lado `+0x799` (PvP): só o lado 2 (PvE) é montado. Rota dos digimons ao correr (`0x0085dda0`): direção reta para o destino.
 
