@@ -43,7 +43,7 @@ Dados: 67 batalhas v322 em `captures.db` (sessões 53, 54, 56 e 58; 362 golpes, 
 
 ## ✅ `0x67` (1372 bytes)
 - Posições 0..4 são o time de quem age e 5..9 o outro time, com 136 bytes por posição.
-- O fim do pacote tem três u32: lado (1 inimigo, 2 jogador), id da skill (0 = ataque básico) e 0.
+- O fim do pacote: u32 lado (1 inimigo, 2 jogador), u32 id da skill (0 = ataque básico), 3 bytes de Card Slash por slot (1 = ativou) e 1 byte da fonte de dano. Layout completo do lado do cliente em [cliente](../cliente/batalha.md#-layout-do-0x67).
 
 | Off | Tipo | Campo |
 |---|---|---|
@@ -51,8 +51,11 @@ Dados: 67 batalhas v322 em `captures.db` (sessões 53, 54, 56 e 58; 362 golpes, 
 | 16 | i32 ×3 | HP, VP, EVP depois do golpe |
 | 28 | i32 | barra de ação |
 | 36 | u8 | quem age: **1** ataque básico/skill corpo-a-corpo (`Type = 1`), **2** skill à distância (`Type = 2`, `DigimonRPG.bin @ 0x00AF552B`) |
-| 37 | u8 | alvo: **1 acertou, 3 errou** (dano 0); em skills multi-alvo, preenchido independentemente para cada alvo vivo atingido |
-| 64, 68, 80 | i32 | triggers de efeitos/passivas (`DigimonRPG.bin @ 0x00AF6350`) |
+| 37 | u8 | alvo: **1 acertou, 3 errou** (dano 0), 4 crítico, 5 combo; em skills multi-alvo, preenchido independentemente para cada alvo vivo atingido |
+| 64, 68 | u32 | Characteristics de ataque que ativaram (ator; `attribute_us`) |
+| 72, 76 | u32 | Characteristics de defesa que ativaram (alvo) |
+| 80..95 | u32 ×4 | Characteristics exclusivas (EC) que ativaram (✅ capturas: EC 300 em 12 de 12 usos da skill 1078) |
+| 96 | u32 | Characteristic adicionada (`add_attribute_us`, ids ×10 000) |
 | 134 | u16 | ações feitas na batalha |
 
 ## ✅ Dano do ataque básico
@@ -115,18 +118,25 @@ Dados: 67 batalhas v322 em `captures.db` (sessões 53, 54, 56 e 58; 362 golpes, 
 ## ✅ Card Slash (`0xA0` / `0xA1` / `0x67`, sessões 64+)
 - Os cards precisam estar equipados em um dos **6 Card Slots** do inventário (`0x02` offsets `784..1239`, movidos via `0x90`).
 - Em batalha, o jogador equipa até **3 cards** (`slot = 0, 1, 2`) via **`C2S 0xA0`** (98 B: `u32 slot` + `76 B CardRecord` + `18 zeros`) e desequipa via **`C2S 0xA1`** (98 B), ambos sem resposta S2C.
-- **Limite de 20 Card Slash por batalha:** cada turno com ao menos 1 card ativado decrementa o contador (`20 → 0`).
+- **Limite de 20 Card Slash por batalha:** ✅ cada card ativado gasta 1 (o cliente desconta por card, `0x00af4f60` linhas 1095-1164; ao chegar a 0 desequipa os 3 slots). Greed (EC `0x34`/`0x3b`/`0x70`) devolve os da ação.
 - **Momento de ativação (`card_info_us.dat` col. 23):**
   - `1` (**Ataque**): ativa no turno de ataque do jogador (`side = 2`), gravando `+40/+44/+48` (`CardId` dos slots `0..2`) e `+52/+56/+60` (quantidade restante após consumir 1) na entrada do **atacante** (`0x67`, `s0..s4`).
   - `2` (**Defesa**, `conn=446`): ativa quando o inimigo ataca (`side = 1`), gravando nos mesmos offsets `+40..63` na entrada do **defensor** (`0x67`, `s5..s9`), mesmo se o golpe inimigo errar.
 - **Sincronização:** o cliente toca a animação do Card Slash (+0,5–1,0 s) antes de enviar `C2S 0x69`, logo o servidor não precisa de delay artificial extra.
 - **Efeitos (`Resources/Card/CardEffects.xml`, tipos em `Game/Battle/Cards/CardEffectTypes.cs`, ver [dados](../emulador/dados.md#efeitos-pr-41-e3-e4)):** cobre os cards padrão de PvE/loja (`+X%` dano, recuperação de HP/VP/EVP individual e em grupo, AoE 100%, mudança de atributo, sacrifício, roubo de vida, `Slot Return`, `Haste`, `+X%` DEF, `−X%` dano recebido e reflexão `Reverse Sevens`).
 
+## Characteristics (`Game/Battle/Characteristics.cs`)
+- ✅ Cada espécie tem até 8 Characteristics nas colunas 13..20 do `digimon_us` (ids de `attribute_us`; o Huanglongmon tem 30 *Recovery*, como diz a `resonance_us`).
+- ✅ `attribute_us`: coluna 2 tipo (1 ataque, 2 defesa), 3 alcance (1 corpo a corpo, 2 distância, 0 todos), 4 alvos (1 único, 5 vários, 0 todos); o texto dá o efeito: dano +10/15/20/25 %, defesa +10/15/20 %, crítico, esquiva 100 %, combo (Double Attack), Recovery (15 % HP/VP), Aiming/Detailed (anulam as de defesa), Amplification (crítico/combo mais forte), Tenderness (crítico/combo recebido mais fraco).
+- No emulador, as de ataque sorteiam por ação e as de defesa por alvo, quando o golpe combina (alcance pela skill, vários alvos pela lista); no máximo 2 por lado vão no `0x67`.
+- ❓ A chance de ativação ("com certa probabilidade") e os multiplicadores de crítico/combo não estão nos dados: `GameOptions.CharacteristicChance` (10 %), `CriticalMultiplier` (1,5), `ComboMultiplier` (2), `AmplificationBonus` e `TendernessReduction` (25 %). As capturas têm 12 ativações de um único digimon (Madness 5×, Amplification 2×), sem CRIT.
+- ❓ Characteristics adicionadas a um digimon (NPC da Time Village, ressonância, itens, D-ark "+5 % de chance") e os EC não têm fonte de dados: o emulador não sorteia EC nem add_attribute.
+
 ## Golpe no emulador (`Game/Battle/Battle.cs`)
 `Battle.Attack` roda as etapas nesta ordem (a ordem dos sorteios no `Random` faz parte do comportamento):
 1. `ChooseSkill`: skill do slot se aprendida e o VP paga; senão ataque básico.
 2. `ResolveModifiers` → `AttackPlan`: cards de ataque e os efeitos que valem antes do golpe (custo de HP, cura, evolução), alvos (AoE pelo card ou pela skill), cards de defesa e bônus de dano do equipamento.
-3. `Strike` por alvo: fórmula, `CardBonusDamage` (dano por HP atual, Digimon Graveyard com `HalveEnemyHpProbability` ❓ 20 %), reflexão, `LeaveOneHp`, dano e `AfterHit` (roubo de vida, cura por acerto do equipamento).
+3. `Strike` por alvo: Characteristics (`ApplyCharacteristics`: as de defesa do alvo, esquiva, dano/defesa a mais, crítico/combo), fórmula, `CardBonusDamage` (dano por HP atual, Digimon Graveyard com `HalveEnemyHpProbability` ❓ 20 %), reflexão, `LeaveOneHp`, dano e `AfterHit` (roubo de vida, cura por acerto do equipamento).
 4. `GaugeAfterAttack`, `GrantKnockoutRewards` (`0x6E` antes do `0x67`) e o `0x67`; depois vitória, derrota ou animação.
 
 ## ❓ Em aberto

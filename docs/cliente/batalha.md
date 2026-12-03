@@ -50,9 +50,10 @@ Entradas de 136 B (0..4 time que age, 5..9 o outro), depois o trailer (`0x00af4f
 | 16 / 20 / 24 / 28 | HP, VP, EVP, barra |
 | 36 / 37 | tipo de ataque (≠ 0 = ator), resultado no alvo (1 HIT, 3 MISS, 4 CRIT, 5 especial) |
 | 40..51 / 52..63 | cards ativados por slot / quantidade restante |
-| 64, 68 | atributos de ataque que ativaram (`attribute_us`; 0 e 100 = nenhum) |
-| 72, 76 | atributos de defesa que ativaram |
-| 80..95 | atributos EC (`ec_attribute`/`ec_battle_attribute`) |
+| 64, 68 | Characteristics de ataque que ativaram (`attribute_us`; 0 e 100 = nenhuma) |
+| 72, 76 | Characteristics de defesa que ativaram |
+| 80..95 | Characteristics exclusivas, EC (`ec_attribute`/`ec_battle_attribute`) |
+| 96 | Characteristic adicionada (`add_attribute`, ids < 10 000 × 10 000) |
 | 134 | ações na batalha (u16) |
 | 1360 / 1364 | lado que age (1 inimigo, 2 jogador), skill |
 | 1368..1370 | Card Slash por slot (✅ 1 = card do slot ativou; capturas 56/58) |
@@ -60,7 +61,9 @@ Entradas de 136 B (0..4 time que age, 5..9 o outro), depois o trailer (`0x00af4f
 
 - **Card Slash** (linhas 380-470): o maior dos 3 bytes escolhe a animação. 1/2 → `6` (colour-key) + `5` (aditivo), e na Battle Zone (`0x00b39760`, linhas 7..12 da tabela de servidores) também `8..0xd` (❓ update/desenho próprios não extraídos, não tocados); `0x0b..0x14` → par de skin `0x0e + 2·(n − 0x0b)` e o seguinte (RK1..RK6, MK, US, UF, Emotional Runaway); 3..10 só o som. Ids `6..0x21` usam o init `0x00a1bdaa` (centro de 800×600, velocidade 1, liga `+0x2cfd`); pares desenham como o 6, ímpares como o 5. Antes o cliente disparava o slash só por haver card na entrada, e o servidor mandava os bytes zerados.
 - **Fonte de dano** (`DamageFonts`, `tools/re/extract_damage_fonts.py`): 48 conjuntos de `0x00a151b0` (número, texto, marca `_ef`); acima de `0x2f`, o 0. Conjunto 2 (`old`) sobe 2 px por passo na entrada e 10 px por passo na saída (alpha `0x32 − passo`); a partir do 5, um quadro por glifo (dígito; dígito + 10 em CRIT/especial; texto 0 HIT, 1 MISS, 2 CRIT, 3 especial) e a marca à esquerda dos dígitos em CRIT/especial. ❓ O servidor ainda manda 0 (item cosmético sem suporte); ❓ a troca do número por `+0xb14` não foi portada.
-- **Tipo do golpe por atributo** (`+0x2d08`, linhas 2598-2614): com dano e sem MISS, o último atributo de ataque do ator vira especial (Double Attack `0x1d`) ou CRIT (Stroke 4, Sniping `0xc`, Sharpshooter `0x14`). ❓ Texto `0xdb8` (cor `0x7c, 0xff, 0`), efeitos (`0x00ad05b0`) e balão dos atributos, atributos de defesa e efeitos/textos EC ficam para o sistema de atributos.
+- **Tipo do golpe por Characteristic** (`+0x2d08`, linhas 2598-2614): com dano e sem MISS, a última Characteristic de ataque do ator vira especial (Double Attack `0x1d`) ou CRIT (Stroke 4, Sniping `0xc`, Sharpshooter `0x14`).
+- **Characteristics** (`CharacteristicTable`, nomes com os `Language\*_US.bin`): add_attribute (offset 96) e as de ataque do ator imprimem `text[0xdb8]` ("%s's characteristic %s is activated.") em `(0x7c, 0xff, 0)`; as de defesa de um alvo atingido em `(0x7c, 0xfc, 0)`. Efeito por `0x00ad05b0` no digimon (`0x174..0x195`, `0x1b8`, `0x1e4`, `0x1e5`; velocidade 2, aditivo, `x = X − W/2 ± 5`, `y = Y − H/2 − 0x32/0x2d`, variações em `0x195`/`0x1e4`/`0x1e5`); os de ataque seguram os digimons (`+0x2cff`) até o último quadro. ❓ O nome pela tabela `0x13` (`0x0071c5d0`, balão dos monstros) não foi portado.
+- **EC** (linhas 1333-1430 e 2864-2900): texto `0xdb8` na cor do lado e o banner (`0x00ad0aa0` → `0x00a1b480`): `Effect\` + coluna 6 da `ec_attribute`, velocidade 1, colour-key, em `(0, 0x96)` da tela (`(0, 0)` para os ids de `BattleEffectSprites.BannerAtTop`, `0x00a24680`), escuridão 7, som `0x312`; segura digimons e o contador de fim (`+0x2d14`/`+0x2d15`) até acabar. Greed devolve os Card Slash da ação; Sloth zera a barra local do alvo quando o servidor manda 0; 100 aparece como `0x14` (Alpha inForce). ❓ No alvo, `0x34`/`0x3b` somam um valor não identificado; `0xc5` liga `+0x3f58` (uso desconhecido).
 
 ## ✅ Sincronia das barras (cliente × servidor)
 
@@ -86,7 +89,8 @@ O cliente não trava a ação: ele manda o `0x35` e o servidor executa quando a 
 - Correntes de combo de espécies especiais no passo 9 (`0x34`, `0x291`, 200, `0xe2`, `0x3f3`, `0xb2`, `0xb5`, `0x11e`, `0x321`).
 - Conjunto de sprites do popup pelo byte `+0x3735` do `0x67`; sobrescrita do tipo de golpe por `+0x2d08` (cards).
 - Limite de Card Slash (`0x00afb2a0` → `[DAT_011584f0]+0xe374`, cópia em `+0x2ce8`): modo `[DAT_0135a2fc]+0x6d5` → 20 ou 40 (flag `+4`); flag `+4` → 40; senão, sem item no registro de equipamento `+0x3714` → 20, efeito 0 com código `0x26c` → 33, senão o valor do efeito 0; soma os efeitos de código `0x31` dos registros `+0x3c9c`/`+0x3d08`/`+0x3d74` e do `+0x3c30`; buff `0x82` nível 1 → 10, buff `0x90` → −7 (`+0x4078`, 35 × 8 B). ❓ Falta saber qual slot do `0x02` vira `+0x3714` e quais pacotes trazem os buffs.
-- Flags `+0x2d14`/`+0x2d15` (efeito EC do ator/alvo) e `+0x3e7d` (EC 100 Alpha inForce: o `0x67` é guardado e repetido como 2º golpe) seguram o contador de fim; vêm com o sistema EC.
+- `+0x3e7d`/`+0x33b8`/`+0x3918` (EC 100 Alpha inForce: o `0x67` seguinte é guardado e repetido no passo 9 das espécies `0xe2`, `0x3f3`, `0xb2`, `0xb5`, `0x11e`, `0x321`, com `+0x3e7f` mantendo a barra): fica com as correntes de combo dessas espécies.
+- Casos especiais do `0x67` ainda não portados: padrões de chefes (Xuanwumon, Leviamon: textos `0xdbc..0xdc1`, itens `0x24d`/`0x24e` em 110..133), contador de combo `+0x2d0c` (skills 10 100 000.. / 0x99f610..), recuperação `0xdb9..0xdbb`.
 - Lado `+0x799` (PvP): só o lado 2 (PvE) é montado. Rota dos digimons ao correr (`0x0085dda0`): direção reta para o destino.
 
 ## ✅ Posições dos 10 slots e câmera (`0x00abc1f0`, `0x00afe310`)
