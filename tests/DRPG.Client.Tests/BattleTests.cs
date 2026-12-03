@@ -552,6 +552,39 @@ public sealed class BattleTests
     }
 
     [Fact]
+    public void Bits_wait_on_the_digimon_until_it_stands_with_no_action_step()
+    {
+        var player = MakeDigimon(PlayerSer, "Agumon", 10, 12, 2, 300, 300);
+        var enemy = MakeDigimon(EnemySer, "Koromon", 2, 3, 1, 100, 100);
+        var (state, handlers) = StartPve(player, enemy, new FakeAnimations(frames: 10));
+        var actor = state.TeamA[0];
+
+        // ✅ the attacker gets it mid-action: shown when it is back in its slot (step 0)
+        var actorEntry = new BattleActionEntry(PlayerSer, 300, 100, 0, 0, BattleActionEntry.AttackMelee, 0, 0, 0, 0, 0, 0, 0, 1);
+        var targetEntry = new BattleActionEntry(EnemySer, 60, 0, 0, 0, 0, BattleActionEntry.HitLanded, 0, 0, 0, 0, 0, 0, 0);
+        handlers.Handle(new BattleActionResultsS2CPacket([actorEntry], [targetEntry], BattleActionResultsS2CPacket.SidePlayer, 0));
+        state.Step(0);
+        handlers.Handle(new BattleRewardBitExpS2CPacket(PlayerSer, 10, 7.4));
+        Assert.NotEqual(BattleCombatant.StepRewarded, actor.ActionStep);
+        state.Step(0);
+        Assert.False(state.TryDequeueBitsShown(out _));
+        StepUntil(state, () => actor.ActionStep == BattleCombatant.StepNone && actor.IsStanding, 2000);
+        state.Step(0);
+        Assert.True(state.TryDequeueBitsShown(out double shown));
+        Assert.Equal(7.4, shown);
+        Assert.Equal(7.4, state.TotalBitsGained);
+
+        // ✅ standing with no step: step 0x0d, shown only after the end counter clears it at 0xf0
+        handlers.Handle(new BattleRewardBitExpS2CPacket(PlayerSer, 10, 3));
+        Assert.Equal(BattleCombatant.StepRewarded, actor.ActionStep);
+        handlers.Handle(new BattleEndS2CPacket(BattleEndResult.Victory));
+        StepUntil(state, () => state.FinishCounter >= BattleState.RewardStepClearAt);
+        state.Step(0);
+        Assert.True(state.TryDequeueBitsShown(out shown));
+        Assert.Equal(3, shown);
+    }
+
+    [Fact]
     public void Damage_popup_is_one_per_digimon_and_lasts_0x30_steps()
     {
         var c = new BattleCombatant(MakeDigimon(PlayerSer, "Agumon", 10, 12, 2, 300, 300), BattleTeamSide.Player, 0, false, new FakeAnimations());
@@ -653,10 +686,16 @@ public sealed class BattleTests
         handlers.Handle(new BattleRewardBitExpS2CPacket(PlayerSer, 120, 45.0));
         handlers.Handle(new BattleLevelUpS2CPacket(teamA[0] with { Level = 6 }));
 
+        // ✅ 0x00afde90: the BITs wait on the digimon (step 0x0d) until the end counter clears it at 0xf0
+        handlers.ShowRewards();
+        Assert.Equal(2, chat.Lines.Count);
+        handlers.Handle(new BattleEndS2CPacket(BattleEndResult.Victory));
+        StepUntil(state, () => state.FinishCounter > BattleState.RewardStepClearAt);
+        handlers.ShowRewards();
         Assert.Equal(3, chat.Lines.Count);
         Assert.Equal("Start Battle", chat.Lines[0].Text);
-        Assert.Equal("45 BITs gained.", chat.Lines[1].Text);
-        Assert.Equal("Agumon Level Up", chat.Lines[2].Text);
+        Assert.Equal("Agumon Level Up", chat.Lines[1].Text);
+        Assert.Equal("45 BITs gained.", chat.Lines[2].Text);
     }
 
     [Fact]

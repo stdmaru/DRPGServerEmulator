@@ -326,13 +326,19 @@ public sealed class BattleHandlers(
         }
     }
 
-    private void OnReward(BattleRewardBitExpS2CPacket packet)
+    private void OnReward(BattleRewardBitExpS2CPacket packet) => state.RecordReward(packet.Digimon, packet.Exp, packet.Bits);
+
+    /// <summary>
+    /// ✅ <c>0x00afde90</c> lines 57-60: the BITs a digimon shows once it stands with no action step: text 0xafa
+    /// (<c>"%.f BITs gained."</c>) in gray (0xa0, 0xa0, 0xa0) and BIT_Ringing (0x0d). ❓ The original prints only with
+    /// <c>[DAT_01158508]+0x1a8 == 1</c> (an option not identified yet); here always.
+    /// </summary>
+    public void ShowRewards()
     {
-        state.RecordReward(packet.Exp, packet.Bits);
-        if (packet.Bits > 0)
+        while (state.TryDequeueBitsShown(out double bits))
         {
-            // ✅ 0x00afde90 lines 57-60: text 0xafa formatted with bits in gray (0xa0, 0xa0, 0xa0) + BIT_Ringing (0x0d)
-            AddOfficialFormatted(TextBitsGained, ((long)packet.Bits).ToString(), 0xa0, 0xa0, 0xa0);
+            AddOfficialFormatted(TextBitsGained, Math.Round(bits).ToString(System.Globalization.CultureInfo.InvariantCulture),
+                0xa0, 0xa0, 0xa0);
             state.PlaySound(SoundBitRinging);
         }
     }

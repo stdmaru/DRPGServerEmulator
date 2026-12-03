@@ -361,6 +361,7 @@ public sealed class GameScene(GameContext game, Random random) : IScene
         {
             RunBattleInput(layout);
             RunLogic(nowMs, layout.WorldViewport);
+            _battleHandlers?.ShowRewards();
             if (_battle.ConsumeStopBattleMusic())
                 game.Sounds.StopMusic();
             while (_battle.TryDequeueSound(out int sfx))

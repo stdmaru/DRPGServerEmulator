@@ -188,6 +188,9 @@ public sealed class BattleState(IBattleAnimations animations, DigimonSkillTable 
     /// <summary>✅ <c>0x00b4e550</c>: past this step (and once the mark ended) the battle closes.</summary>
     public const int FinishExitAfter = 0x18d;
 
+    /// <summary>✅ <c>0x00b4e550</c>: at this end counter value the reward step (0x0d) of every digimon goes back to 0.</summary>
+    public const int RewardStepClearAt = 0xf0;
+
     /// <summary>✅ <c>0x00b4e550</c>: the return fade runs the counter 100 → 0x71.</summary>
     public const int ReturnFadeStart = 100, ReturnFadeEnd = 0x71;
 
@@ -327,6 +330,7 @@ public sealed class BattleState(IBattleAnimations animations, DigimonSkillTable 
         _effects.Clear();
         _endStatuses.Clear();
         _pendingChat.Clear();
+        _bitsShown.Clear();
         _pendingSounds.Clear();
         _pendingCapture = null;
         _captureBeam = null;
@@ -493,11 +497,16 @@ public sealed class BattleState(IBattleAnimations animations, DigimonSkillTable 
         PlaySound(0x12);
     }
 
-    public void RecordReward(long exp, double bits)
+    /// <summary>✅ S2C <c>0x6E</c>: the reward waits on the digimon until <c>0x00afde90</c> shows it.</summary>
+    public void RecordReward(Serial digimon, long exp, double bits)
     {
         TotalExpGained += exp;
-        TotalBitsGained += bits;
+        Find(digimon)?.AddReward(exp, bits);
     }
+
+    /// <summary>✅ <c>0x00afde90</c> lines 53-64: BITs a standing digimon shows now (text 0xafa and sound 0x0d), in step order.</summary>
+    public bool TryDequeueBitsShown(out double bits) => _bitsShown.TryDequeue(out bits);
+    private readonly Queue<double> _bitsShown = new();
 
     /// <summary>✅ <c>0x0085d3c0</c>: effect 0x22 on the digimon.</summary>
     public void RecordLevelUp(DigimonStatus status)
@@ -678,6 +687,11 @@ public sealed class BattleState(IBattleAnimations animations, DigimonSkillTable 
         {
             var c = team[i];
             c.Tick(this, nowMs, BarsUnlocked, BarsRunThrough);
+            if (c.TakeBitsToShow(out double bits))
+            {
+                TotalBitsGained += bits;     // ✅ [DAT_011584f0]+0x12f0
+                _bitsShown.Enqueue(bits);
+            }
             if (c.Removed)
             {
                 if (HoveredCombatant == c.Serial)
@@ -740,6 +754,13 @@ public sealed class BattleState(IBattleAnimations animations, DigimonSkillTable 
             return;
         if (!IsCardSlashPlaying)
             FinishCounter++;
+        if (FinishCounter == RewardStepClearAt)
+        {
+            foreach (var c in _teamA)
+                c.ClearRewardedStep();
+            foreach (var c in _teamB)
+                c.ClearRewardedStep();
+        }
         if (FinishCounter >= MarkStep() && ResultMark is null && Outcome is { } outcome)
         {
             if (outcome == BattleOutcome.Fled)

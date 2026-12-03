@@ -88,7 +88,43 @@ public sealed class BattleCombatant
 
     /// <summary>✅ Action steps (<c>+0x208</c>) used by <c>0x007f4080</c>.</summary>
     public const byte StepNone = 0, StepAttack = 1, StepSkill1 = 2, StepSkill2 = 3, StepDodge = 4, StepDodgeBack = 5,
-        StepImpact = 8, StepReturn = 9, StepReturned = 10, StepRemove = 12;
+        StepImpact = 8, StepReturn = 9, StepReturned = 10, StepRemove = 12, StepRewarded = 0x0d;
+
+    /// <summary>✅ <c>+0x258</c>: EXP of S2C <c>0x6E</c> not shown yet.</summary>
+    public long PendingExp { get; private set; }
+
+    /// <summary>✅ <c>+0x260</c>: BITs of S2C <c>0x6E</c> not shown yet (<c>0x00afde90</c> prints them when it stands with no step).</summary>
+    public double PendingBits { get; private set; }
+
+    /// <summary>
+    /// ✅ S2C <c>0x6E</c> (dispatcher, <c>0x00abe8f0</c>): a positive EXP goes to <c>+0x258</c>, the BITs to <c>+0x260</c>, and a
+    /// digimon with no action step gets step 0x0d (the end counter clears it at 0xf0).
+    /// </summary>
+    public void AddReward(long exp, double bits)
+    {
+        if (exp > 0)
+            PendingExp += exp;
+        PendingBits += bits;
+        if (ActionStep == StepNone)
+            ActionStep = StepRewarded;
+    }
+
+    /// <summary>✅ <c>0x00afde90</c>: standing, with no action step and BITs above 0, they are shown once and cleared.</summary>
+    internal bool TakeBitsToShow(out double bits)
+    {
+        bits = PendingBits;
+        if (!IsStanding || ActionStep != StepNone || bits <= 0)
+            return false;
+        PendingBits = 0;
+        return true;
+    }
+
+    /// <summary>✅ <c>0x00b4e550</c>: at end counter 0xf0, step 0x0d goes back to 0.</summary>
+    internal void ClearRewardedStep()
+    {
+        if (ActionStep == StepRewarded)
+            ActionStep = StepNone;
+    }
 
     /// <summary>✅ <c>+0xad0</c> when no hit is being handed out (<c>0x007e77e0</c>).</summary>
     private const int NoDispatch = 6;
