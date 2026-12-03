@@ -63,12 +63,9 @@ public sealed class BattleView(IFieldSprites sprites, UiSprites ui, EntityPlates
     private readonly EffectFrames _defeatMark = new(sprites, DefeatMarkSprite);
     private readonly EntityDrawer _drawer = new(options, mapId: 0);
     private readonly List<DrawItem> _queue = [];
-    private readonly Dictionary<Serial, (ushort SpeciesId, CombatantAnimator Animator)> _animators = [];
+    private readonly Dictionary<Serial, (ushort SpeciesId, SpriteAnimator View)> _views = [];
     private int _reserveTick;
     private int _activeRingTick;
-
-    /// <summary>True when at least one combatant has a loaded <c>.ani</c> animator driving frame completion.</summary>
-    public bool HasLoadedAnimators => _animators.Count > 0;
 
     /// <summary>
     /// Computes the battle map camera top-left scroll in world pixels using <see cref="FieldMap.Camera(int, int, Viewport)"/>
@@ -119,19 +116,15 @@ public sealed class BattleView(IFieldSprites sprites, UiSprites ui, EntityPlates
         }
     }
 
-    /// <summary>Advances combatant <c>.ani</c> animators by one 30 Hz step (✅ <c>0x007f4080</c>), paused during Card Slash (<c>0x00afdba0</c>).</summary>
-    public void Step(BattleState state)
+    /// <summary>Advances the HUD-side counters (reserved icon, turn ring) by one 30 Hz step.</summary>
+    public void Step()
     {
         _reserveTick = (_reserveTick + 1) % 10;
         _activeRingTick++;
-        if (state.IsCardSlashPlaying)
-            return;
-        StepList(state, state.TeamA);
-        StepList(state, state.TeamB);
     }
 
-    /// <summary>Clears cached combatant animators when leaving battle.</summary>
-    public void Clear() => _animators.Clear();
+    /// <summary>Forgets the digimon sprites when leaving battle.</summary>
+    public void Clear() => _views.Clear();
 
     /// <summary>Draws the battlefield ground, active turn ring, objects, y-sorted combatants, and world-space battle effects.</summary>
     public void DrawWorld(IRenderer renderer, FieldMap map, int mapId, BattleState state, SpriteOptions spriteOptions)
@@ -143,7 +136,7 @@ public sealed class BattleView(IFieldSprites sprites, UiSprites ui, EntityPlates
 
         // ✅ 0x00a0d340 lines 148-175 (0x00a0ee50..0x00a0ef29): effect_turn.spr under active player digimon
         //    (frame 0 while ServerGauge +0x8bc < MaxGauge +0x8e8; animated every 2 steps when full, additive mode 1)
-        if (state.ActiveDigimon is { IsAlive: true, AnimState: CombatantAnimState.Idle } active
+        if (state.ActiveDigimon is { IsAlive: true, IsStanding: true } active
             && _activeRing.Frames is { Count: > 0 } ringFrames)
         {
             int frameIdx = active.ServerGauge >= active.MaxGauge ? (_activeRingTick / 2) % ringFrames.Count : 0;
@@ -177,7 +170,7 @@ public sealed class BattleView(IFieldSprites sprites, UiSprites ui, EntityPlates
         for (int i = 0; i < state.TeamA.Count; i++)
         {
             var c = state.TeamA[i];
-            if (c.HasFled || !c.IsAlive || c.AnimState != CombatantAnimState.Idle)
+            if (c.HasFled || !c.IsAlive || !c.IsStanding)
                 continue;
             plates.DrawBattleBars(renderer, c.WorldX - cameraX, c.WorldY - cameraY,
                 c.Status.Hp, c.Status.MaxHp, c.Status.Vp, c.Status.MaxVp, c.Gauge, c.MaxGauge,
@@ -189,7 +182,7 @@ public sealed class BattleView(IFieldSprites sprites, UiSprites ui, EntityPlates
         {
             int sx = hovered.WorldX - cameraX;
             int sy = hovered.WorldY - cameraY;
-            if (hovered.Side == BattleTeamSide.Enemy && hovered.AnimState == CombatantAnimState.Idle && hovered.IsAlive)
+            if (hovered.Side == BattleTeamSide.Enemy && hovered.IsStanding && hovered.IsAlive)
             {
                 plates.DrawBattleBars(renderer, sx, sy,
                     hovered.Status.Hp, hovered.Status.MaxHp, 0, 0, hovered.ServerGauge, hovered.MaxGauge,
@@ -205,64 +198,30 @@ public sealed class BattleView(IFieldSprites sprites, UiSprites ui, EntityPlates
         DrawDamagePopups(renderer, state, cameraX, cameraY);
     }
 
-    /// <summary>✅ <c>0x00a1b670</c> / <c>0x00a45230</c> (<c>0x00a47e80</c>): draws active world-space battle effects inside <c>BeginWorld</c>.</summary>
+    /// <summary>✅ <c>0x00a1b670</c> / <c>0x00a45230</c> (<c>0x00a47e80</c>): draws the world effects inside <c>BeginWorld</c>.</summary>
     private void DrawWorldEffects(IRenderer renderer, BattleState state, int cameraX, int cameraY)
     {
-        if (state.Effects.Count == 0)
-            return;
         for (int i = 0; i < state.Effects.Count; i++)
         {
             var eff = state.Effects[i];
             if (eff.Finished || eff.Space == BattleEffectSpace.ScreenCenter)
                 continue;
             var frames = ui.Load(eff.SpritePath);
-            if (frames.Length == 0)
-            {
-                eff.MarkFinished();
+            if (eff.FrameIndex >= frames.Length)
                 continue;
-            }
-
-            // Directional skill sprites (✅ 0x00a1b7a0 + 0x00a4d8f2):
-            //   dir == 3 (NW, Player) sets endFrame (+0x24) = half -> plays 0..half-1
-            //   dir == 7 (SE, Enemy)  sets curFrame (+0x20) = half -> plays half..N-1
-            int startFrame = 0;
-            int frameCount = frames.Length;
-            if (eff.Space is BattleEffectSpace.DirectionalSkillSE or BattleEffectSpace.DirectionalSkillNW && frames.Length >= 2)
-            {
-                int half = frames.Length / 2;
-                startFrame = eff.Space == BattleEffectSpace.DirectionalSkillSE ? half : 0;
-                frameCount = half;
-            }
-            if (eff.FrameIndex >= frameCount)
-            {
-                eff.MarkFinished();
-                continue;
-            }
-
-            var frame = frames[startFrame + eff.FrameIndex];
+            var frame = frames[eff.FrameIndex];
             int dx, dy;
-            switch (eff.Space)
+            if (eff.Space == BattleEffectSpace.WorldOffset)
             {
-                case BattleEffectSpace.WorldOffset:
-                    dx = eff.WorldX - cameraX + eff.OffsetX;
-                    dy = eff.WorldY - cameraY + eff.OffsetY;
-                    break;
-                case BattleEffectSpace.DirectionalSkillSE:
-                    // ✅ 0x00a4d7df: dir == 7 (SE) -> (x - 200, y - 200)
-                    dx = eff.WorldX - cameraX - 0xc8;
-                    dy = eff.WorldY - cameraY - 0xc8;
-                    break;
-                case BattleEffectSpace.DirectionalSkillNW:
-                    // ✅ 0x00a4d82d: dir == 3 (NW) -> (x - (w - 200), y - (h - 200))
-                    dx = eff.WorldX - cameraX - (frame.Width - 0xc8);
-                    dy = eff.WorldY - cameraY - (frame.Height - 0xc8);
-                    break;
-                default:
-                    dx = eff.WorldX - cameraX - frame.Width / 2;
-                    dy = eff.WorldY - cameraY - frame.Height / 2;
-                    break;
+                dx = eff.WorldX - cameraX + eff.OffsetX;
+                dy = eff.WorldY - cameraY + eff.OffsetY;
             }
-            DrawEffectFrame(renderer, frame, dx, dy, eff.Blend, eff.Alpha);
+            else
+            {
+                dx = eff.WorldX - cameraX - frame.Width / 2;
+                dy = eff.WorldY - cameraY - frame.Height / 2;
+            }
+            DrawEffectFrame(renderer, frame, dx, dy, eff.Blend);
         }
     }
 
@@ -278,11 +237,8 @@ public sealed class BattleView(IFieldSprites sprites, UiSprites ui, EntityPlates
             if (eff.Finished || eff.Space != BattleEffectSpace.ScreenCenter)
                 continue;
             var frames = ui.Load(eff.SpritePath);
-            if (frames.Length == 0 || eff.FrameIndex >= frames.Length)
-            {
-                eff.MarkFinished();
+            if (eff.FrameIndex >= frames.Length)
                 continue;
-            }
             if (!began)
             {
                 renderer.BeginUi(UiGroup.Center);
@@ -291,78 +247,40 @@ public sealed class BattleView(IFieldSprites sprites, UiSprites ui, EntityPlates
             var frame = frames[eff.FrameIndex];
             int sx = OriginalScreen.Width / 2 - frame.Width / 2;
             int sy = OriginalScreen.Height / 2 - frame.Height / 2;
-            DrawEffectFrame(renderer, frame, sx, sy, eff.Blend, eff.Alpha);
+            DrawEffectFrame(renderer, frame, sx, sy, eff.Blend);
         }
         if (began)
             renderer.BeginUi();
     }
 
-    private void DrawEffectFrame(IRenderer renderer, ITexture frame, int x, int y, BattleEffectBlend blend, int alpha)
+    private static void DrawEffectFrame(IRenderer renderer, ITexture frame, int x, int y, BattleEffectBlend blend)
     {
-        switch (blend)
-        {
-            case BattleEffectBlend.Additive:
-                renderer.DrawAdditive(frame, x, y);
-                break;
-            case BattleEffectBlend.Alpha when alpha < IRenderer.OpaqueAlpha:
-                options.DrawBlended(renderer, frame, x, y, alpha);
-                break;
-            default:
-                renderer.Draw(frame, x, y);
-                break;
-        }
+        if (blend == BattleEffectBlend.Additive)
+            renderer.DrawAdditive(frame, x, y);
+        else
+            renderer.Draw(frame, x, y);
     }
 
     /// <summary>
-    /// Draws the official Victory (<c>Effect\effect_winmark.spr</c>) or Defeat (<c>Effect\effect_defeatmark.spr</c>)
-    /// effect sprite centered in 800×600 (✅ <c>0x00b4e550</c> step >= 280, <c>0x00a1bc37</c> speed = 1 → 2 steps/frame).
-    /// WinMark (<c>0x00a4ff38</c>) holds frame 8 for 40 cycles (<c>0x28</c>) and fades out after frame 12 (<c>0x1c − (frame − 12) · 2</c>);
-    /// DefeatMark (<c>0x00a5002b</c>) holds frame 3 for 40 cycles (<c>0x28</c>) and stays opaque (<c>0x20</c>) through its final frame.
-    /// There is no text summary box in the original client.
+    /// Draws the screen effects (Card Slash) and the victory / defeat mark (<see cref="BattleResultMark"/>, effects 0x59 / 0x5a)
+    /// centred in 800×600 (✅ <c>0x00a1bc4b</c>: <c>400 − w/2, 300 − h/2</c>).
     /// </summary>
     public void DrawResultEffect(IRenderer renderer, BattleState state)
     {
         DrawScreenEffects(renderer, state);
-
-        if (state.Phase != BattlePhase.Finishing || !state.ResultBannerShown || state.Result is not { } result)
+        if (state.ResultMark is not { Finished: false } mark || mark.Outcome == BattleOutcome.Fled)
             return;
-
-        var effect = result == BattleEndResult.Victory ? _winMark
-            : result == BattleEndResult.Defeat ? _defeatMark
-            : null;
-        if (effect?.Frames is not { Count: > 0 } frames)
+        var effect = mark.Outcome == BattleOutcome.Victory ? _winMark : _defeatMark;
+        if (effect.Frames is not { Count: > 0 } frames || mark.Frame >= frames.Count)
             return;
-
-        // ✅ 0x00a1bc37: speed = 1 (tick 0 -> 1 -> advance => 2 steps per frame/hold-cycle)
-        const int stepsPerAdvance = 2, holdCycles = 0x28;
-        int holdFrame = result == BattleEndResult.Victory ? 8 : 3;
-        int holdSteps = holdCycles * stepsPerAdvance;
-        int step = state.ResultEffectStep;
-        int preHoldSteps = holdFrame * stepsPerAdvance;
-        int frameIndex;
-        if (step < preHoldSteps)
-            frameIndex = step / stepsPerAdvance;
-        else if (step < preHoldSteps + holdSteps)
-            frameIndex = holdFrame;
-        else
-            frameIndex = holdFrame + 1 + (step - preHoldSteps - holdSteps) / stepsPerAdvance;
-
-        if (frameIndex >= frames.Count)
-            return;
-
-        // ✅ 0x00a4ff38 (WinMark): fades out after frame 12; 0x00a50052 (DefeatMark): stays opaque (0x20)
-        int alpha = result == BattleEndResult.Victory && frameIndex > 0xc
-            ? Math.Max(0, 0x1c - (frameIndex - 0xc) * 2)
-            : 0x20;
-        if (alpha <= 0)
-            return;
-
-        var frame = frames[frameIndex];
+        var frame = frames[mark.Frame];
+        int x = OriginalScreen.Width / 2 - frame.Width / 2;
+        int y = OriginalScreen.Height / 2 - frame.Height / 2;
         renderer.BeginUi(UiGroup.Center);
-        if (alpha >= 0x20)
-            renderer.Draw(frame, OriginalScreen.Width / 2 - frame.Width / 2, OriginalScreen.Height / 2 - frame.Height / 2);
-        else
-            options.DrawBlended(renderer, frame, OriginalScreen.Width / 2 - frame.Width / 2, OriginalScreen.Height / 2 - frame.Height / 2, alpha);
+        if (mark.Alpha >= IRenderer.OpaqueAlpha)
+            renderer.Draw(frame, x, y);
+        else if (mark.Alpha > 0)
+            options.DrawBlended(renderer, frame, x, y, mark.Alpha);
         renderer.BeginUi();
     }
 
@@ -375,31 +293,26 @@ public sealed class BattleView(IFieldSprites sprites, UiSprites ui, EntityPlates
         renderer.Darken(Math.Clamp(darkness * 28, 0, 224));
     }
 
-    private void StepList(BattleState state, IReadOnlyList<BattleCombatant> team)
-    {
-        for (int i = 0; i < team.Count; i++)
-        {
-            var c = team[i];
-            if (GetAnimator(c) is not { } animator)
-                continue;
-            animator.SyncAndStep(state, c);
-        }
-    }
-
+    /// <summary>
+    /// ✅ <c>0x007e79d0</c>: the frame the logic chose (<c>.ani</c> start of the animation in the direction + offset); dead
+    /// digimons fade (<see cref="DeadAlphaFor"/>), a captured one fades out step by step (<c>+0x208 == 7</c>).
+    /// </summary>
     private void QueueTeam(IReadOnlyList<BattleCombatant> team, int cameraX, int cameraY)
     {
         for (int i = 0; i < team.Count; i++)
         {
             var c = team[i];
-            if (c.HasFled && c.AnimStep > 30)
+            if (GetView(c) is not { } view)
                 continue;
-            if (GetAnimator(c) is { } animator)
-            {
-                int alpha = c.AnimState == CombatantAnimState.Dead
-                    ? DeadAlphaFor(c.Status.SpeciesId, animator.FrameOffset)
-                    : IRenderer.OpaqueAlpha;
-                _drawer.QueueSprite(_queue, animator.View, c.Status.SpeciesId, (int)c.WorldX - cameraX, (int)c.WorldY - cameraY, alpha);
-            }
+            var range = view.Ani.Range(c.Animation, (int)c.Direction);
+            if (range.Count > 0)
+                view.ShowFrame(c.Animation, range.Start + Math.Min(c.FrameOffset, range.Count - 1));
+            int alpha = IRenderer.OpaqueAlpha;
+            if (c.ActionStep == 7)
+                alpha = c.StepCapturedFade();
+            else if (c.IsDead)
+                alpha = DeadAlphaFor(c.Status.SpeciesId, c.FrameOffset);
+            _drawer.QueueSprite(_queue, view, c.Status.SpeciesId, c.WorldX - cameraX, c.WorldY - cameraY, alpha);
         }
     }
 
@@ -450,258 +363,143 @@ public sealed class BattleView(IFieldSprites sprites, UiSprites ui, EntityPlates
         }
     }
 
-    /// <summary>✅ <c>0x00a11d50</c> (table at <c>0x01136838</c>): Y bounce offsets for damage digit steps 1..5.</summary>
-    private static readonly int[] DamageBounceY = [0, 0, -9, -10, -1, 2];
+    /// <summary>✅ <c>0x00a11d50</c>: the digits' height offsets for steps 1..6 (table <c>0x01136838</c>).</summary>
+    private static readonly int[] DamageBounceY = [0, 0, -9, -10, -1, 2, -16];
 
-    /// <summary>✅ <c>0x00a11d50</c> (<c>0x01136854</c>): vertical offset for HIT/MISS/CRIT text relative to digit height.</summary>
+    /// <summary>✅ <c>0x00a11d50</c> (<c>0x01136854</c>): the text sits this far below the top of the digits.</summary>
     private const int DamageTextBaseOffsetY = -23;
 
-    /// <summary>✅ <c>0x00a11d50</c>: draws floating sprite damage numbers (<c>df_normal_num.spr</c>) and stationary-fade HIT/MISS/CRIT text (<c>df_normal_text.spr</c>).</summary>
+    /// <summary>
+    /// ✅ <c>0x00a11d50</c> (sprite set 0 of <c>0x00a151b0</c>; ❓ the set from the <c>0x67</c> byte <c>+0x3735</c> is not read):
+    /// digits right to left, 0x21 px apart, frame <c>phase + digit·10</c> (+100 for CRIT/special). Steps 1..6 bounce
+    /// (<see cref="DamageBounceY"/>, phase = step − 1), 7..18 hold 10 px up (phase 5), from 19 they rise 2 px a step and fade
+    /// (<c>0x56 − 3·step</c>, phase <c>step − 13</c> cycling 6..9). The HIT/CRIT text enters on steps 6..9, holds at (+16, −12)
+    /// and fades from step 19 (<c>0x32 − step</c>); MISS is the text alone (value 0).
+    /// </summary>
     private void DrawDamagePopups(IRenderer renderer, BattleState state, int cameraX, int cameraY)
     {
-        if (state.Popups.Count == 0)
-            return;
         var numFrames = ui.Load(DamageNumSprite);
         var textFrames = ui.Load(DamageTextSprite);
-        if (numFrames.Length == 0 && textFrames.Length == 0)
+        if (numFrames.Length == 0 || textFrames.Length == 0)
             return;
+        DrawTeamPopups(state.TeamB);
+        DrawTeamPopups(state.TeamA);
 
-        int numW = numFrames.Length > 0 ? numFrames[0].Width : 0;
-        int numH = numFrames.Length > 0 ? numFrames[0].Height : 0;
-
-        for (int i = 0; i < state.Popups.Count; i++)
+        void DrawTeamPopups(IReadOnlyList<BattleCombatant> team)
         {
-            var p = state.Popups[i];
-            int step = p.ElapsedSteps;
-            int anchorX = p.WorldX - cameraX + DamageOffsetX;
-            int anchorY = p.WorldY - cameraY - Math.Min(p.Height, DamageMaxHeight) + DamageOffsetY;
-
-            // ✅ 0x00a11d50 lines 88-111: digits bounce (steps 1..5), hold at -10 (steps 6..18), then rise & fade (step >= 19)
-            int numY = anchorY;
-            int numAlpha = 0x20;
-            int numPhase = 0;
-            if (step >= 1 && step <= 5)
-            {
-                numY += DamageBounceY[step];
-                numPhase = step - 1;
-            }
-            else if (step >= 6 && step < 0x13)
-            {
-                numY -= 10;
-                numPhase = 5;
-            }
-            else if (step >= 0x13)
-            {
-                numY += (0x0d - step) * 2;
-                numAlpha = Math.Clamp(0x56 - step * 3, 0, 0x20);
-                numPhase = Math.Min(9, step - 0x0d);
-            }
-
-            // Draw digits right-to-left (0x00a11d50 lines 149-178)
-            if (numAlpha > 0 && p.Kind != DamageKind.Miss && p.Damage > 0 && numFrames.Length > 0)
-            {
-                string digits = p.Damage.ToString();
-                int x = anchorX;
-                int critOffset = p.Kind is DamageKind.Critical or DamageKind.Special ? 100 : 0;
-                for (int d = digits.Length - 1; d >= 0; d--)
-                {
-                    int digit = digits[d] - '0';
-                    int frameIdx = critOffset + digit * 10 + numPhase;
-                    if (frameIdx >= 0 && frameIdx < numFrames.Length)
-                        options.DrawBlended(renderer, numFrames[frameIdx], x, numY, numAlpha);
-                    x -= DamageDigitStepX;
-                }
-            }
-
-            // ✅ 0x00a11d50 lines 55-59 & 113-138: HIT/MISS/CRIT anchors to fixed (anchorX + numW/2, anchorY + numH - 23),
-            // slides in over steps 6..9, then STAYS STATIONARY at (+16, -12) and fades in place (0x32 - step) from step 19+
-            if (textFrames.Length > 0 && step >= 6)
-            {
-                int textBase = p.Kind switch
-                {
-                    DamageKind.Hit => 0,
-                    DamageKind.Miss => 4,
-                    DamageKind.Critical => 8,
-                    DamageKind.Special => 12,
-                    _ => -1,
-                };
-                if (textBase >= 0)
-                {
-                    int tx = anchorX + numW / 2;
-                    int ty = anchorY + numH + DamageTextBaseOffsetY;
-                    int textAlpha;
-                    int textPhase;
-                    if (step < 10)
-                    {
-                        tx += step * 4 - 0x18;
-                        ty += (6 - step) * 3;
-                        textAlpha = Math.Clamp(step * 2 + 0x0e, 0, 0x20);
-                        textPhase = step - 6;
-                    }
-                    else if (step < 0x13)
-                    {
-                        tx += 0x10;
-                        ty -= 0x0c;
-                        textAlpha = 0x20;
-                        textPhase = 3;
-                    }
-                    else
-                    {
-                        tx += 0x10;
-                        ty -= 0x0c;
-                        textAlpha = Math.Clamp(0x32 - step, 0, 0x20);
-                        textPhase = 3;
-                    }
-
-                    int textFrame = textBase + textPhase;
-                    if (textAlpha > 0 && textFrame < textFrames.Length)
-                        options.DrawBlended(renderer, textFrames[textFrame], tx, ty, textAlpha);
-                }
-            }
+            for (int i = 0; i < team.Count; i++)
+                if (team[i].Popup is { } popup)
+                    DrawPopup(renderer, team[i], popup, numFrames, textFrames, cameraX, cameraY);
         }
     }
 
-    private CombatantAnimator? GetAnimator(BattleCombatant combatant)
+    private void DrawPopup(IRenderer renderer, BattleCombatant c, DamagePopup popup, ITexture[] numFrames, ITexture[] textFrames,
+        int cameraX, int cameraY)
     {
-        if (_animators.TryGetValue(combatant.Serial, out var entry) && entry.SpeciesId == combatant.Status.SpeciesId)
-            return entry.Animator;
-        int spriteId = SpeciesTables.SpriteId(combatant.Status.SpeciesId);
-        if (sprites.OpenDigimon(spriteId) is not { } view)
+        if (popup.Value < 0)
+            return;
+        int step = popup.Step;
+        int x = c.WorldX - cameraX + DamageOffsetX;
+        int y = c.WorldY - cameraY - Math.Min(c.NameHeight, DamageMaxHeight) + DamageOffsetY;
+        int textX = x + numFrames[0].Width / 2;
+        int textY = y + numFrames[0].Height + DamageTextBaseOffsetY;
+
+        int numAlpha = 0x20, phase = 0;
+        if (step is >= 1 and <= 6)
+        {
+            y += DamageBounceY[step];
+            phase = step - 1;
+        }
+        if (step is >= 7 and <= 0x12)
+        {
+            y -= 10;
+            phase = 5;
+        }
+        if (step > 0x12)
+        {
+            y += (0xd - step) * 2;
+            numAlpha = 0x56 - step * 3;
+            phase = step - 0xd;
+            if (phase > 9)
+                phase = (phase & 3) + 6;
+        }
+
+        bool showText = false;
+        int textAlpha = 0x20, textPhase = 0;
+        if (step is >= 6 and <= 9)
+        {
+            textX += step * 4 - 0x18;
+            textY += (6 - step) * 3;
+            textAlpha = step * 2 + 0xe;
+            textPhase = step - 6;
+            showText = true;
+        }
+        if (step >= 10)
+        {
+            textX += 0x10;
+            textY -= 0xc;
+            textPhase = 3;
+            showText = true;
+            if (step > 0x12)
+                textAlpha = 0x32 - step;
+        }
+
+        int textBase;
+        if (popup.Value == 0)
+        {
+            if (!showText || popup.Kind != DamageKind.Miss)
+                return;
+            textBase = 4;
+        }
+        else
+        {
+            string digits = popup.Value.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            int digitX = x;
+            int add = popup.Kind is DamageKind.Critical or DamageKind.Special ? 100 : 0;
+            for (int d = digits.Length - 1; d >= 0; d--)
+            {
+                int frame = Math.Min(phase, 9) + (digits[d] - '0') * 10 + add;
+                if (frame < numFrames.Length)
+                    DrawAlpha(renderer, numFrames[frame], digitX, y, numAlpha);
+                digitX -= DamageDigitStepX;
+            }
+            if (!showText)
+                return;
+            switch (popup.Kind)
+            {
+                case DamageKind.Hit:
+                    textBase = 0;
+                    break;
+                case DamageKind.Critical:
+                    textBase = 8;
+                    break;
+                case DamageKind.Special:
+                    textBase = 0xc;
+                    break;
+                default:
+                    return;
+            }
+        }
+        int textFrame = textBase + textPhase;
+        if (textFrame < textFrames.Length)
+            DrawAlpha(renderer, textFrames[textFrame], textX, textY, textAlpha);
+    }
+
+    private void DrawAlpha(IRenderer renderer, ITexture frame, int x, int y, int alpha)
+    {
+        if (alpha >= IRenderer.OpaqueAlpha)
+            renderer.Draw(frame, x, y);
+        else if (alpha > 0)
+            options.DrawBlended(renderer, frame, x, y, alpha);
+    }
+
+    private SpriteAnimator? GetView(BattleCombatant combatant)
+    {
+        if (_views.TryGetValue(combatant.Serial, out var entry) && entry.SpeciesId == combatant.Status.SpeciesId)
+            return entry.View;
+        if (sprites.OpenDigimon(combatant.Status.SpeciesId) is not { } view)
             return null;
-        var anim = new CombatantAnimator(view, combatant.Status.SpeciesId, combatant.Direction);
-        _animators[combatant.Serial] = (combatant.Status.SpeciesId, anim);
-        return anim;
-    }
-
-    /// <summary>
-    /// 1:1 battle sprite animator (<c>0x007f4080</c>, <c>0x007f55d0</c>, <c>0x0085e4c0</c>, <c>0x00b1ed70</c>):
-    /// supports Battle Idle (<c>0x11</c> fallback <c>1</c>), exact impact frame (<c>offset == 7</c>), post-attack
-    /// BattleIdle recovery (<c>offset 6</c> / <c>3</c>), <c>TwoStepSpecies</c>, and Dead (<c>8</c>) freezing on the last frame.
-    /// </summary>
-    private sealed class CombatantAnimator
-    {
-        /// <summary>✅ <c>0x00b1ed70</c>: species whose frames always hold 2 extra steps (3 steps per frame).</summary>
-        private static readonly HashSet<int> TwoStepSpecies = [0x11b, 0x11c, 0x15d, 0x343, 0x360];
-
-        private readonly SpriteAnimator _view;
-        private readonly int _speciesId;
-        private CombatantAnimState _lastState;
-        private int _animation;
-        private Direction _direction;
-        private int _offset;
-        private int _counter;
-
-        public CombatantAnimator(SpriteAnimator view, int speciesId, Direction initialDirection)
-        {
-            _view = view;
-            _speciesId = speciesId;
-            _direction = initialDirection;
-            bool hasBattleIdle = _view.Ani.Range(BattleCombatant.AnimBattleIdle, (int)initialDirection).Count > 0;
-            Switch(hasBattleIdle ? BattleCombatant.AnimBattleIdle : BattleCombatant.AnimStanding, startOffset: 0);
-        }
-
-        public SpriteAnimator View => _view;
-        public int FrameOffset => _offset;
-
-        public void SyncAndStep(BattleState state, BattleCombatant combatant)
-        {
-            _direction = combatant.Direction;
-            bool hasBattleIdle = _view.Ani.Range(BattleCombatant.AnimBattleIdle, (int)_direction).Count > 0;
-            int targetAnim = BattleCombatant.AnimationIdFor(combatant.AnimState, hasBattleIdle);
-            if (_view.Ani.Range(targetAnim, (int)_direction).Count == 0 && _view.Ani.Range(targetAnim, 0).Count == 0)
-                targetAnim = hasBattleIdle ? BattleCombatant.AnimBattleIdle : BattleCombatant.AnimStanding;
-
-            bool stateChanged = _lastState != combatant.AnimState;
-            if (_animation != targetAnim || stateChanged)
-            {
-                _lastState = combatant.AnimState;
-                int startOffset = combatant.AnimState == CombatantAnimState.PostAttackPause ? combatant.PostAttackStartOffset : 0;
-                Switch(targetAnim, startOffset);
-            }
-
-            var range = _view.Ani.Range(_animation, (int)_direction);
-            if (range.Count == 0)
-                range = _view.Ani.Range(_animation, 0);
-            if (range.Count == 0)
-                return;
-
-            // ✅ 0x007f4080 lines 241-247: Dead (anim 8) freezes on the last frame and never loops
-            if (_animation == BattleCombatant.AnimDead && _offset >= range.Count - 1)
-            {
-                _offset = range.Count - 1;
-                _view.ShowFrame(_animation, range.Start + _offset);
-                return;
-            }
-
-            if (_offset > range.Count - 1)
-                _offset = 0;
-
-            int frame = range.Start + _offset;
-            _view.ShowFrame(_animation, frame);
-
-            int duration = TwoStepSpecies.Contains(_speciesId)
-                ? 2
-                : (frame >= 0 && frame < _view.Ani.Frames.Count ? (short)_view.Ani.Frames[frame].Unknown : 0);
-
-            // ✅ 0x00856433 + 0x00a4d4cc: spawn pending skill effect on its cast frame synced to the digimon's frame duration
-            if (combatant.IsAttackAnim && _counter == 0 && combatant.PendingSkillEffect is { } pending)
-            {
-                int triggerFrame = Math.Min(pending.SpawnFrame, Math.Max(0, range.Count - 2));
-                if (_offset >= triggerFrame)
-                {
-                    int wx = pending.UseActorPosition ? combatant.WorldX : pending.WorldX;
-                    int wy = pending.UseActorPosition ? combatant.WorldY : pending.WorldY;
-                    state.SpawnEffect(pending.SpritePath, pending.Space, wx, wy,
-                        stepsPerFrame: Math.Max(1, duration + 1), blend: BattleEffectBlend.Additive);
-                    combatant.ClearPendingSkillEffect();
-                }
-            }
-
-            // ✅ 0x007f55d0 default case: basic attack impacts at offset 7 (clamped for short animations); skills at final frame
-            int impactFrame = combatant.AnimState == CombatantAnimState.Attacking
-                ? Math.Min(7, range.Count - 1)
-                : range.Count - 1;
-            if (combatant.IsAttackAnim && _counter == 0 && _offset == impactFrame)
-                combatant.NotifyAttackImpact();
-
-            if (_counter < duration)
-            {
-                _counter++;
-                return;
-            }
-
-            _counter = 0;
-            _offset++;
-
-            if (_offset >= range.Count)
-            {
-                if (_animation == BattleCombatant.AnimDead)
-                {
-                    _offset = range.Count - 1;
-                }
-                else if (combatant.IsOneShotAnim)
-                {
-                    _offset = range.Count - 1;
-                    combatant.NotifyOneShotComplete();
-                }
-                else
-                {
-                    _offset = 0;
-                }
-            }
-        }
-
-        private void Switch(int animation, int startOffset)
-        {
-            var range = _view.Ani.Range(animation, (int)_direction);
-            if (range.Count == 0)
-                range = _view.Ani.Range(animation, 0);
-            if (range.Count == 0)
-                return;
-            _animation = animation;
-            _offset = Math.Clamp(startOffset, 0, Math.Max(0, range.Count - 1));
-            _counter = 0;
-            _view.ShowFrame(animation, range.Start + _offset);
-        }
+        _views[combatant.Serial] = (combatant.Status.SpeciesId, view);
+        return view;
     }
 }

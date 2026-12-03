@@ -68,7 +68,7 @@ public sealed class GameScene(GameContext game, Random random) : IScene
     private FieldState? _state;
     private FieldActions? _actions;
     private FieldHandlers? _handlers;
-    private readonly BattleState _battle = new();
+    private BattleState _battle = null!;                      // set in Init
     private BattleActions? _battleActions;
     private BattleHandlers? _battleHandlers;
     private BattleView _battleView = null!;                    // set in Init
@@ -114,6 +114,7 @@ public sealed class GameScene(GameContext game, Random random) : IScene
         _windows = new WindowManager(game.Sounds);
         _ui = new UiSprites(game);
         _plates = new EntityPlates(_ui, game.Text, Data.MonsterRegen, Data.DigimonTitles);
+        _battle = new BattleState(new BattleAnimations(_sprites), Data.Skills);
         _battleView = new BattleView(_sprites, _ui, _plates, game.SpriteOptions);
         _tooltips = new Tooltips(_ui.Load(Tooltips.PanelSprite), new MessageBox(_ui.Load(BoxSprite), game.Text), game.Text);
         _chatActions = new ChatActions(game.World.Session);
@@ -508,8 +509,8 @@ public sealed class GameScene(GameContext game, Random random) : IScene
     {
         if (_battle.IsInBattle)
         {
-            _battleView.Step(_battle);
-            _battle.Step(_lastNowMs, drivenByAnimator: _battleView.HasLoadedAnimators);
+            _battleView.Step();
+            _battle.Step(_lastNowMs);
             return;
         }
         _battle.Step(_lastNowMs);

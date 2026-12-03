@@ -66,137 +66,323 @@ public sealed class BattleTests
     public void LocalGaugeStepPer30Ms_matches_v322_0x0085e0b8_formula(int level, int agi, int expected) =>
         Assert.Equal(expected, BattleCombatant.LocalGaugeStepPer30Ms(level, agi));
 
-    [Fact]
-    public void Full_pve_victory_flow_runs_through_all_phases_and_6_6s_finish_timer()
+    /// <summary>Every animation has <paramref name="frames"/> frames that last <paramref name="delay"/> + 1 steps; effects have <paramref name="effectFrames"/>.</summary>
+    private sealed class FakeAnimations(int frames = 10, int delay = 0, int effectFrames = 8, bool battleIdle = true) : IBattleAnimations
+    {
+        public int FrameCount(ushort species, int animation, Direction direction) =>
+            animation == BattleCombatant.BattleIdle && !battleIdle ? 0 : frames;
+
+        public int FrameDelay(ushort species, int animation, Direction direction, int offset) => delay;
+
+        public int EffectFrameCount(string spritePath) => effectFrames;
+    }
+
+    private static BattleState NewState(IBattleAnimations? animations = null, DRPG.Client.Startup.DigimonSkillTable? skills = null) =>
+        new(animations ?? new FakeAnimations(), skills ?? DRPG.Client.Startup.DigimonSkillTable.Empty);
+
+    private static int StepUntil(BattleState state, Func<bool> done, int max = 2000)
+    {
+        for (int i = 0; i < max; i++)
+        {
+            if (done())
+                return i;
+            state.Step((ulong)(i * 33));
+        }
+        throw new Xunit.Sdk.XunitException("condition not reached");
+    }
+
+    private static (BattleState State, BattleHandlers Handlers) StartPve(DigimonStatus player, DigimonStatus enemy,
+        IBattleAnimations? animations = null, DRPG.Client.Startup.DigimonSkillTable? skills = null)
     {
         var session = DummySession();
-        var state = new BattleState();
-        var chat = new ChatLog();
-        var actions = new BattleActions(session, state);
-        var handlers = new BattleHandlers(session, state, actions, chat);
-
-        // 1. S2C 0x62 -> Confirming
-        Assert.True(handlers.Handle(new BattleStartResPacket(BattleSer, 1, 2)));
-        Assert.Equal(BattlePhase.Confirming, state.Phase);
-        Assert.Equal(BattleSer, state.BattleSerial);
-
-        // 2. S2C 0x63 -> Active, PendingBattleMapLoad & NeedsReadyPacket
-        var enemy = MakeDigimon(EnemySer, "Yuramon", 1, 2, 1, 100, 100);
-        var player = MakeDigimon(PlayerSer, "Agumon", 10, 12, 2, 300, 300,
-            skill1: new DigimonSkill(144, 1, 3));
-        Assert.True(handlers.Handle(new BattleCreateS2CPacket([enemy], [player])));
-        Assert.Equal(BattlePhase.Active, state.Phase);
-        Assert.True(state.PendingBattleMapLoad);
-        Assert.True(state.NeedsReadyPacket);
-        Assert.Single(state.TeamA);
-        Assert.Single(state.TeamB);
-        Assert.Equal(PlayerSer, state.ActiveDigimon?.Serial);
-
+        var state = NewState(animations, skills);
+        var handlers = new BattleHandlers(session, state, new BattleActions(session, state), null, null, skills);
+        handlers.Handle(new BattleStartResPacket(BattleSer, 1, 2));
+        handlers.Handle(new BattleCreateS2CPacket([enemy], [player]));
         state.AcknowledgeBattleMapLoaded();
         state.AcknowledgeReadySent();
-
-        // 3. S2C 0x69 unlocks bars; S2C 0x6B syncs ServerGauge (+0x8bc) without jumping visual Gauge (+0xac0)
-        Assert.True(handlers.Handle(new BattleBeginS2CPacket()));
-        Assert.True(state.BarsUnlocked);
-        Assert.True(handlers.Handle(new BattleActionCooldownS2CPacket(PlayerSer, 420)));
-        Assert.Equal(420, state.TeamA[0].ServerGauge);
-
-        // 4. S2C 0x35 Selected -> Executed
-        Assert.True(handlers.Handle(new BattleActionResponseS2CPacket(BattleActionKind.Selected, BattleActionIcon.Attack, PlayerSer, EnemySer)));
-        Assert.Equal(BattleActionIcon.Attack, state.TeamA[0].ReservedIcon);
-        Assert.Equal(EnemySer, state.TeamA[0].ReservedTarget);
-
-        // 5. S2C 0x68 locks bars, 0x35 Executed clears reserve, 0x67 deals lethal damage, 0x6E + 0x70 + 0xB1 + 0x84 + 0x6D
-        Assert.True(handlers.Handle(new BattleLockActionBarS2CPacket()));
-        Assert.False(state.BarsUnlocked);
-        Assert.True(handlers.Handle(new BattleActionResponseS2CPacket(BattleActionKind.Executed, BattleActionIcon.None, PlayerSer, Serial.Empty)));
-        Assert.Equal(BattleActionIcon.None, state.TeamA[0].ReservedIcon);
-
-        var actorEntry = new BattleActionEntry(PlayerSer, 300, 100, 0, 0, BattleActionEntry.AttackMelee, 0, 0, 0, 0, 0, 0, 0, 1);
-        var targetEntry = new BattleActionEntry(EnemySer, 0, 0, 0, 0, 0, BattleActionEntry.HitLanded, 0, 0, 0, 0, 0, 0, 0);
-        Assert.True(handlers.Handle(new BattleActionResultsS2CPacket([actorEntry], [targetEntry], BattleActionResultsS2CPacket.SidePlayer, 0)));
-        Assert.Equal(CombatantAnimState.DashToTarget, state.TeamA[0].AnimState);
-
-        // Step through melee run -> attack impact (Hurt -> Dead) -> post-attack pause -> return run -> C2S 0x69
-        for (int i = 0; i < 160 && !state.NeedsReadyPacket; i++)
-            state.Step((ulong)(i * 33));
-        // Finish Hurt -> Dead transition on target if still in Hurt
-        for (int i = 0; i < 20 && state.TeamB[0].AnimState == CombatantAnimState.Hurt; i++)
-            state.Step((ulong)((160 + i) * 33));
-        Assert.False(state.TeamB[0].IsAlive);
-        Assert.Equal(CombatantAnimState.Dead, state.TeamB[0].AnimState);
-        Assert.True(state.NeedsReadyPacket);
-        state.AcknowledgeReadySent();
-
-        Assert.True(handlers.Handle(new BattleRewardBitExpS2CPacket(PlayerSer, 180, 50.0)));
-        Assert.True(handlers.Handle(new BattleLevelUpS2CPacket(player with { Level = 13 })));
-        Assert.True(handlers.Handle(new BattleTamerExpS2CPacket(5, 10, 30)));
-        Assert.True(handlers.Handle(new BattleDigimonStatusS2CPacket(player with { Level = 13 })));
-        Assert.True(handlers.Handle(new BattleEndS2CPacket(BattleEndResult.Victory)));
-
-        Assert.Equal(BattlePhase.Finishing, state.Phase);
-        Assert.Equal(BattleEndResult.Victory, state.Result);
-        Assert.Equal(180, state.TotalExpGained);
-        Assert.Equal(50.0, state.TotalBitsGained);
-        Assert.Equal(1, state.LevelUpsCount);
-
-        // 6. Step 200 -> 280 shows result banner, -> 398 triggers return to field
-        for (int i = 0; i < 80; i++)
-            state.Step((ulong)(i * 33));
-        Assert.True(state.ResultBannerShown);
-        Assert.False(state.ReadyToReturnToField);
-
-        for (int i = 0; i < 120; i++)
-            state.Step((ulong)((80 + i) * 33));
-        Assert.True(state.ReadyToReturnToField);
-
-        var snapshots = state.CompleteReturnToField();
-        Assert.Single(snapshots);
-        Assert.Equal(BattlePhase.Inactive, state.Phase);
-        Assert.Equal(BattleState.ReturnFadeStart, state.ReturnFadeStep);
-        Assert.True(state.ReturnFadeDarkness > 0);
+        // ✅ 0x00ad0160 / 0x00ad0300: both teams run in from ±4 cells and stand in their slots
+        StepUntil(state, () => state.TeamA[0].Cell == state.TeamA[0].HomeCell && state.TeamA[0].IsStanding
+            && state.TeamB[0].Cell == state.TeamB[0].HomeCell && state.TeamB[0].IsStanding);
+        return (state, handlers);
     }
 
     [Fact]
-    public void Capture_summon_flee_and_card_slash_update_state_1_to_1()
+    public void Combatants_enter_running_from_four_cells_away_and_stand_facing_their_side()
     {
-        var session = DummySession();
-        var state = new BattleState();
-        var actions = new BattleActions(session, state);
-        var handlers = new BattleHandlers(session, state, actions);
+        var state = NewState();
+        state.StartBattle(new BattleCreateS2CPacket([MakeDigimon(EnemySer, "Yuramon", 1, 2, 1, 100, 100)],
+            [MakeDigimon(PlayerSer, "Agumon", 10, 12, 2, 300, 300)]), PlayerSer);
+        var player = state.TeamA[0];
+        Assert.Equal(new Cell(16, 22), player.Cell);
+        Assert.Equal(BattleCombatant.Run, player.State);
+        StepUntil(state, () => player.Cell == player.HomeCell && player.IsStanding);
+        Assert.Equal(Direction.NorthWest, player.Direction);
+        StepUntil(state, () => player.State == BattleCombatant.BattleIdle, 5);
+        Assert.Equal(PlayerSer, state.ActiveDigimon?.Serial);
+    }
 
-        var enemy = MakeDigimon(EnemySer, "Yuramon", 1, 2, 1, 100, 100);
+    [Fact]
+    public void Basic_attack_runs_to_target_slot_plus_one_impacts_on_frame_7_and_sends_0x69_back_home()
+    {
         var player = MakeDigimon(PlayerSer, "Agumon", 10, 12, 2, 300, 300);
-        handlers.Handle(new BattleCreateS2CPacket([enemy], [player]));
+        var enemy = MakeDigimon(EnemySer, "Yuramon", 1, 2, 1, 100, 100);
+        var (state, handlers) = StartPve(player, enemy);
+        var actor = state.TeamA[0];
+        var target = state.TeamB[0];
 
-        // Summon standby digimon
-        var standby = MakeDigimon(StandbySer, "Gabumon", 11, 10, 2, 250, 250);
-        handlers.Handle(new BattleSummonS2CPacket(2, 1, standby));
-        Assert.Equal(2, state.TeamA.Count);
-
-        // Card Slash equip & activation decrements RemainingCardSlashes from 20 to 19
-        var card = new CardData(55, 74, 1, 0, 0, 1, 0, 3, 99, 100, 50, 1, 1, 10, 9999, 0, 0, 0, 0, 0);
-        state.EquipBattleCard(0, 0, card);
-        var actorEntry = new BattleActionEntry(PlayerSer, 300, 100, 0, 0, BattleActionEntry.AttackMelee, 0, 74, 0, 0, 2, 0, 0, 1);
+        var actorEntry = new BattleActionEntry(PlayerSer, 300, 100, 0, 0, BattleActionEntry.AttackMelee, 0, 0, 0, 0, 0, 0, 0, 1);
         var targetEntry = new BattleActionEntry(EnemySer, 60, 0, 0, 0, 0, BattleActionEntry.HitLanded, 0, 0, 0, 0, 0, 0, 0);
         handlers.Handle(new BattleActionResultsS2CPacket([actorEntry], [targetEntry], BattleActionResultsS2CPacket.SidePlayer, 0));
-        Assert.Equal(19, state.RemainingCardSlashes);
-        Assert.Equal((ushort)2, state.EquippedCards[0]?.Amount);
+        Assert.Equal(actor, state.LastActor);
+        Assert.Single(actor.Targets);
+        Assert.Equal(40, actor.Targets[0].Damage);
 
-        // Capture fail increments CapturesUsed, capture success removes enemy at frame 0x15 (step 42, ✅ 0x00a4b1b6)
+        // ✅ 0x00859340 case 6: the command runs at the next cell centre: run to (7 + 1, 12 + 1)
+        state.Step(0);
+        Assert.Equal(BattleCombatant.Run, actor.State);
+        Assert.Equal(new Cell(8, 13), actor.Destination);
+
+        StepUntil(state, () => actor.State == BattleCombatant.Attacking);
+        Assert.Equal(new Cell(8, 13), actor.Cell);
+        // ✅ The impact fires in the tick that sees frame 7; the frame then advances in the same step (0x00afe1c0)
+        StepUntil(state, () => actor.ActionStep == BattleCombatant.StepImpact);
+        Assert.Equal(8, actor.FrameOffset);
+        Assert.Equal(100, target.Status.Hp);
+
+        // ✅ The hit command reaches the target: popup, effect_damage_1, HP − 40, Hurt
+        StepUntil(state, () => target.State == BattleCombatant.Hurt);
+        Assert.Equal(60, target.Status.Hp);
+        Assert.Equal(40, target.Popup?.Value);
+        Assert.Equal(DamageKind.Hit, target.Popup?.Kind);
+        Assert.Contains(state.Effects, e => e.SpritePath == "Effect\\effect_damage_1.spr");
+
+        // ✅ 0x007f4080: after the attack it stands from frame 6, then runs home and sends C2S 0x69 once there
+        StepUntil(state, () => actor.State != BattleCombatant.Attacking);
+        Assert.Equal(BattleCombatant.BattleIdle, actor.State);
+        Assert.Equal(6 + 1, actor.FrameOffset);
+        Assert.False(state.NeedsReadyPacket);
+        StepUntil(state, () => state.NeedsReadyPacket);
+        Assert.Equal(actor.HomeCell, actor.Cell);
+        Assert.Equal(BattleCombatant.StepNone, actor.ActionStep);
+    }
+
+    [Fact]
+    public void Lethal_hit_plays_hurt_then_dead_and_victory_waits_for_the_mark()
+    {
+        var player = MakeDigimon(PlayerSer, "Agumon", 10, 12, 2, 300, 300);
+        var enemy = MakeDigimon(EnemySer, "Yuramon", 1, 2, 1, 100, 100);
+        var (state, handlers) = StartPve(player, enemy, new FakeAnimations(frames: 10, effectFrames: 16));
+        var target = state.TeamB[0];
+
+        var actorEntry = new BattleActionEntry(PlayerSer, 300, 100, 0, 0, BattleActionEntry.AttackMelee, 0, 0, 0, 0, 0, 0, 0, 1);
+        var targetEntry = new BattleActionEntry(EnemySer, 0, 0, 0, 0, 0, BattleActionEntry.HitLanded, 0, 0, 0, 0, 0, 0, 0);
+        handlers.Handle(new BattleActionResultsS2CPacket([actorEntry], [targetEntry], BattleActionResultsS2CPacket.SidePlayer, 0));
+        Assert.True(target.LethalHitPending);
+
+        StepUntil(state, () => target.State == BattleCombatant.Hurt);
+        StepUntil(state, () => target.State != BattleCombatant.Hurt);
+        Assert.True(target.IsDead);
+        StepUntil(state, () => state.NeedsReadyPacket);
+        state.AcknowledgeReadySent();
+
+        handlers.Handle(new BattleEndS2CPacket(BattleEndResult.Victory));
+        Assert.Equal(BattlePhase.Finishing, state.Phase);
+        Assert.Equal(BattleOutcome.Victory, state.Outcome);
+        Assert.Equal(BattleState.FinishCounterStart, state.FinishCounter);
+
+        // ✅ 0x00b4e550: a 10-frame attack gives the 280 mark step; the mark plays win sound 0x0b after the music stops
+        StepUntil(state, () => state.ResultMark is not null);
+        Assert.Equal(BattleState.DefaultMarkStep, state.FinishCounter);
+        Assert.True(state.ConsumeStopBattleMusic());
+        var sounds = new List<int>();
+        while (state.TryDequeueSound(out int sfx))
+            sounds.Add(sfx);
+        Assert.Contains(0x0b, sounds);
+
+        // ✅ The battle closes past step 0x18d and only once the mark ended
+        StepUntil(state, () => state.ReadyToReturnToField);
+        Assert.True(state.FinishCounter > BattleState.FinishExitAfter);
+        Assert.True(state.ResultMark!.Finished);
+
+        state.CompleteReturnToField();
+        state.Step(0);
+        Assert.Equal(7, state.ReturnFadeDarkness);
+        StepUntil(state, () => state.ReturnFadeDarkness == 0, 20);
+    }
+
+    [Theory]
+    [InlineData(10, 0x118)]
+    [InlineData(25, 0x122)]
+    [InlineData(36, 300)]
+    [InlineData(39, 0x118)]
+    [InlineData(42, 0x136)]
+    [InlineData(50, 0x140)]
+    public void Mark_step_follows_the_last_actor_animation_length(int frames, int expected)
+    {
+        var player = MakeDigimon(PlayerSer, "Agumon", 10, 12, 2, 300, 300);
+        var enemy = MakeDigimon(EnemySer, "Yuramon", 1, 2, 1, 100, 100);
+        var (state, handlers) = StartPve(player, enemy, new FakeAnimations(frames: frames));
+        state.SetLastActor(state.TeamA[0]);
+        handlers.Handle(new BattleEndS2CPacket(BattleEndResult.Defeat));
+        StepUntil(state, () => state.ResultMark is not null);
+        Assert.Equal(expected, state.FinishCounter);
+        Assert.Equal(BattleOutcome.Defeat, state.ResultMark!.Outcome);
+    }
+
+    [Fact]
+    public void Miss_steps_aside_and_walks_back_and_damage_zero_shows_miss()
+    {
+        var player = MakeDigimon(PlayerSer, "Agumon", 10, 12, 2, 300, 300);
+        var enemy = MakeDigimon(EnemySer, "Yuramon", 1, 2, 1, 100, 100);
+        var (state, handlers) = StartPve(player, enemy);
+        var target = state.TeamB[0];
+
+        var actorEntry = new BattleActionEntry(PlayerSer, 300, 100, 0, 0, BattleActionEntry.AttackMelee, 0, 0, 0, 0, 0, 0, 0, 1);
+        var targetEntry = new BattleActionEntry(EnemySer, 100, 0, 0, 0, 0, BattleActionEntry.HitMissed, 0, 0, 0, 0, 0, 0, 0);
+        handlers.Handle(new BattleActionResultsS2CPacket([actorEntry], [targetEntry], BattleActionResultsS2CPacket.SidePlayer, 0));
+        Assert.Equal(DamageKind.Miss, state.TeamA[0].Targets[0].Kind);
+
+        StepUntil(state, () => target.State == BattleCombatant.Walk);
+        Assert.Equal(DamageKind.Miss, target.Popup?.Kind);
+        Assert.Equal(new Cell(6, 13), target.Destination);
+        StepUntil(state, () => target.Cell == new Cell(6, 13));
+        StepUntil(state, () => target.Destination == target.HomeCell);
+        StepUntil(state, () => target.Cell == target.HomeCell && target.IsStanding);
+        Assert.Equal(100, target.Status.Hp);
+    }
+
+    [Fact]
+    public void Summon_sends_0x69_at_once_and_capture_does_not()
+    {
+        var player = MakeDigimon(PlayerSer, "Agumon", 10, 12, 2, 300, 300);
+        var enemy = MakeDigimon(EnemySer, "Yuramon", 1, 2, 1, 100, 100);
+        var (state, handlers) = StartPve(player, enemy);
+
+        handlers.Handle(new BattleSummonS2CPacket(2, 1, MakeDigimon(StandbySer, "Gabumon", 11, 10, 2, 250, 250)));
+        Assert.Equal(2, state.TeamA.Count);
+        Assert.Equal(BattleCombatant.Run, state.TeamA[1].State);
+        Assert.True(state.NeedsReadyPacket);
+        state.AcknowledgeReadySent();
+
         handlers.Handle(new BattleCaptureS2CPacket(false, TamerSer, enemy, PlayerSer));
         Assert.Equal(1, state.CapturesUsed);
-        Assert.Single(state.TeamB);
-        handlers.Handle(new BattleCaptureS2CPacket(true, TamerSer, enemy, PlayerSer));
-        Assert.Equal(2, state.CapturesUsed);
-        for (int i = 0; i < 42; i++)
-            state.Step((ulong)(i * 33));
-        Assert.Empty(state.TeamB);
+        Assert.False(state.NeedsReadyPacket);
+        Assert.True(state.TryDequeueSound(out int sfx));
+        Assert.Equal(0x12, sfx);
+    }
 
-        // Flee marks digimon as fled and cycles active digimon
-        handlers.Handle(new BattleFleeDigimonS2CPacket(PlayerSer));
-        Assert.True(state.TeamA[0].HasFled);
-        Assert.Equal(StandbySer, state.ActiveDigimon?.Serial);
+    [Fact]
+    public void Capture_success_fades_the_target_out_after_frame_0x15_of_the_beam()
+    {
+        var player = MakeDigimon(PlayerSer, "Agumon", 10, 12, 2, 300, 300);
+        var enemy = MakeDigimon(EnemySer, "Koromon", 2, 2, 1, 50, 50);
+        var (state, handlers) = StartPve(player, enemy, new FakeAnimations(effectFrames: 30));
+        state.SetHovered(EnemySer);
+
+        handlers.Handle(new BattleCaptureS2CPacket(Success: true, Tamer: Serial.Empty, Target: enemy, Actor: PlayerSer));
+        var beam = Assert.Single(state.Effects, e => e.SpritePath == "Effect\\effect_capture_a.spr");
+        Assert.Equal(BattleEffectBlend.Opaque, beam.Blend);
+        Assert.Equal(-0x64, beam.OffsetX);
+        Assert.Equal(-0x12c, beam.OffsetY);
+
+        StepUntil(state, () => state.Effects.Any(e => e.SpritePath == "Effect\\effect_capture_sucess.spr"));
+        Assert.Equal(0x15, beam.FrameIndex);
+        Assert.True(state.TryDequeueChat(out var line));
+        Assert.Equal("Taming success", line.Text);
+        Assert.Equal(7, state.TeamB[0].ActionStep);
+
+        // ✅ 0x007e79d0: alpha 0x20 − fade, +2 per draw; at 0x20 the digimon leaves (+0x208 = 0x0c)
+        while (state.TeamB[0].ActionStep == 7)
+            state.TeamB[0].StepCapturedFade();
+        state.Step(0);
+        Assert.Empty(state.TeamB);
+        Assert.Equal(Serial.Empty, state.HoveredCombatant);
+    }
+
+    [Fact]
+    public void Card_slash_pauses_digimons_until_its_effect_ends_and_counts_down()
+    {
+        var player = MakeDigimon(PlayerSer, "Agumon", 10, 12, 2, 300, 300);
+        var enemy = MakeDigimon(EnemySer, "Koromon", 2, 3, 1, 100, 100);
+        var (state, handlers) = StartPve(player, enemy, new FakeAnimations(effectFrames: 5));
+        var card = new CardData(55, 74, 1, 0, 0, 1, 0, 3, 99, 100, 50, 1, 1, 10, 9999, 0, 0, 0, 0, 0);
+        state.EquipBattleCard(0, 0, card);
+
+        var actorEntry = new BattleActionEntry(PlayerSer, 300, 100, 0, 0, BattleActionEntry.AttackMelee, 0, CardId0: 74, 0, 0, 2, 0, 0, 1);
+        var targetEntry = new BattleActionEntry(EnemySer, 60, 0, 0, 0, 0, BattleActionEntry.HitLanded, 0, 0, 0, 0, 0, 0, 0);
+        handlers.Handle(new BattleActionResultsS2CPacket([actorEntry], [targetEntry], BattleActionResultsS2CPacket.SidePlayer, 0));
+        Assert.Equal(BattleState.DefaultCardSlashLimit - 1, state.RemainingCardSlashes);
+        Assert.Equal((ushort)2, state.EquippedCards[0]?.Amount);
+        Assert.True(state.IsCardSlashPlaying);
+
+        int x = state.TeamA[0].WorldX;
+        int steps = StepUntil(state, () => !state.IsCardSlashPlaying);
+        Assert.Equal(5 * 2, steps);
+        Assert.Equal(x, state.TeamA[0].WorldX);
+        StepUntil(state, () => state.TeamA[0].WorldX != x, 10);
+    }
+
+    [Fact]
+    public void Ranged_skill_stops_three_cells_short_of_the_base_cell()
+    {
+        var skills = DRPG.Client.Startup.DigimonSkillTable.From(new Dictionary<string, IReadOnlyList<string[]>>
+        {
+            ["digimon_skill"] = [["90", "1", "0", "Air Shot", "2"]],
+        });
+        var player = MakeDigimon(PlayerSer, "Patamon", 54, 5, 2, 100, 100, skill2: new DigimonSkill(90, 1, 1));
+        var enemy = MakeDigimon(EnemySer, "Koromon", 2, 3, 1, 100, 100);
+        var (state, handlers) = StartPve(player, enemy, skills: skills);
+
+        var actorEntry = new BattleActionEntry(PlayerSer, 100, 79, 0, 0, BattleActionEntry.AttackRanged, 0, 0, 0, 0, 0, 0, 0, 1);
+        var targetEntry = new BattleActionEntry(EnemySer, 60, 0, 0, 0, 0, BattleActionEntry.HitLanded, 0, 0, 0, 0, 0, 0, 0);
+        handlers.Handle(new BattleActionResultsS2CPacket([actorEntry], [targetEntry], BattleActionResultsS2CPacket.SidePlayer, SkillId: 90));
+        state.Step(0);
+        // ✅ base (7 + 1, 12 + 1) = (8, 13), actor at (12, 18) is past it on both axes → (8 + 3, 13 + 3)
+        Assert.Equal(new Cell(11, 16), state.TeamA[0].Destination);
+        Assert.Equal(BattleCombatant.StepSkill2, state.TeamA[0].ActionStep);
+        StepUntil(state, () => state.TeamA[0].State == BattleCombatant.Skill2);
+        // ✅ 0x0082a030 default: the skill 2 impact is on frame 8
+        StepUntil(state, () => state.TeamA[0].ActionStep == BattleCombatant.StepImpact);
+        Assert.Equal(9, state.TeamA[0].FrameOffset);
+    }
+
+    [Fact]
+    public void Local_gauge_fills_while_standing_after_0x69_and_overshoots_once_before_holding()
+    {
+        var player = MakeDigimon(PlayerSer, "Agumon", 10, 10, 2, 100, 100, agi: 25) with { MaxActionGauge = 40 };
+        var enemy = MakeDigimon(EnemySer, "Koromon", 2, 3, 1, 100, 100);
+        var (state, handlers) = StartPve(player, enemy);
+        var actor = state.TeamA[0];
+        int step = BattleCombatant.LocalGaugeStepPer30Ms(10, 25);
+
+        state.Step(1000);
+        Assert.Equal(0, actor.Gauge);
+        handlers.Handle(new BattleBeginS2CPacket());
+        state.Step(1000);
+        state.Step(1030);
+        Assert.Equal(step, actor.Gauge);
+        handlers.Handle(new BattleActionCooldownS2CPacket(PlayerSer, 30));
+        Assert.Equal(30, actor.ServerGauge);
+        Assert.Equal(step, actor.Gauge);
+        state.Step(1090);
+        Assert.Equal(step * 3, actor.Gauge);
+        state.Step(1120);
+        Assert.Equal(40, actor.Gauge);
+        Assert.Equal(0, state.TeamB[0].Gauge);
+    }
+
+    [Fact]
+    public void Damage_popup_is_one_per_digimon_and_lasts_0x30_steps()
+    {
+        var c = new BattleCombatant(MakeDigimon(PlayerSer, "Agumon", 10, 12, 2, 300, 300), BattleTeamSide.Player, 0, false, new FakeAnimations());
+        c.ShowPopup(12, DamageKind.Hit);
+        c.ShowPopup(34, DamageKind.Critical);
+        Assert.Equal(34, c.Popup?.Value);
+        var state = NewState();
+        for (int i = 0; i <= DamagePopup.LastStep; i++)
+            c.Tick(state, 0, false);
+        Assert.Null(c.Popup);
     }
 
     [Theory]
@@ -253,25 +439,6 @@ public sealed class BattleTests
     }
 
     [Fact]
-    public void Combatant_animation_ids_match_v322_0x007f4080()
-    {
-        Assert.Equal(0x11, BattleCombatant.AnimationIdFor(CombatantAnimState.Idle, hasBattleIdle: true));
-        Assert.Equal(1, BattleCombatant.AnimationIdFor(CombatantAnimState.Idle, hasBattleIdle: false));
-        Assert.Equal(0x11, BattleCombatant.AnimationIdFor(CombatantAnimState.PostAttackPause, hasBattleIdle: true));
-        Assert.Equal(5, BattleCombatant.AnimationIdFor(CombatantAnimState.WalkIn, hasBattleIdle: true));
-        Assert.Equal(4, BattleCombatant.AnimationIdFor(CombatantAnimState.MissDodgeOut, hasBattleIdle: true));
-        Assert.Equal(4, BattleCombatant.AnimationIdFor(CombatantAnimState.MissDodgeBack, hasBattleIdle: true));
-        Assert.Equal(5, BattleCombatant.AnimationIdFor(CombatantAnimState.DashToTarget, hasBattleIdle: true));
-        Assert.Equal(5, BattleCombatant.AnimationIdFor(CombatantAnimState.ReturnToSlot, hasBattleIdle: true));
-        Assert.Equal(5, BattleCombatant.AnimationIdFor(CombatantAnimState.Fleeing, hasBattleIdle: true));
-        Assert.Equal(6, BattleCombatant.AnimationIdFor(CombatantAnimState.Attacking, hasBattleIdle: true));
-        Assert.Equal(7, BattleCombatant.AnimationIdFor(CombatantAnimState.Hurt, hasBattleIdle: true));
-        Assert.Equal(8, BattleCombatant.AnimationIdFor(CombatantAnimState.Dead, hasBattleIdle: true));
-        Assert.Equal(9, BattleCombatant.AnimationIdFor(CombatantAnimState.Skill1, hasBattleIdle: true));
-        Assert.Equal(10, BattleCombatant.AnimationIdFor(CombatantAnimState.Skill2, hasBattleIdle: true));
-    }
-
-    [Fact]
     public void Dead_digimon_alpha_fades_from_25_down_to_10_matching_0x007e79d0()
     {
         Assert.Equal(25, BattleView.DeadAlphaFor(speciesId: 1, frameOffset: 0));
@@ -280,29 +447,6 @@ public sealed class BattleTests
         Assert.Equal(10, BattleView.DeadAlphaFor(speciesId: 1, frameOffset: 20));
         Assert.Equal(0, BattleView.DeadAlphaFor(speciesId: 0xfe, frameOffset: 7));
         Assert.Equal(0, BattleView.DeadAlphaFor(speciesId: 0x141, frameOffset: 0));
-    }
-
-    [Fact]
-    public void Action_gauge_fills_uniformly_and_is_not_jumped_by_server_0x6B()
-    {
-        var status = MakeDigimon(PlayerSer, "Agumon", species: 1, level: 10, stage: 2, hp: 100, maxHp: 100, agi: 25);
-        var combatant = new BattleCombatant(status, BattleTeamSide.Player, slot: 0, walkIn: false);
-
-        // Prime timer at 1000 ms, then tick at 1016 ms (no tick yet), 1032 ms (1 tick, remainder 2 ms preserved), 1060 ms (2nd tick)
-        combatant.UpdateLocalGauge(1000, barsUnlocked: true);
-        int expectedStep = BattleCombatant.LocalGaugeStepPer30Ms(10, 25);
-        combatant.UpdateLocalGauge(1016, barsUnlocked: true);
-        Assert.Equal(0, combatant.Gauge);
-        combatant.UpdateLocalGauge(1032, barsUnlocked: true);
-        Assert.Equal(expectedStep, combatant.Gauge);
-
-        // S2C 0x6B updates ServerGauge (+0x8bc) without jumping visual Gauge (+0xac0)
-        combatant.SyncGauge(500);
-        Assert.Equal(500, combatant.ServerGauge);
-        Assert.Equal(expectedStep, combatant.Gauge);
-
-        combatant.UpdateLocalGauge(1060, barsUnlocked: true);
-        Assert.Equal(expectedStep * 2, combatant.Gauge);
     }
 
     [Fact]
@@ -315,7 +459,7 @@ public sealed class BattleTests
             ["1572", "%s Level Up"],
         ]);
         var chat = new ChatLog();
-        var state = new BattleState();
+        var state = NewState(new FakeAnimations(effectFrames: 30));
         var session = DummySession();
         var actions = new BattleActions(session, state);
         var handlers = new BattleHandlers(session, state, actions, chat, texts);
@@ -337,45 +481,6 @@ public sealed class BattleTests
     }
 
     [Fact]
-    public void Enemy_gauge_is_server_driven_only_and_battle_effects_spawn_for_evo_levelup_and_skills()
-    {
-        var state = new BattleState();
-        var session = DummySession();
-        var actions = new BattleActions(session, state);
-        var handlers = new BattleHandlers(session, state, actions);
-
-        var skill1 = new DigimonSkill(Id: 144, RequiredLevel: 1, Level: 1);
-        var player = MakeDigimon(PlayerSer, "Agumon", species: 1, level: 5, stage: 2, hp: 100, maxHp: 100, vp: 100, skill1: skill1);
-        var enemy = MakeDigimon(EnemySer, "Koromon", species: 2, level: 3, stage: 1, hp: 100, maxHp: 100);
-        handlers.Handle(new BattleCreateS2CPacket([enemy], [player]));
-        handlers.Handle(new BattleBeginS2CPacket());
-
-        // Enemy gauge must NEVER advance client-side; only ServerGauge (+0x8bc) from S2C 0x6B updates it
-        var enemyCombatant = state.TeamB[0];
-        enemyCombatant.UpdateLocalGauge(1000, barsUnlocked: true);
-        enemyCombatant.UpdateLocalGauge(1300, barsUnlocked: true);
-        Assert.Equal(0, enemyCombatant.Gauge);
-        handlers.Handle(new BattleActionCooldownS2CPacket(EnemySer, 250));
-        Assert.Equal(250, enemyCombatant.ServerGauge);
-
-        // Melee skill (AttackType = 1, SkillId = 144) must dash AND queue Skill1 (.ani 9), not basic Attack (.ani 6)
-        var actorEntry = new BattleActionEntry(PlayerSer, 100, 79, 0, 0, BattleActionEntry.AttackMelee, 0, 0, 0, 0, 0, 0, 0, 1);
-        var targetEntry = new BattleActionEntry(EnemySer, 70, 0, 0, 0, 0, BattleActionEntry.HitLanded, 0, 0, 0, 0, 0, 0, 0);
-        handlers.Handle(new BattleActionResultsS2CPacket([actorEntry], [targetEntry], BattleActionResultsS2CPacket.SidePlayer, SkillId: 144));
-        Assert.Equal(CombatantAnimState.DashToTarget, state.TeamA[0].AnimState);
-
-        // Evolution & Level-Up spawn exact v322 effect sprites with exact anchoring/offsets
-        handlers.Handle(new BattleEvolveS2CPacket(player with { SpeciesId = 10, Stage = 3 }));
-        handlers.Handle(new BattleLevelUpS2CPacket(player with { Level = 6 }));
-        var evoEff = Assert.Single(state.Effects, e => e.SpritePath == "Effect\\effect_evolution01.spr");
-        Assert.Equal(BattleEffectSpace.WorldOffset, evoEff.Space);
-        Assert.Equal(-150, evoEff.OffsetX);
-        Assert.Equal(-400, evoEff.OffsetY);
-        var lvlEff = Assert.Single(state.Effects, e => e.SpritePath == "Effect\\effect_levelup.spr");
-        Assert.Equal(BattleEffectSpace.WorldCentered, lvlEff.Space);
-    }
-
-    [Fact]
     public void Skill_use_prints_official_0xdc9_chat_line_in_orange_and_card_slash_uses_screen_center_alpha_16()
     {
         var texts = new DRPG.Client.Text.TextAttach();
@@ -392,7 +497,7 @@ public sealed class BattleTests
             ["card_info"] = [["1001", "Golden Drill X", "1", "1", "ATK", "", "", "", "", "", "", "42"]],
         });
         var chat = new ChatLog();
-        var state = new BattleState();
+        var state = NewState(new FakeAnimations(effectFrames: 30));
         var session = DummySession();
         var actions = new BattleActions(session, state, chat, texts);
         var handlers = new BattleHandlers(session, state, actions, chat, texts, skills, cards);
@@ -416,15 +521,9 @@ public sealed class BattleTests
         Assert.Equal(BattleEffectBlend.Opaque, csBlue.Blend);
         var csLight = Assert.Single(state.Effects, e => e.SpritePath == "Effect\\effect_cardslash_light.spr");
         Assert.Equal(BattleEffectBlend.Additive, csLight.Blend);
-        var airShot = state.TeamA[0].PendingSkillEffect;
-        Assert.NotNull(airShot);
-        Assert.Equal("Effect\\effect_054_sa2.spr", airShot.SpritePath);
-        Assert.Equal(BattleEffectSpace.DirectionalSkillNW, airShot.Space);
-        Assert.Equal(8, airShot.SpawnFrame);
-        Assert.True(airShot.UseActorPosition);
-        // ✅ 0x00af4f60 lines 1974-1983 (base = target + 1 = (8,13)) + 0x00859340 lines 2264-2284 (+3 = (11,16))
-        Assert.Equal(CombatantAnimState.DashToTarget, state.TeamA[0].AnimState);
-        Assert.Equal(new DRPG.Client.World.Cell(11, 16), state.TeamA[0].Destination);
+        // ✅ 0x00af4f60 line 1974: base = target + 1 = (8, 13); the skill command runs at the next cell centre
+        state.Step(0);
+        Assert.Equal(BattleCombatant.Run, state.TeamA[0].State);
     }
 
     [Fact]
@@ -459,7 +558,7 @@ public sealed class BattleTests
             ["3490", "Insufficient EVP."],
         ]);
         var chat = new ChatLog();
-        var state = new BattleState();
+        var state = NewState(new FakeAnimations(effectFrames: 30));
         var session = DummySession();
         var actions = new BattleActions(session, state, chat, texts);
         var handlers = new BattleHandlers(session, state, actions, chat, texts);
@@ -489,8 +588,8 @@ public sealed class BattleTests
         actions.RequestEvolve(0);
         Assert.Contains(chat.Lines, l => l.Text == "Insufficient EVP.");
 
-        // S2C 0xB3 queues throw sound immediately (0x12) and at frame 0x15 (step 42) spawns effect_capture_sucess.spr,
-        // queues "Taming success" in yellow, plays win sound (0x11), and removes the captured enemy
+        // ✅ S2C 0xB3 plays 0x12 at once; frame 0x15 of the beam shows effect_capture_sucess, "Taming success", sound 0x11,
+        // and the captured enemy starts fading out
         state.SetHovered(StandbySer);
         handlers.Handle(new BattleCaptureS2CPacket(Success: true, Tamer: Serial.Empty, Target: inTrainingEnemy, Actor: PlayerSer));
         Assert.True(state.TryDequeueSound(out int firstSfx));
@@ -498,15 +597,14 @@ public sealed class BattleTests
         Assert.False(state.TryDequeueSound(out _));
         Assert.Equal(2, state.TeamB.Count);
 
-        for (int i = 0; i < 42; i++)
-            state.Step((ulong)(i * 33));
-        Assert.True(state.TryDequeueSound(out int secondSfx));
-        Assert.Equal(0x11, secondSfx);
+        StepUntil(state, () => state.Effects.Any(e => e.SpritePath == "Effect\\effect_capture_sucess.spr"));
+        var sounds = new List<int>();
+        while (state.TryDequeueSound(out int sfx))
+            sounds.Add(sfx);
+        Assert.Contains(0x11, sounds);
         Assert.True(state.TryDequeueChat(out var captureMsg));
         Assert.Equal("Taming success", captureMsg.Text);
-        Assert.Contains(state.Effects, e => e.SpritePath == "Effect\\effect_capture_sucess.spr");
-        Assert.Single(state.TeamB);
-        Assert.Equal(Serial.Empty, state.HoveredCombatant);
+        Assert.Equal(7, state.FindEnemy(StandbySer)!.ActionStep);
 
         // S2C 0x4F SystemNoticeMessage (type 1 = gray 0xa0,0xa0,0xa0; type 2 = pink 0xff,0x9f,0xec, ✅ 0x00ac393f)
         var chatHandlers = new ChatHandlers(chat, "Tamer", new DRPG.Client.Features.Field.SpeechBubble());
@@ -515,39 +613,6 @@ public sealed class BattleTests
         Assert.Equal((byte)0xa0, titleLine.Red);
         Assert.Equal((byte)0xa0, titleLine.Green);
         Assert.Equal((byte)0xa0, titleLine.Blue);
-    }
-
-    [Fact]
-    public void Card_slash_pauses_combatant_attack_until_screen_effect_finishes()
-    {
-        var state = new BattleState();
-        var session = DummySession();
-        var actions = new BattleActions(session, state);
-        var handlers = new BattleHandlers(session, state, actions);
-
-        var player = MakeDigimon(PlayerSer, "Agumon", species: 1, level: 5, stage: 2, hp: 100, maxHp: 100);
-        var enemy = MakeDigimon(EnemySer, "Koromon", species: 2, level: 3, stage: 1, hp: 100, maxHp: 100);
-        handlers.Handle(new BattleCreateS2CPacket([enemy], [player]));
-        // Walk combatants to home slots first
-        for (int i = 0; i < 40; i++)
-            state.Step((ulong)(i * 33));
-
-        int startX = state.TeamA[0].WorldX;
-        var actorEntry = new BattleActionEntry(PlayerSer, 100, 100, 0, 0, BattleActionEntry.AttackMelee, 0, CardId0: 74, 0, 0, 1, 0, 0, 1);
-        var targetEntry = new BattleActionEntry(EnemySer, 60, 0, 0, 0, 0, BattleActionEntry.HitLanded, 0, 0, 0, 0, 0, 0, 0);
-        handlers.Handle(new BattleActionResultsS2CPacket([actorEntry], [targetEntry], BattleActionResultsS2CPacket.SidePlayer, SkillId: 0));
-
-        Assert.True(state.IsCardSlashPlaying);
-        // Stepping while Card Slash is playing must keep the attacker paused at its slot
-        for (int i = 0; i < 10; i++)
-            state.Step((ulong)(2000 + i * 33));
-        Assert.Equal(startX, state.TeamA[0].WorldX);
-
-        // Once Card Slash finishes (32 steps headless cap), the attacker resumes dashing toward the enemy
-        for (int i = 0; i < 30; i++)
-            state.Step((ulong)(3000 + i * 33));
-        Assert.False(state.IsCardSlashPlaying);
-        Assert.NotEqual(startX, state.TeamA[0].WorldX);
     }
 
     [Fact]

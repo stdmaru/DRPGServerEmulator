@@ -13,53 +13,7 @@ public enum BattleAttackMode : byte
     Skill2 = 3,
 }
 
-/// <summary>
-/// Combatant visual/movement state in battle (✅ v322 <c>[digimon+0x149]</c> &amp; <c>[digimon+0x208]</c>,
-/// <c>0x007f4080</c>, <c>0x00859340</c>, and <c>0x0085e4c0</c>).
-/// </summary>
-public enum CombatantAnimState : byte
-{
-    /// <summary>Standing in battle slot; uses <c>.ani</c> 17 (<c>0x11</c>) if present, else 1 (<c>0x007f4080</c> line 35).</summary>
-    Idle = 0,
-
-    /// <summary>Walking from entry spawn cell into home slot (<c>.ani</c> 4, <c>0x00ad0160</c>/<c>0x00ad0300</c>).</summary>
-    WalkIn = 1,
-
-    /// <summary>Running to target cell before melee attack (<c>.ani</c> 5, <c>0x00859340</c> line 104).</summary>
-    DashToTarget = 2,
-
-    /// <summary>Playing basic attack (<c>.ani</c> 6, <c>0x007f4080</c> line 40).</summary>
-    Attacking = 3,
-
-    /// <summary>Playing Skill 1 (<c>.ani</c> 9, <c>0x007f4080</c> line 43).</summary>
-    Skill1 = 4,
-
-    /// <summary>Playing Skill 2 (<c>.ani</c> 10, <c>0x007f4080</c> line 49).</summary>
-    Skill2 = 5,
-
-    /// <summary>Post-attack battle-idle recovery cycle before returning (<c>0x007f4080</c> lines 170-173, 210, 302).</summary>
-    PostAttackPause = 6,
-
-    /// <summary>Running back to home slot after attack (<c>.ani</c> 5, <c>0x007f4080</c> line 140).</summary>
-    ReturnToSlot = 7,
-
-    /// <summary>Playing hurt/flinch reaction (<c>.ani</c> 7, <c>0x007f4080</c> line 212; transitions to Dead if HP &lt;= 0).</summary>
-    Hurt = 8,
-
-    /// <summary>Sidestepping 1 cell on MISS (<c>.ani</c> 4, <c>0x00859340</c> lines 596-604).</summary>
-    MissDodgeOut = 9,
-
-    /// <summary>Stepping back to home slot after MISS dodge (<c>.ani</c> 4, <c>0x007f4080</c> lines 56-65).</summary>
-    MissDodgeBack = 10,
-
-    /// <summary>Knocked out (<c>.ani</c> 8, freezes on last frame, <c>0x007f4080</c> lines 241-247).</summary>
-    Dead = 11,
-
-    /// <summary>Running off the battlefield on flee (<c>.ani</c> 5, <c>0x00afaae0</c>).</summary>
-    Fleeing = 12,
-}
-
-/// <summary>Damage popup style passed to <c>0x0085e380</c> / <c>0x00a11d50</c> (<c>[digimon+0x146]</c>).</summary>
+/// <summary>Popup style passed to <c>0x0085e380</c> and drawn by <c>0x00a11d50</c> (<c>[digimon+0x146]</c>).</summary>
 public enum DamageKind : byte
 {
     Hit = 1,
@@ -69,221 +23,265 @@ public enum DamageKind : byte
 }
 
 /// <summary>
-/// Floating damage number or MISS sprite animation over a combatant (✅ v322 <c>0x0085e380</c> / <c>0x0085eb20</c> / <c>0x00a11d50</c>,
-/// rendered with <c>Interface\df_normal_num.spr</c> and <c>Interface\df_normal_text.spr</c>).
+/// ✅ The number popup of one digimon (<c>0x0085e380</c>): one at a time, a new one replaces the old. Its counter
+/// (<c>+0x144</c>) goes 0 → 0x30 one step at a time (<c>0x0085eb20</c>) and then stops (−1).
 /// </summary>
-public sealed class DamagePopup(int damage, DamageKind kind, int worldX, int worldY, int height)
+public sealed record DamagePopup(int Value, DamageKind Kind, int Step)
 {
-    /// <summary>✅ <c>0x0085eb20</c> line 33: <c>[digimon+0x144]</c> ticks from 0 to 0x30 (48 steps = 1.6 s at 30 Hz).</summary>
-    public const int TotalSteps = 0x30;
-
-    public int Damage { get; } = damage;
-    public DamageKind Kind { get; } = kind;
-    public int WorldX { get; } = worldX;
-    public int WorldY { get; } = worldY;
-    public int Height { get; } = height;
-    public int ElapsedSteps { get; private set; }
-    public bool Finished => ElapsedSteps >= TotalSteps;
-
-    public void Step() => ElapsedSteps++;
+    /// <summary>✅ <c>0x0085eb20</c>: the last step drawn.</summary>
+    public const int LastStep = 0x30;
 }
 
-/// <summary>Pending skill VFX scheduled to spawn on the digimon's cast frame (✅ <c>0x00856433</c>).</summary>
-public sealed record PendingSkillEffect(
-    string SpritePath,
-    BattleEffectSpace Space,
-    int SpawnFrame,
-    int WorldX,
-    int WorldY,
-    bool UseActorPosition);
+/// <summary>A command in a digimon's queue (✅ <c>0x007f3b30</c> stores it, <c>0x00859340</c> runs one per cell centre).</summary>
+public readonly record struct BattleCommand(byte Kind, int A, int B, int C = 0, int D = 0, int E = 0)
+{
+    /// <summary>✅ Command numbers of <c>0x00859340</c> (jump table <c>0x0085c06c</c>/<c>0x0085c090</c>).</summary>
+    public const byte Attack = 6, Hit = 7, Skill1 = 9, Skill2 = 10;
+}
+
+/// <summary>One target the attacker hits when its impact frame comes (✅ <c>+0x1b8</c>, <c>+0x23c</c>, <c>+0x250</c>, <c>+0x7e8</c>).</summary>
+public readonly record struct BattleHitTarget(Serial Serial, int Damage, DamageKind Kind, int Extra);
+
+/// <summary>What a digimon in battle calls back into (the battle manager, <c>CGameMgr</c>).</summary>
+public interface IBattleWorld
+{
+    IBattleAnimations Animations { get; }
+
+    BattleCombatant? Find(Serial serial);
+
+    /// <summary>✅ <c>0x00a18890</c>: plays a sound effect.</summary>
+    void PlaySound(int soundId);
+
+    /// <summary>✅ <c>0x00a1b670</c>: starts an effect by id at a world position.</summary>
+    void SpawnEffect(int effectId, int worldX, int worldY, Direction direction);
+
+    /// <summary>✅ <c>0x00ae9140</c>: sends <c>C2S 0x69</c>.</summary>
+    void SendReady();
+
+    /// <summary>✅ Skill type at <c>+0x34</c> of the skill record (1 melee, 2 ranged); 0 when the skill is unknown (❓ column 4 of <c>digimon_skill_us</c>).</summary>
+    int SkillType(uint skillId);
+}
 
 /// <summary>
-/// One digimon participating in a battle (Team A or Team B). Mirrors its <see cref="DigimonStatus"/>, screen/world
-/// coordinates, local action bar fill (✅ v322 <c>0x0085dfd0</c> / <c>0x0085e0b8</c>), reserved action, and
-/// 1:1 animation/movement state machine (✅ <c>0x007f4080</c>, <c>0x0085e5b0</c>, <c>0x00859340</c>, <c>0x0085e4c0</c>).
+/// ✅ One digimon in battle, a port of its per-step update <c>0x007f3df0</c> (battle mode only):
+/// <list type="number">
+/// <item>at a cell centre it runs one queued command (<c>0x00859340</c>);</item>
+/// <item>the state machine (<c>0x007f4080</c>) starts the next animation and handles the end of the current one;</item>
+/// <item>standing away from its destination makes it run (state 5);</item>
+/// <item>the species choreography (<c>0x007f55d0</c> attack, <c>0x007ff330</c> skill 1, <c>0x0082a030</c> skill 2) fires the impact;</item>
+/// <item>after the impact, one target per frame receives its hit command (<c>+0xad0</c>);</item>
+/// <item>walking and running move it (<c>0x0085e5b0</c>), the cell follows the pixel (<c>0x0085e940</c>);</item>
+/// <item>the player's digimon fills its local gauge (<c>0x0085dfd0</c>).</item>
+/// </list>
+/// The frame advances in a second pass after every digimon updated (<see cref="AdvanceFrame"/>, <c>0x007f4cf0</c>).
 /// </summary>
 public sealed class BattleCombatant
 {
-    // ✅ Exact .ani animation IDs verified from 0x007f4080 and 0x0085e4c0
-    public const int AnimStanding = 1;
-    public const int AnimWalk = 4;
-    public const int AnimRun = 5;
-    public const int AnimAttack = 6;
-    public const int AnimHurt = 7;
-    public const int AnimDead = 8;
-    public const int AnimSkill1 = 9;
-    public const int AnimSkill2 = 10;
-    public const int AnimBattleIdle = 0x11;
+    /// <summary>✅ States (<c>+0x149</c>), which are also the <c>.ani</c> animation numbers.</summary>
+    public const byte Standing = 1, Walk = 4, Run = 5, Attacking = 6, Hurt = 7, Dead = 8, Skill1 = 9, Skill2 = 10, Fast = 0xf, BattleIdle = 0x11;
 
-    /// <summary>✅ <c>0x0085dfd0</c>: full action gauge value is 500; local step interval is 30 ms; max step per 30 ms is 50.</summary>
-    public const int DefaultMaxGauge = 500;
-    public const int GaugeStepIntervalMs = 30;
-    public const int MaxGaugeStep = 50;
+    /// <summary>✅ Action steps (<c>+0x208</c>) used by <c>0x007f4080</c>.</summary>
+    public const byte StepNone = 0, StepAttack = 1, StepSkill1 = 2, StepSkill2 = 3, StepDodge = 4, StepDodgeBack = 5,
+        StepImpact = 8, StepReturn = 9, StepReturned = 10, StepRemove = 12;
 
-    /// <summary>
-    /// ✅ Exact battle movement multipliers from <c>0x0085e5b0</c> (<c>*(char*)(digimon+4) == 0</c> in battle):
-    /// base velocity is <see cref="FieldDirection.BaseVelocity"/> (<c>±4, ±2</c>);
-    /// Walk (4) multiplies by 2 (<c>±8, ±4</c> = 8 steps/cell); Run (5) multiplies by 4 (<c>±16, ±8</c> = 4 steps/cell).
-    /// </summary>
-    public const int BattleWalkMultiplier = 2;
-    public const int BattleRunMultiplier = 4;
+    /// <summary>✅ <c>+0xad0</c> when no hit is being handed out (<c>0x007e77e0</c>).</summary>
+    private const int NoDispatch = 6;
 
-    /// <summary>Fallback step durations when running headless without loaded <c>.ani</c> frame counts.</summary>
-    private const int FallbackAttackSteps = 24;
-    private const int FallbackPauseSteps = 12;
-    private const int FallbackHurtSteps = 14;
+    /// <summary>✅ <c>0x0085dfd0</c>: the gauge steps every 30 ms and at most 50 at a time.</summary>
+    public const int DefaultMaxGauge = 500, GaugeStepIntervalMs = 30, MaxGaugeStep = 50;
 
-    public BattleCombatant(DigimonStatus status, BattleTeamSide side, int slot, bool walkIn)
+    private readonly IBattleAnimations _animations;
+    private readonly Queue<BattleCommand> _commands = new();
+    private readonly List<BattleHitTarget> _targets = [];
+    private int _dispatch = NoDispatch;
+    private ulong _lastGaugeTickMs;
+    private bool _gaugeTicking;
+
+    public BattleCombatant(DigimonStatus status, BattleTeamSide side, int slot, bool walkIn, IBattleAnimations animations)
     {
+        _animations = animations;
         Status = status;
         Side = side;
         Slot = slot;
         HomeCell = BattleSlotLayout.SlotCell(side, slot);
-        Direction = BattleSlotLayout.SlotDirection(side);
-
-        var startCell = walkIn ? BattleSlotLayout.EntryStartCell(side, slot) : HomeCell;
-        Cell = startCell.NotNegative();
+        FaceDirection = BattleSlotLayout.SlotDirection(side);
+        Direction = FaceDirection;
         Destination = HomeCell;
-        WorldX = Cell.CenterX;
-        WorldY = Cell.CenterY;
-
-        if (status.Hp <= 0)
-            AnimState = CombatantAnimState.Dead;
-        else if (walkIn)
-            AnimState = CombatantAnimState.WalkIn;
-        else
-            AnimState = CombatantAnimState.Idle;
+        // ✅ 0x00ad0160 / 0x00ad0300: entering, it is placed ±4 cells away in state 5 and runs to its slot; otherwise it stands (1) or lies dead (8).
+        Place(walkIn ? BattleSlotLayout.EntryStartCell(side, slot) : HomeCell);
+        State = walkIn ? Run : status.Hp > 0 ? Standing : Dead;
+        Animation = State;
     }
 
     public DigimonStatus Status { get; private set; }
     public Serial Serial => Status.Serial;
     public BattleTeamSide Side { get; }
     public int Slot { get; }
-    public Cell HomeCell { get; }
-    public Cell Cell { get; private set; }
-    public Cell Destination { get; private set; }
-    public Direction Direction { get; set; }
 
+    /// <summary>✅ <c>+0x20a</c>/<c>+0x20c</c>: the slot cell it returns to.</summary>
+    public Cell HomeCell { get; }
+
+    /// <summary>✅ <c>+0x20e</c>: the direction it faces when standing in its slot and when it starts an attack.</summary>
+    public Direction FaceDirection { get; }
+
+    /// <summary>✅ <c>+0x178</c>/<c>+0x17a</c>.</summary>
+    public Cell Cell { get; private set; }
+
+    /// <summary>✅ <c>+0x17c</c>/<c>+0x17e</c>.</summary>
+    public Cell Destination { get; private set; }
+
+    /// <summary>✅ <c>+0x164</c>.</summary>
+    public Direction Direction { get; private set; }
+
+    /// <summary>✅ <c>+0x168</c>/<c>+0x16c</c>: world pixel.</summary>
     public int WorldX { get; private set; }
     public int WorldY { get; private set; }
-    public int TargetWorldX => Destination.CenterX;
-    public int TargetWorldY => Destination.CenterY;
 
-    public CombatantAnimState AnimState { get; private set; }
-    public int AnimStep { get; private set; }
+    /// <summary>✅ <c>+0x149</c>.</summary>
+    public byte State { get; private set; }
 
-    /// <summary>Initial frame offset for <see cref="CombatantAnimState.PostAttackPause"/> (✅ <c>0x007f4080</c>: 6 for basic attack, 3 for skills).</summary>
-    public int PostAttackStartOffset { get; private set; }
+    /// <summary>✅ <c>+0x180</c>: the animation shown (the state, except state 0x0b).</summary>
+    public byte Animation { get; private set; }
 
-    private CombatantAnimState _queuedAttackState = CombatantAnimState.Attacking;
-    private bool _needsReturnAfterAttack;
-    private bool _impactFired;
-    private bool _notifyActionDoneOnIdle;
+    /// <summary>✅ <c>+0x182</c>: frame offset in the animation.</summary>
+    public int FrameOffset { get; private set; }
 
-    /// <summary>Current visual action gauge (<c>+0xac0</c>, 0..<see cref="MaxGauge"/>), filled exclusively at 30 ms intervals (✅ <c>0x0085dfd0</c>).</summary>
+    /// <summary>✅ <c>+0x188</c>: steps spent on the current frame.</summary>
+    public int FrameTick { get; private set; }
+
+    /// <summary>✅ <c>+0x208</c>.</summary>
+    public byte ActionStep { get; private set; }
+
+    /// <summary>✅ <c>+0x210 == 8</c>: the last hit of the action kills it (set by <c>0x00af4f60</c>).</summary>
+    public bool LethalHitPending { get; private set; }
+
+    /// <summary>✅ <c>+0xb18</c>: it died attacking; <c>C2S 0x69</c> goes out when the dead animation ends.</summary>
+    private bool _readyAfterDeath;
+
+    /// <summary>✅ <c>+0x1a6</c>..<c>+0x1b0</c>: choreography events already fired (index = offset − 0x1a6).</summary>
+    internal readonly bool[] ChoreographyFlags = new bool[11];
+
+    /// <summary>✅ <c>+0xacc</c>: the effect the targets show when hit (set with the impact, <c>0x007f3b00</c>).</summary>
+    public int ImpactEffect { get; private set; } = BattleEffectSprites.DamageDefault;
+
+    public DamagePopup? Popup { get; private set; }
+
+    /// <summary>Current visual action gauge (✅ <c>+0xac0</c>), filled locally every 30 ms (<c>0x0085dfd0</c>).</summary>
     public int Gauge { get; private set; }
 
-    /// <summary>Last server-reported action gauge from S2C <c>0x6B</c> (<c>+0x8bc</c>, ✅ <c>0x00afc930</c>); never overwrites visual <see cref="Gauge"/>.</summary>
+    /// <summary>Last server gauge from S2C <c>0x6B</c> (✅ <c>+0x8bc</c>, <c>0x00afc930</c>).</summary>
     public int ServerGauge { get; private set; }
     public int MaxGauge => Status.MaxActionGauge > 0 ? Status.MaxActionGauge : DefaultMaxGauge;
 
-    /// <summary>Selected attack mode (<c>+0x1b1</c>: 1 = Attack, 2 = Skill 1, 3 = Skill 2).</summary>
     public BattleAttackMode AttackMode { get; set; } = BattleAttackMode.Attack;
-
-    /// <summary>Currently reserved action confirmed by S2C <c>0x35</c>.</summary>
     public BattleActionIcon ReservedIcon { get; private set; } = BattleActionIcon.None;
     public Serial ReservedTarget { get; private set; }
 
-    public bool IsAlive => Status.Hp > 0 && AnimState != CombatantAnimState.Dead && !HasFled;
     public bool HasFled { get; private set; }
-    public bool IsAttackAnim => AnimState is CombatantAnimState.Attacking or CombatantAnimState.Skill1 or CombatantAnimState.Skill2;
-    public bool IsOneShotAnim => IsAttackAnim || AnimState is CombatantAnimState.Hurt or CombatantAnimState.PostAttackPause;
-    public bool IsActingOrReacting => AnimState is CombatantAnimState.DashToTarget or CombatantAnimState.Attacking
-        or CombatantAnimState.Skill1 or CombatantAnimState.Skill2 or CombatantAnimState.PostAttackPause
-        or CombatantAnimState.ReturnToSlot or CombatantAnimState.Hurt
-        or CombatantAnimState.MissDodgeOut or CombatantAnimState.MissDodgeBack;
+    public bool IsDead => State == Dead;
+    public bool IsAlive => Status.Hp > 0 && State != Dead && !HasFled;
 
-    /// <summary>True on the step when this attacker reached its impact frame (<c>0x007f55d0</c>) and pending hits should fire.</summary>
-    public bool PendingImpactReady { get; private set; }
+    /// <summary>✅ <c>+0x149 &lt; 4 || == 0x11</c>: standing (the states the action steps run in).</summary>
+    public bool IsStanding => State < 4 || State == BattleIdle;
 
-    /// <summary>Pending skill sprite effect waiting for the skill animation's cast frame (✅ <c>0x00856433</c>: frame 8 for Patamon Air Shot).</summary>
-    public PendingSkillEffect? PendingSkillEffect { get; private set; }
+    /// <summary>✅ <c>+0x208 == 0x0c</c>: removed from the battle at the end of the step (<c>0x00afde90</c>).</summary>
+    public bool Removed => ActionStep == StepRemove;
 
-    public void QueueSkillEffect(string spritePath, BattleEffectSpace space, int spawnFrame, int worldX, int worldY, bool useActorPosition = false)
-        => PendingSkillEffect = new PendingSkillEffect(spritePath, space, spawnFrame, worldX, worldY, useActorPosition);
+    public int NameHeight => SpeciesTables.NameHeight(Status.SpeciesId, Status.Stage);
 
-    public void ClearPendingSkillEffect() => PendingSkillEffect = null;
+    public IReadOnlyCollection<BattleCommand> Commands => _commands;
+    public IReadOnlyList<BattleHitTarget> Targets => _targets;
 
-    /// <summary>True on the step when this attacker finished returning to its slot and <c>C2S 0x69</c> should be sent (✅ <c>0x007f4080</c> line 160).</summary>
-    public bool ActionCompleted { get; private set; }
-
-    private ulong _lastGaugeTickMs;
-    private bool _gaugeTickInitialized;
-
-    /// <summary>
-    /// ✅ Exact local action gauge step per 30 ms from <c>DigimonRPG.bin @ 0x0085e0b8</c>:
-    /// <c>floor(min(50, (4 - 2.5 / Level) * 4 + Agi / 25))</c>.
-    /// </summary>
+    /// <summary>✅ <c>0x0085e0b8</c>: <c>floor(min(50, (4 − 2.5 / Level) · 4 + Agi / 25))</c> (constants at <c>0x010073b0/c0/c8</c>).</summary>
     public static int LocalGaugeStepPer30Ms(int level, int agi)
     {
-        int clampedLevel = Math.Max(1, level);
-        double value = (4.0 - 2.5 / clampedLevel) * 4.0 + agi / 25.0;
-        int step = (int)Math.Floor(Math.Min(MaxGaugeStep, value));
-        return Math.Max(1, step);
+        double value = (4.0 - 2.5 / Math.Max(1, level)) * 4.0 + agi / 25.0;
+        return (int)Math.Min(MaxGaugeStep, value);
     }
 
-    /// <summary>✅ <c>0x007f4080</c>, <c>0x00ad0160</c>, <c>0x00ad0300</c> &amp; <c>0x00859340</c>: returns the exact <c>.ani</c> animation ID for <paramref name="state"/>.</summary>
-    public static int AnimationIdFor(CombatantAnimState state, bool hasBattleIdle) => state switch
-    {
-        CombatantAnimState.Idle or CombatantAnimState.PostAttackPause => hasBattleIdle ? AnimBattleIdle : AnimStanding,
-        CombatantAnimState.MissDodgeOut or CombatantAnimState.MissDodgeBack => AnimWalk,
-        CombatantAnimState.WalkIn or CombatantAnimState.DashToTarget or CombatantAnimState.ReturnToSlot or CombatantAnimState.Fleeing => AnimRun,
-        CombatantAnimState.Attacking => AnimAttack,
-        CombatantAnimState.Skill1 => AnimSkill1,
-        CombatantAnimState.Skill2 => AnimSkill2,
-        CombatantAnimState.Hurt => AnimHurt,
-        CombatantAnimState.Dead => AnimDead,
-        _ => AnimStanding,
-    };
+    /// <summary>✅ <c>0x007f3b30</c>: queues a command.</summary>
+    public void Enqueue(BattleCommand command) => _commands.Enqueue(command);
 
-    /// <summary>Advances local action bar fill at 30 ms intervals for player digimons only (✅ <c>0x0085dfd0</c>; enemies render server <c>+0x8bc</c> via <c>0x00a0ff79</c>).</summary>
-    public void UpdateLocalGauge(ulong nowMs, bool barsUnlocked)
+    /// <summary>✅ <c>0x00af4f60</c>: the targets the next impact hits (<c>0x007f37a0</c> clears them).</summary>
+    public void SetTargets(IEnumerable<BattleHitTarget> targets)
     {
-        if (Side != BattleTeamSide.Player || !IsAlive || !barsUnlocked || AnimState != CombatantAnimState.Idle)
-        {
-            _gaugeTickInitialized = false;
-            return;
-        }
-        if (!_gaugeTickInitialized)
-        {
-            _lastGaugeTickMs = nowMs;
-            _gaugeTickInitialized = true;
-            return;
-        }
-        if (nowMs < _lastGaugeTickMs)
-        {
-            _lastGaugeTickMs = nowMs;
-            return;
-        }
-        ulong ticks = (nowMs - _lastGaugeTickMs) / GaugeStepIntervalMs;
-        if (ticks == 0)
-            return;
-
-        // ✅ 0x0085dfd0 (0x0085e07c..0x0085e0ff): both teams advance visual +0xac0 with the same formula every 30 ms
-        int step = LocalGaugeStepPer30Ms(Status.Level, Status.Agi);
-        int max = MaxGauge;
-        Gauge = (int)Math.Min(max, Gauge + (long)ticks * step);
-        _lastGaugeTickMs += ticks * GaugeStepIntervalMs;
+        _targets.Clear();
+        _targets.AddRange(targets.Take(5));
     }
 
-    /// <summary>Records authoritative gauge from S2C <c>0x6B</c> into <see cref="ServerGauge"/> without disturbing visual <see cref="Gauge"/> (✅ <c>0x00afc930</c>).</summary>
+    /// <summary>✅ <c>0x00af4f60</c> line 2766: the hit coming kills it.</summary>
+    public void MarkLethal() => LethalHitPending = true;
+
+    /// <summary>✅ <c>0x007f3b00</c>: the impact frame came — hand out the hits from the next frame on.</summary>
+    internal void Impact(int effectId)
+    {
+        ActionStep = StepImpact;
+        _dispatch = 0;
+        ImpactEffect = effectId;
+    }
+
+    /// <summary>One logic step (✅ <c>0x007f3df0</c>, battle mode).</summary>
+    public void Tick(IBattleWorld world, ulong nowMs, bool barsUnlocked)
+    {
+        if (AtCellCentre())
+            RunCommand(world);
+        if (!RunStateMachine(world))
+            return;
+        if (State is Standing or BattleIdle)
+        {
+            if (Cell == Destination)
+                Direction = FaceDirection;
+            else
+                State = Run;
+        }
+        BattleChoreography.Step(this, world);
+        DispatchHits(world);
+        if (State is Walk or Run or Fast)
+        {
+            if (Cell != Destination && AtCellCentre())
+                Direction = FieldDirection.FromTo(Cell, Destination) ?? Direction;
+            Move();
+        }
+        if (AtCellCentre())
+            Cell = Cell.AtPixel(WorldX, WorldY);
+        if (Popup is { } popup)
+            Popup = popup.Step < DamagePopup.LastStep ? popup with { Step = popup.Step + 1 } : null;
+        UpdateLocalGauge(nowMs, barsUnlocked);
+    }
+
+    /// <summary>✅ <c>0x007f4cf0</c>: the frame stays its <c>.ani</c> delay + 1 steps (state 0x0f: 2 steps), then the offset grows.</summary>
+    public void AdvanceFrame()
+    {
+        int delay = State == Fast ? 1 : _animations.FrameDelay(Status.SpeciesId, Animation, Direction, FrameOffset);
+        if (FrameTick >= delay)
+        {
+            FrameOffset++;
+            FrameTick = 0;
+        }
+        else
+        {
+            FrameTick++;
+        }
+    }
+
+    /// <summary>✅ <c>0x0085e4c0</c>: changes the state and restarts its animation (Hurt restarts itself, but not over Dead).</summary>
+    public void SetState(byte state)
+    {
+        if ((State == state && state != Hurt) || (State == Dead && state == Hurt))
+            return;
+        State = state;
+        Animation = state;
+        FrameOffset = 0;
+        FrameTick = 0;
+    }
+
+    /// <summary>✅ S2C <c>0x6B</c> (<c>0x00afc930</c>).</summary>
     public void SyncGauge(int gauge) => ServerGauge = Math.Clamp(gauge, 0, MaxGauge);
 
     public void ResetGauge()
     {
         Gauge = 0;
         ServerGauge = 0;
-        _gaugeTickInitialized = false;
     }
 
     public void SetReservedAction(BattleActionIcon icon, Serial target)
@@ -298,304 +296,383 @@ public sealed class BattleCombatant
         ReservedTarget = Serial.Empty;
     }
 
-    /// <summary>Updates HP/VP/EVP/Gauge from an S2C <c>0x67</c> entry.</summary>
-    /// <param name="allowDeathTransition">
-    /// False when the target is about to play <see cref="StartHurt"/> first (✅ <c>0x007f4080</c> lines 212-220:
-    /// a lethal hit plays Hurt <c>.ani</c> 7 to completion, then transitions to Dead <c>.ani</c> 8).
-    /// </param>
-    public void ApplyActionEntry(BattleActionEntry entry, bool allowDeathTransition = true)
+    /// <summary>Updates VP/EVP/gauge from an S2C <c>0x67</c> entry (HP drops with the hit command).</summary>
+    public void ApplyActionEntry(BattleActionEntry entry)
     {
-        Status = Status with
-        {
-            Hp = Math.Max(0, entry.Hp),
-            Vp = Math.Max(0, entry.Vp),
-            Evp = Math.Max(0, entry.Evp),
-        };
+        Status = Status with { Vp = Math.Max(0, entry.Vp), Evp = Math.Max(0, entry.Evp) };
         SyncGauge(entry.Gauge);
-        if (Status.Hp <= 0)
-        {
-            ClearReservedAction();
-            ResetGauge();
-            if (allowDeathTransition)
-            {
-                AnimState = CombatantAnimState.Dead;
-                AnimStep = 0;
-            }
-        }
     }
 
-    /// <summary>Replaces full <see cref="DigimonStatus"/> (on level-up <c>0x70</c>, evolution <c>0x80</c>/<c>0x81</c>, or end <c>0x84</c>).</summary>
-    public void UpdateStatus(DigimonStatus status)
-    {
-        Status = status;
-        if (status.Hp <= 0)
-        {
-            AnimState = CombatantAnimState.Dead;
-            AnimStep = 0;
-            ClearReservedAction();
-        }
-        else if (AnimState == CombatantAnimState.Dead)
-        {
-            AnimState = CombatantAnimState.Idle;
-            AnimStep = 0;
-        }
-    }
+    /// <summary>✅ <c>0x00af4f60</c> (negative damage): the HP rises at once.</summary>
+    public void Heal(int hp) => Status = Status with { Hp = hp };
 
-    /// <summary>Starts a melee run (<c>.ani</c> 5) to the cell in front of the target followed by <paramref name="attackState"/> (✅ <c>0x00859340</c> line 104).</summary>
-    public void StartMeleeAttack(Cell targetFrontCell, CombatantAnimState attackState = CombatantAnimState.Attacking)
-    {
-        Destination = targetFrontCell.NotNegative();
-        _queuedAttackState = attackState;
-        _needsReturnAfterAttack = true;
-        _impactFired = false;
-        _notifyActionDoneOnIdle = true;
-        PendingImpactReady = false;
-        ActionCompleted = false;
-        Direction = FieldDirection.FromTo(Cell, Destination) ?? BattleSlotLayout.SlotDirection(Side);
-        AnimState = Cell == Destination ? attackState : CombatantAnimState.DashToTarget;
-        AnimStep = 0;
-    }
+    /// <summary>Replaces the full status (level up <c>0x70</c>, evolution <c>0x80</c>/<c>0x81</c>, end <c>0x84</c>).</summary>
+    public void UpdateStatus(DigimonStatus status) => Status = status;
 
-    /// <summary>Starts an in-place attack/skill animation (<c>.ani</c> 6, 9, or 10) without dashing.</summary>
-    public void StartRangedAttack(CombatantAnimState attackState)
-    {
-        _queuedAttackState = attackState;
-        _needsReturnAfterAttack = false;
-        _impactFired = false;
-        _notifyActionDoneOnIdle = true;
-        PendingImpactReady = false;
-        ActionCompleted = false;
-        Direction = BattleSlotLayout.SlotDirection(Side);
-        AnimState = attackState;
-        AnimStep = 0;
-    }
-
-    /// <summary>Starts hurt/flinch (<c>.ani</c> 7) unless already dead (✅ <c>0x0085e4c0</c> line 14).</summary>
-    public void StartHurt()
-    {
-        if (AnimState == CombatantAnimState.Dead)
-            return;
-        AnimState = CombatantAnimState.Hurt;
-        AnimStep = 0;
-    }
-
-    /// <summary>✅ <c>0x00859340</c> lines 595-615 &amp; <c>0x007f4080</c> lines 56-65: sidesteps 1 cell on MISS then walks back.</summary>
-    public void StartMissDodge()
-    {
-        if (AnimState == CombatantAnimState.Dead)
-            return;
-        Destination = new Cell(Math.Max(0, HomeCell.X - 1), HomeCell.Y + 1);
-        AnimState = CombatantAnimState.MissDodgeOut;
-        AnimStep = 0;
-    }
-
+    /// <summary>✅ <c>0x00afaae0</c>: runs off the battlefield.</summary>
     public void StartFlee()
     {
         HasFled = true;
         ClearReservedAction();
         ResetGauge();
         Destination = BattleSlotLayout.FleeTargetCell(Side, HomeCell).NotNegative();
-        Direction = Side == BattleTeamSide.Player ? Direction.SouthEast : Direction.NorthWest;
-        AnimState = CombatantAnimState.Fleeing;
-        AnimStep = 0;
+        SetState(Run);
     }
 
-    public bool ConsumePendingImpact()
+    /// <summary>✅ <c>0x00a4b252</c>: the captured digimon fades out (<c>+0x208 = 7</c>, <c>+0x192 = 2</c>) and is removed.</summary>
+    public void StartCapturedFade()
     {
-        if (!PendingImpactReady)
-            return false;
-        PendingImpactReady = false;
-        return true;
+        ActionStep = 7;
+        CapturedFade = 2;
     }
 
-    public bool ConsumeActionCompleted()
+    /// <summary>✅ <c>+0x192</c> while <see cref="ActionStep"/> is 7 (<c>0x007e79d0</c>): alpha is <c>0x20 − value</c>, +2 per draw.</summary>
+    public int CapturedFade { get; private set; }
+
+    /// <summary>✅ <c>0x007e79d0</c>: one draw of the captured fade; at 0x20 the digimon is removed (<c>+0x208 = 0x0c</c>).</summary>
+    public int StepCapturedFade()
     {
-        if (!ActionCompleted)
-            return false;
-        ActionCompleted = false;
-        return true;
+        int alpha = 0x20 - CapturedFade;
+        if (CapturedFade < 0x20)
+            CapturedFade += 2;
+        else
+            ActionStep = StepRemove;
+        return alpha;
     }
 
-    /// <summary>Called by <see cref="BattleView"/> on the exact impact frame (<c>0x007f55d0</c> line 28: offset 7).</summary>
-    public void NotifyAttackImpact()
+    /// <summary>✅ <c>0x0085e380</c>: shows a number or MISS over the digimon.</summary>
+    public void ShowPopup(int value, DamageKind kind) => Popup = new DamagePopup(value, kind, 0);
+
+    private bool AtCellCentre() =>
+        WorldX % Shared.Formats.Map.MapFile.CellWidth == Shared.Formats.Map.MapFile.CellWidth / 2
+        && WorldY % Shared.Formats.Map.MapFile.CellHeight == Shared.Formats.Map.MapFile.CellHeight / 2;
+
+    private void Place(Cell cell)
     {
-        if (IsAttackAnim && !_impactFired)
+        Cell = cell.NotNegative();
+        WorldX = Cell.CenterX;
+        WorldY = Cell.CenterY;
+    }
+
+    private byte StandingState()
+        => _animations.FrameCount(Status.SpeciesId, BattleIdle, Direction) > 0 ? BattleIdle : Standing;
+
+    /// <summary>✅ <c>0x00859340</c>: runs one queued command.</summary>
+    private void RunCommand(IBattleWorld world)
+    {
+        if (!_commands.TryDequeue(out var command))
+            return;
+        switch (command.Kind)
         {
-            _impactFired = true;
-            PendingImpactReady = true;
+            case BattleCommand.Attack:
+                StartAttack(command, world);
+                break;
+            case BattleCommand.Skill1:
+            case BattleCommand.Skill2:
+                StartSkill(command, world);
+                break;
+            case BattleCommand.Hit:
+                TakeHit(command, world);
+                break;
         }
     }
 
-    /// <summary>Called by <see cref="BattleView"/> when a one-shot <c>.ani</c> finishes its last frame (✅ <c>0x007f4080</c> line 169).</summary>
-    public void NotifyOneShotComplete()
+    /// <summary>✅ <c>0x00859340</c> case 6: runs to the attack cell (species table <c>0x0085c186</c>, <see cref="BattleAttackCells"/>) and attacks.</summary>
+    private void StartAttack(BattleCommand command, IBattleWorld world)
     {
-        if (IsAttackAnim)
-        {
-            if (!_impactFired)
-            {
-                _impactFired = true;
-                PendingImpactReady = true;
-            }
-            if (Status.Hp <= 0)
-            {
-                AnimState = CombatantAnimState.Dead;
-                AnimStep = 0;
-                FinishActionIfPending();
-            }
-            else
-            {
-                // ✅ 0x007f4080 lines 170-173, 210, 302: enter BattleIdle recovery (offset 6 for Attack, 3 for Skill) before returning
-                PostAttackStartOffset = AnimState == CombatantAnimState.Attacking ? 6 : 3;
-                AnimState = CombatantAnimState.PostAttackPause;
-                AnimStep = 0;
-            }
-        }
-        else if (AnimState == CombatantAnimState.PostAttackPause)
-        {
-            if (_needsReturnAfterAttack)
-            {
-                StartReturnToSlot();
-            }
-            else
-            {
-                AnimState = CombatantAnimState.Idle;
-                AnimStep = 0;
-                Direction = BattleSlotLayout.SlotDirection(Side);
-                FinishActionIfPending();
-            }
-        }
-        else if (AnimState == CombatantAnimState.Hurt)
-        {
-            // ✅ 0x007f4080 lines 212-220: after Hurt finishes, transition to Dead if HP <= 0, else Idle
-            AnimState = Status.Hp <= 0 ? CombatantAnimState.Dead : CombatantAnimState.Idle;
-            AnimStep = 0;
-        }
+        ActionStep = StepAttack;
+        Destination = BattleAttackCells.Attack(Status.SpeciesId, FaceDirection, Cell, new Cell(command.A, command.B)).NotNegative();
+        SetState(Run);
     }
 
-    /// <summary>Advances one 30 Hz logic step using exact integer cell physics (✅ <c>0x007f4b10</c> + <c>0x0085e5b0</c>).</summary>
-    /// <param name="drivenByAnimator">True when <see cref="BattleView"/> is driving one-shot <c>.ani</c> completion.</param>
-    public void Step(bool drivenByAnimator = false)
+    /// <summary>✅ <c>0x00859340</c> cases 9 and 10: runs to the skill cell (<see cref="BattleAttackCells"/>) and casts.</summary>
+    private void StartSkill(BattleCommand command, IBattleWorld world)
     {
-        AnimStep++;
-        switch (AnimState)
+        bool second = command.Kind == BattleCommand.Skill2;
+        var skill = second ? Status.Skill2 : Status.Skill1;
+        if (skill.Id == 0)
+            return;
+        var target = new Cell(command.A, command.B);
+        if (BattleAttackCells.CastsInPlace(Status.SpeciesId, second))
         {
-            case CombatantAnimState.WalkIn:
-                // ✅ 0x00ad0160 line 52 & 0x00ad0300 line 110: both teams enter running (.ani 5, ×4)
-                if (StepCells(BattleRunMultiplier))
-                {
-                    Direction = BattleSlotLayout.SlotDirection(Side);
-                    AnimState = Status.Hp <= 0 ? CombatantAnimState.Dead : CombatantAnimState.Idle;
-                    AnimStep = 0;
-                }
-                break;
+            // ✅ 0x0085ab82 (0x34, 200, 0x291) / 0x0085ae20 (0xbd): the skill plays where it stands, without the action step.
+            SetState(second ? Skill2 : Skill1);
+            return;
+        }
+        ActionStep = second ? StepSkill2 : StepSkill1;
+        bool ranged = world.SkillType(skill.Id) == 2;
+        Destination = BattleAttackCells.Skill(Status.SpeciesId, second, ranged, Direction, Cell, target).NotNegative();
+        SetState(Run);
+    }
 
-            case CombatantAnimState.DashToTarget:
-                if (StepCells(BattleRunMultiplier))
-                {
-                    Direction = BattleSlotLayout.SlotDirection(Side);
-                    AnimState = _queuedAttackState;
-                    AnimStep = 0;
-                }
-                break;
+    /// <summary>✅ <c>0x00859340</c> case 7: the hit arrives (popup, effect, sound, HP, Hurt or dodge).</summary>
+    private void TakeHit(BattleCommand command, IBattleWorld world)
+    {
+        int damage = command.A;
+        int effect = command.B;
+        var kind = (DamageKind)command.D;
+        if (damage == 0)
+        {
+            ShowPopup(0, kind);
+            if (kind is not (DamageKind.Miss or DamageKind.Hit))
+            {
+                world.PlaySound(0x14);
+                return;
+            }
+            StartDodge(world);
+            return;
+        }
+        if (kind == DamageKind.Miss)
+        {
+            ShowPopup(0, DamageKind.Miss);
+            if (Status.Hp < 1)
+            {
+                SetState(Dead);
+                return;
+            }
+            StartDodge(world);
+            return;
+        }
+        ShowPopup(damage, kind);
+        world.SpawnEffect(effect, WorldX, WorldY - NameHeight + 0x23, Direction);
+        world.PlaySound(effect switch
+        {
+            0x24 or 0x25 or 0x26 => 3,
+            0x2a or 0x2b => 0xf0,
+            0x34 => 0xf4,
+            _ => 2,
+        });
+        Status = Status with { Hp = Math.Max(0, Status.Hp - Math.Max(0, damage)) };
+        Direction = FaceDirection;
+        SetState(Hurt);
+    }
 
-            case CombatantAnimState.Attacking:
-            case CombatantAnimState.Skill1:
-            case CombatantAnimState.Skill2:
-                if (!drivenByAnimator && AnimStep >= FallbackAttackSteps)
-                    NotifyOneShotComplete();
-                break;
+    /// <summary>✅ <c>0x00859340</c> case 7: MISS steps one cell aside (species 0x313 stays) and walks back.</summary>
+    private void StartDodge(IBattleWorld world)
+    {
+        world.PlaySound(4);
+        ActionStep = StepDodge;
+        Destination = Status.SpeciesId == 0x313 ? HomeCell : new Cell(HomeCell.X - 1, HomeCell.Y + 1).NotNegative();
+    }
 
-            case CombatantAnimState.PostAttackPause:
-                if (!drivenByAnimator && AnimStep >= FallbackPauseSteps)
-                    NotifyOneShotComplete();
-                break;
-
-            case CombatantAnimState.ReturnToSlot:
-                if (StepCells(BattleRunMultiplier))
-                {
-                    Direction = BattleSlotLayout.SlotDirection(Side);
-                    AnimState = Status.Hp <= 0 ? CombatantAnimState.Dead : CombatantAnimState.Idle;
-                    AnimStep = 0;
-                    FinishActionIfPending();
-                }
-                break;
-
-            case CombatantAnimState.Hurt:
-                if (!drivenByAnimator && AnimStep >= FallbackHurtSteps)
-                    NotifyOneShotComplete();
-                break;
-
-            case CombatantAnimState.MissDodgeOut:
-                if (StepCells(BattleWalkMultiplier))
-                {
+    /// <summary>✅ <c>0x007f4080</c>. False when the step stops here (a skill with no record).</summary>
+    private bool RunStateMachine(IBattleWorld world)
+    {
+        Animation = State;
+        if (IsStanding)
+        {
+            switch (ActionStep)
+            {
+                case StepNone:
+                    if (State == Standing && StandingState() == BattleIdle)
+                        State = BattleIdle;
+                    break;
+                case StepAttack:
+                    SetState(Attacking);
+                    Direction = FaceDirection;
+                    break;
+                case StepSkill1:
+                    SetState(Skill1);
+                    Direction = FaceDirection;
+                    break;
+                case StepSkill2:
+                    SetState(Skill2);
+                    Direction = FaceDirection;
+                    if (Status.SpeciesId is 0x34 or 0x84 or 0x291 or 0x365)
+                        world.PlaySound(9);
+                    break;
+                case StepDodge:
+                    SetState(Walk);
+                    ActionStep = StepDodgeBack;
+                    break;
+                case StepDodgeBack:
+                    SetState(Walk);
                     Destination = HomeCell;
-                    AnimState = CombatantAnimState.MissDodgeBack;
-                    AnimStep = 0;
-                }
-                break;
+                    ActionStep = StepNone;
+                    break;
+                case StepReturn:
+                    // ❓ The species chains of 0x34, 0x291, 200, 0xe2, 0x3f3, 0xb2, 0xb5, 0x11e and 0x321 are not ported.
+                    Destination = HomeCell;
+                    SetState(Run);
+                    ActionStep = StepReturned;
+                    break;
+                case StepReturned:
+                    world.SendReady();
+                    ActionStep = StepNone;
+                    _targets.Clear();
+                    break;
+                case 11:
+                    ActionStep = StepRemove;
+                    break;
+            }
+            Animation = State;
+        }
 
-            case CombatantAnimState.MissDodgeBack:
-                if (StepCells(BattleWalkMultiplier))
+        int count = _animations.FrameCount(Status.SpeciesId, Animation, Direction);
+        if (FrameOffset <= count - 1)
+            return true;
+
+        if (ActionStep == StepImpact && (State < 3 || State == BattleIdle))
+            ActionStep = StepReturn;
+        if (State is not (Walk or Run or Fast))
+            Place(Cell);
+
+        int restartOffset = 0;
+        switch (State)
+        {
+            case Walk:
+            case Run:
+            case Fast:
+                break;
+            case Attacking:
+                if (Status.Hp < 1)
                 {
-                    Direction = BattleSlotLayout.SlotDirection(Side);
-                    AnimState = Status.Hp <= 0 ? CombatantAnimState.Dead : CombatantAnimState.Idle;
-                    AnimStep = 0;
+                    SetState(Dead);
+                    _readyAfterDeath = true;
+                }
+                else
+                {
+                    SetState(StandingState());
+                }
+                if (Status.SpeciesId is 0x83 or 0x84 or 0x365)
+                    break;
+                restartOffset = 6;
+                break;
+            case Hurt:
+                if (LethalHitPending)
+                {
+                    SetState(Status.Hp < 1 ? Dead : Standing);
+                    LethalHitPending = false;
+                }
+                else
+                {
+                    SetState(StandingState());
+                }
+                return AfterFrameEnd();
+            case Dead:
+                FrameOffset = count - 1;
+                if (_readyAfterDeath)
+                {
+                    _readyAfterDeath = false;
+                    world.SendReady();
+                    ActionStep = StepNone;
+                    _targets.Clear();
+                }
+                return AfterFrameEnd();
+            case Skill1:
+            case Skill2:
+            {
+                var skill = State == Skill1 ? Status.Skill1 : Status.Skill2;
+                if (skill.Id == 0)
+                    return false;
+                if (Status.Hp < 1)
+                {
+                    _readyAfterDeath = true;
+                    SetState(Dead);
+                }
+                else
+                {
+                    SetState(StandingState());
+                }
+                restartOffset = world.SkillType(skill.Id) != 2 ? 3 : 0;
+                break;
+            }
+            case 0xb:
+                break;
+            default:
+                if ((byte)(State - 4) < 0xd)
+                {
+                    SetState(Standing);
+                    return AfterFrameEnd();
+                }
+                if (Status.Hp < 1)
+                {
+                    SetState(Dead);
+                    break;
                 }
                 break;
-
-            case CombatantAnimState.Fleeing:
-                StepCells(BattleRunMultiplier);
-                break;
         }
+        FrameOffset = restartOffset;
+        return AfterFrameEnd();
     }
 
-    public int NameHeight => SpeciesTables.NameHeight(Status.SpeciesId, Status.Stage);
-
-    private void StartReturnToSlot()
+    /// <summary>✅ <c>0x007f4935</c>: a lethal hit on a digimon that stands with nothing to do kills it at once.</summary>
+    private bool AfterFrameEnd()
     {
-        Destination = HomeCell;
-        Direction = FieldDirection.FromTo(Cell, Destination) ?? BattleSlotLayout.SlotDirection(Side);
-        AnimState = CombatantAnimState.ReturnToSlot;
-        AnimStep = 0;
-    }
-
-    private void FinishActionIfPending()
-    {
-        if (_notifyActionDoneOnIdle)
+        if (IsStanding && LethalHitPending && ActionStep == 6)
         {
-            _notifyActionDoneOnIdle = false;
-            ActionCompleted = true;
+            LethalHitPending = false;
+            SetState(Dead);
         }
+        return true;
     }
 
-    /// <summary>✅ <c>0x007f4b10</c> + <c>0x0085e5b0</c> + <c>0x0085e940</c>: integer cell-by-cell movement landing on cell centres.</summary>
-    private bool StepCells(int multiplier)
+    /// <summary>✅ <c>0x007f3df0</c> (<c>+0xad0</c>, <c>0x00ae11c0</c>): one target per new frame receives hit command 7.</summary>
+    private void DispatchHits(IBattleWorld world)
     {
-        bool atCenter = WorldX % Shared.Formats.Map.MapFile.CellWidth == Shared.Formats.Map.MapFile.CellWidth / 2
-            && WorldY % Shared.Formats.Map.MapFile.CellHeight == Shared.Formats.Map.MapFile.CellHeight / 2;
-
-        if (atCenter)
+        if (_dispatch >= 5)
+            return;
+        if (FrameTick != 0)
+            return;
+        if (_dispatch < _targets.Count && world.Find(_targets[_dispatch].Serial) is { } target)
         {
-            Cell = Cell.AtPixel(WorldX, WorldY);
-            if (Cell == Destination)
-                return true;
-            var nextDir = FieldDirection.FromTo(Cell, Destination);
-            if (nextDir is null)
-                return true;
-            Direction = nextDir.Value;
+            var hit = _targets[_dispatch];
+            target.Enqueue(new BattleCommand(BattleCommand.Hit, hit.Damage, ImpactEffect, 0, (int)hit.Kind, hit.Extra));
         }
+        _dispatch++;
+    }
 
+    /// <summary>✅ <c>0x0085e5b0</c>: arrival stands it (state 1); otherwise it moves the base velocity ×4 running, ×2 walking.</summary>
+    private void Move()
+    {
+        if (Cell == Destination)
+        {
+            SetState(Standing);
+            return;
+        }
         var v = FieldDirection.BaseVelocity(Direction);
+        int multiplier = State switch
+        {
+            Run => 4,
+            Walk => 2,
+            _ => 1,
+        };
         WorldX += v.Dx * multiplier;
         WorldY += v.Dy * multiplier;
+    }
 
-        if (WorldX % Shared.Formats.Map.MapFile.CellWidth == Shared.Formats.Map.MapFile.CellWidth / 2
-            && WorldY % Shared.Formats.Map.MapFile.CellHeight == Shared.Formats.Map.MapFile.CellHeight / 2)
+    /// <summary>
+    /// ✅ <c>0x0085dfd0</c> (player digimon only, vtable <c>0x0100733c</c>): every 30 ms while standing and the bars run
+    /// (after S2C <c>0x69</c>), the gauge grows by <see cref="LocalGaugeStepPer30Ms"/> while below the maximum, then holds it.
+    /// Dead, it is 0. ❓ Map <c>'k'</c> with buff 0x84 (levels 0x15..0x18) divides the step by 4: not ported.
+    /// </summary>
+    private void UpdateLocalGauge(ulong nowMs, bool barsUnlocked)
+    {
+        if (Side != BattleTeamSide.Player)
+            return;
+        if (State == Dead)
         {
-            Cell = Cell.AtPixel(WorldX, WorldY);
-            if (Cell == Destination)
-                return true;
+            Gauge = 0;
+            return;
         }
-        return false;
+        // ✅ Moving or acting it holds (the clock is not reset, so the time catches up when it stands again).
+        if ((byte)(State - 2) < 0xf)
+            return;
+        if (!barsUnlocked)
+        {
+            _gaugeTicking = false;
+            return;
+        }
+        if (!_gaugeTicking)
+        {
+            _gaugeTicking = true;
+            _lastGaugeTickMs = nowMs;
+            return;
+        }
+        ulong ticks = nowMs >= _lastGaugeTickMs ? (nowMs - _lastGaugeTickMs) / GaugeStepIntervalMs : 0;
+        int step = LocalGaugeStepPer30Ms(Status.Level, Status.Agi);
+        for (ulong i = 0; i < ticks; i++)
+            Gauge = Gauge < MaxGauge ? Gauge + step : MaxGauge;
+        _lastGaugeTickMs = nowMs;
     }
 }

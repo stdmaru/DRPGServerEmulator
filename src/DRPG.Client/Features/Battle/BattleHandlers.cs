@@ -21,16 +21,10 @@ public sealed class BattleHandlers(
     CardInfoTable? cards = null)
 {
     // ✅ GameSceneSounds IDs (0x00b4bab0)
-    private const int SoundImpactHeavy = 2;     // be_impact2
-    private const int SoundImpactLight = 3;     // be_impact1
-    private const int SoundMiss = 4;            // be_attackmiss1
     private const int SoundCardSlash = 5;       // effect_slash
     private const int SoundEvolve = 6;          // effect_evol
     private const int SoundBitRinging = 0x0d;   // BIT_Ringing
-    private const int SoundCaptureWin = 0x11;   // be_captwin
-    private const int SoundCaptureThrow = 0x12; // be_dgcapt
     private const int SoundLevelUp = 0x15;      // be_levelup
-    private const int SoundCaptureLose = 0x16;  // be_captlose
 
     // ✅ Official text.bin IDs (0x00afc404, 0x00af6091, 0x00af7043, 0x00aed390, 0x00afde90, 0x0085d3c0)
     private const int TextBattleStart = 0xdb6;
@@ -39,6 +33,7 @@ public sealed class BattleHandlers(
     private const int TextActionFailed = 0xf66;
     private const int TextBitsGained = 0xafa;
     private const int TextLevelUp = 0x624;
+    private const int TextBattleFled = 0xbb1;
 
     public bool Handle(object packet)
     {
@@ -99,7 +94,7 @@ public sealed class BattleHandlers(
                 state.RecordTamerExp(tamerExp);
                 return true;
             case BattleEndS2CPacket end:
-                state.BeginFinish(end.Result);
+                OnBattleEnd(end);
                 return true;
             case DigimonRecoveryS2CPacket recovery:
                 session.UpdatePartyDigimon(recovery.Digimon);
@@ -118,18 +113,16 @@ public sealed class BattleHandlers(
         actions.ConfirmBattle(packet.Battle);
     }
 
+    /// <summary>✅ <c>0x00afb2a0</c>: prints <c>text[0xdb6]</c> ("Start Battle") in yellow; the tamer's leader is the active digimon.</summary>
     private void OnBattleCreate(BattleCreateS2CPacket packet)
     {
-        state.StartBattle(packet);
-        // ✅ 0x00afb2a0 (0x00afc404): prints text 0xdb6 ("Start Battle") in yellow (0xff, 0xff, 0)
+        var leader = session.Character is { Party.Length: > 0 } character ? character.Party[0].Serial : default;
+        state.StartBattle(packet, leader);
         AddOfficialText(TextBattleStart, 0xff, 0xff, 0x00);
     }
 
-    private void OnSummon(BattleSummonS2CPacket packet)
-    {
-        state.SummonDigimon(packet.Position, packet.Digimon);
-        state.StartActionAnimation(30);
-    }
+    /// <summary>✅ <c>0x00afa2c0</c>.</summary>
+    private void OnSummon(BattleSummonS2CPacket packet) => state.SummonDigimon(packet.Position, packet.Digimon);
 
     private void OnFleeDigimon(BattleFleeDigimonS2CPacket packet) => state.FleeDigimon(packet.Digimon);
 
@@ -158,167 +151,88 @@ public sealed class BattleHandlers(
         }
     }
 
+    /// <summary>
+    /// ✅ <c>0x00af4f60</c>: the actor queues its attack or skill towards the first target's slot ± 1 (side 2 acting: +1,
+    /// line 1974) and keeps the list of targets it hits at its impact (<c>+0x1b8</c>): damage = HP now − HP in the packet
+    /// (<c>+0x23c</c>), MISS when 0; a negative damage heals at once (effects 0x77/0x78, sound 0x17); a target the packet
+    /// leaves at 0 HP is marked to die (<c>+0x210 = 8</c>). ❓ Kind overrides by <c>+0x2d08</c> (card effects) are not ported.
+    /// </summary>
     private void OnActionResults(BattleActionResultsS2CPacket packet)
     {
         BattleCombatant? actor = null;
-        byte attackType = BattleActionEntry.AttackMelee;
         bool anyCardActivated = false;
 
-        // 1. Identify actor and update acting team (entries 0..4)
         for (int i = 0; i < packet.ActingTeam.Length; i++)
         {
             var entry = packet.ActingTeam[i];
-            if (entry.IsEmpty)
+            if (entry.IsEmpty || state.Find(entry.Serial) is not { } combatant)
                 continue;
-            var combatant = state.Find(entry.Serial);
-            if (combatant is null)
-                continue;
-
             if (entry.AttackType != 0)
-            {
                 actor = combatant;
-                attackType = entry.AttackType;
-            }
             if (entry.CardId0 != 0 || entry.CardId1 != 0 || entry.CardId2 != 0)
             {
                 anyCardActivated = true;
                 state.ConsumeCardSlashTurn(entry, session.UpdateCardSlotAmount);
                 EchoActivatedCards(combatant.Status.Name, entry);
             }
-            combatant.ApplyActionEntry(entry, allowDeathTransition: combatant != actor);
+            combatant.ApplyActionEntry(entry);
         }
 
-        // 2. Collect target hits (entries 5..9); defer HP drop + Hurt + damage numbers until impact
-        BattleCombatant? primaryTarget = null;
-        int hitSound = packet.SkillId != 0 ? SoundImpactHeavy : SoundImpactLight;
-
+        var hits = new List<BattleHitTarget>();
+        BattleCombatant? firstTarget = null;
         for (int i = 0; i < packet.OtherTeam.Length; i++)
         {
             var entry = packet.OtherTeam[i];
-            if (entry.IsEmpty)
+            if (entry.IsEmpty || state.Find(entry.Serial) is not { } target)
                 continue;
-            var target = state.Find(entry.Serial);
-            if (target is null)
-                continue;
-
             if (entry.CardId0 != 0 || entry.CardId1 != 0 || entry.CardId2 != 0)
             {
                 anyCardActivated = true;
                 state.ConsumeCardSlashTurn(entry, session.UpdateCardSlotAmount);
                 EchoActivatedCards(target.Status.Name, entry);
             }
-
-            if (entry.HitResult is BattleActionEntry.HitLanded or 4 or 5)
+            target.ApplyActionEntry(entry);
+            if (target.Status.Hp <= 0 || entry.HitResult == 0)
+                continue;
+            firstTarget ??= target;
+            int damage = target.Status.Hp - entry.Hp;
+            if (damage < 0)
             {
-                primaryTarget ??= target;
-                int damage = Math.Max(0, target.Status.Hp - Math.Max(0, entry.Hp));
-                var kind = entry.HitResult switch
-                {
-                    4 => DamageKind.Critical,
-                    5 => DamageKind.Special,
-                    _ => DamageKind.Hit,
-                };
-                state.QueuePendingHit(new PendingBattleHit(
-                    target.Serial, entry, damage, kind, TriggerHurt: true, TriggerMissDodge: false, hitSound));
+                target.Heal(entry.Hp);
+                state.SpawnEffect(BattleEffectSprites.RecoveryA, target.WorldX, target.WorldY, target.Direction);
+                state.SpawnEffect(BattleEffectSprites.RecoveryB, target.WorldX, target.WorldY, target.Direction);
+                state.PlaySound(0x17);
             }
-            else if (entry.HitResult == BattleActionEntry.HitMissed)
-            {
-                primaryTarget ??= target;
-                state.QueuePendingHit(new PendingBattleHit(
-                    target.Serial, entry, 0, DamageKind.Miss, TriggerHurt: false, TriggerMissDodge: true, SoundMiss));
-            }
-            else
-            {
-                target.ApplyActionEntry(entry);
-            }
+            var kind = damage == 0 ? DamageKind.Miss : (DamageKind)entry.HitResult;
+            hits.Add(new BattleHitTarget(target.Serial, damage, kind, 0));
+            if (entry.Hp < 1)
+                target.MarkLethal();
         }
 
         if (anyCardActivated)
         {
-            state.QueueSound(SoundCardSlash);
-            // ✅ 0x00af4f60 lines 397-400 + 0x00a452b6 (0x06 opaque color-key) + 0x00a46e0a (0x05 additive):
-            //    Card Slash is screen-centered in 800x600 (0x00a1bdaa)
-            state.SpawnEffect("Effect\\effect_cardslash_blue.spr", BattleEffectSpace.ScreenCenter, 0, 0, stepsPerFrame: 2, blend: BattleEffectBlend.Opaque);
-            state.SpawnEffect("Effect\\effect_cardslash_light.spr", BattleEffectSpace.ScreenCenter, 0, 0, stepsPerFrame: 2, blend: BattleEffectBlend.Additive);
+            state.PlaySound(SoundCardSlash);
+            state.StartCardSlash();
         }
 
-        // 3. Start actor's exact .ani sequence (✅ 0x00af4f60 lines 1520-1645, 0x00859340 & 0x007f4080):
-        //    SkillId == 0 -> Attack (.ani 6); SkillId == Skill1.Id -> Skill1 (.ani 9); SkillId == Skill2.Id -> Skill2 (.ani 10).
-        //    AttackType == 1 (melee) dashes to (targetX ± 1, targetY ± 1) before playing the attack/skill anim; otherwise plays in place.
-        if (actor is not null)
+        if (actor is null || firstTarget is null)
+            return;
+
+        state.SetLastActor(actor);
+        actor.ResetGauge();
+        actor.SetTargets(hits);
+        byte command = BattleCommand.Attack;
+        if (packet.SkillId != 0)
         {
-            actor.ResetGauge();
-
-            CombatantAnimState attackAnim;
-            if (packet.SkillId == 0)
-            {
-                attackAnim = CombatantAnimState.Attacking;
-            }
-            else
-            {
-                bool isSkill2 = packet.SkillId == actor.Status.Skill2.Id && actor.Status.Skill2.Id != 0;
-                attackAnim = isSkill2 ? CombatantAnimState.Skill2 : CombatantAnimState.Skill1;
-                // ✅ 0x00af7043..0x00af70b5: prints text[0xdc9] ("%s used %s skill.") in orange (0xff, 0xa5, 0x00)
-                string skillName = packet.SkillId > 0 ? skills?.Name((uint)packet.SkillId) ?? "" : "";
-                if (!string.IsNullOrEmpty(skillName))
-                    AddOfficialFormattedTwo(TextSkillUsed, actor.Status.Name, skillName, 0xff, 0xa5, 0x00);
-
-                // ✅ 0x00a3da9c + 0x00856433 (frame 8) + 0x00a4d7df/0x00a4d82d + 0x00a46e0a:
-                //    species skill sprite Effect\effect_{spriteId:000}_sa{1|2}.spr (additive), spawned on cast frame
-                int spriteId = Data.SpeciesTables.SpriteId(actor.Status.SpeciesId);
-                string skillSprite = $"Effect\\effect_{spriteId:000}_sa{(isSkill2 ? 2 : 1)}.spr";
-                if (attackType != BattleActionEntry.AttackMelee)
-                {
-                    var dirSpace = actor.Side == BattleTeamSide.Player
-                        ? BattleEffectSpace.DirectionalSkillNW
-                        : BattleEffectSpace.DirectionalSkillSE;
-                    actor.QueueSkillEffect(skillSprite, dirSpace, spawnFrame: 8, actor.WorldX, actor.WorldY, useActorPosition: true);
-                }
-                else if (primaryTarget is not null)
-                {
-                    actor.QueueSkillEffect(skillSprite, BattleEffectSpace.WorldCentered, spawnFrame: 6, primaryTarget.WorldX, primaryTarget.WorldY);
-                }
-            }
-
-            if (primaryTarget is not null)
-            {
-                // ✅ 0x00af4f60 lines 1974-1983: packet handler stores (target.HomeCell ± 1, ± 1) in actor+0x212/+0x21c
-                //    before queuing into 0x00859340 (0x007f3b30 at line 3165).
-                int delta = actor.Side == BattleTeamSide.Player ? 1 : -1;
-                int baseX = Math.Max(0, primaryTarget.HomeCell.X + delta);
-                int baseY = Math.Max(0, primaryTarget.HomeCell.Y + delta);
-
-                World.Cell attackCell;
-                if (packet.SkillId != 0 && attackType != BattleActionEntry.AttackMelee)
-                {
-                    // ✅ 0x00859340 case 9/10 ranged branch (lines 1484-1504, 2264-2284):
-                    //    skill->range == 2 offsets the base cell by ±3 (e.g. (7,12) -> base (8,13) -> (11,16))
-                    int dx = actor.Cell.X < baseX
-                        || (actor.Cell.X == baseX && actor.Side == BattleTeamSide.Enemy)
-                        ? -3 : 3;
-                    int dy = actor.Cell.Y < baseY
-                        || (actor.Cell.Y == baseY && actor.Side == BattleTeamSide.Enemy)
-                        ? -3 : 3;
-                    attackCell = new World.Cell(Math.Max(0, baseX + dx), Math.Max(0, baseY + dy));
-                }
-                else
-                {
-                    // ✅ 0x00859340 case 6 (basic attack) & case 9/10 melee branch: stops at base cell (target ± 1)
-                    attackCell = new World.Cell(baseX, baseY);
-                }
-                actor.StartMeleeAttack(attackCell, attackAnim);
-            }
-            else
-            {
-                actor.StartRangedAttack(attackAnim);
-            }
+            bool second = actor.Status.Skill2.Id != 0 && packet.SkillId == actor.Status.Skill2.Id;
+            command = second ? BattleCommand.Skill2 : BattleCommand.Skill1;
+            // ✅ 0x00af7043: text[0xdc9] ("%s used %s skill.") in orange
+            string skillName = skills?.Name((uint)packet.SkillId) ?? "";
+            if (!string.IsNullOrEmpty(skillName))
+                AddOfficialFormattedTwo(TextSkillUsed, actor.Status.Name, skillName, 0xff, 0xa5, 0x00);
         }
-        else
-        {
-            // No moving actor (e.g., passive/counter): apply hits immediately and finish shortly
-            state.FlushPendingHits();
-            state.StartActionAnimation(18);
-        }
+        int delta = packet.ActingSide == BattleActionResultsS2CPacket.SidePlayer ? 1 : -1;
+        actor.Enqueue(new BattleCommand(command, firstTarget.HomeCell.X + delta, firstTarget.HomeCell.Y + delta));
     }
 
     private void OnReward(BattleRewardBitExpS2CPacket packet)
@@ -328,7 +242,7 @@ public sealed class BattleHandlers(
         {
             // ✅ 0x00afde90 lines 57-60: text 0xafa formatted with bits in gray (0xa0, 0xa0, 0xa0) + BIT_Ringing (0x0d)
             AddOfficialFormatted(TextBitsGained, ((long)packet.Bits).ToString(), 0xa0, 0xa0, 0xa0);
-            state.QueueSound(SoundBitRinging);
+            state.PlaySound(SoundBitRinging);
         }
     }
 
@@ -336,7 +250,7 @@ public sealed class BattleHandlers(
     {
         state.RecordLevelUp(packet.Digimon);
         session.UpdatePartyDigimon(packet.Digimon);
-        state.QueueSound(SoundLevelUp);
+        state.PlaySound(SoundLevelUp);
         // ✅ 0x0085d3c0 lines 82-84: text 0x624 formatted with digimon name in orange (0xff, 0xa5, 0)
         AddOfficialFormatted(TextLevelUp, packet.Digimon.Name, 0xff, 0xa5, 0x00);
     }
@@ -345,15 +259,44 @@ public sealed class BattleHandlers(
     {
         state.RecordEvolution(digimon);
         session.UpdatePartyDigimon(digimon);
-        state.QueueSound(SoundEvolve);
+        state.PlaySound(SoundEvolve);
+    }
+
+    /// <summary>
+    /// ✅ <c>0x00abecd1</c>: 1 → victory, 2 → defeat, 3 → fled (text 0xbb1); 0 is decided by <c>+0xd20</c>
+    /// (❓ not ported: decided here by which team is left).
+    /// </summary>
+    private void OnBattleEnd(BattleEndS2CPacket packet)
+    {
+        BattleOutcome outcome;
+        switch ((byte)packet.Result)
+        {
+            case 1:
+                outcome = BattleOutcome.Victory;
+                break;
+            case 2:
+                outcome = BattleOutcome.Defeat;
+                break;
+            case 0:
+                if (state.TeamB.All(c => !c.IsAlive))
+                    outcome = BattleOutcome.Victory;
+                else if (state.TeamA.All(c => !c.IsAlive))
+                    outcome = BattleOutcome.Defeat;
+                else
+                    outcome = BattleOutcome.Fled;
+                break;
+            default:
+                outcome = BattleOutcome.Fled;
+                AddOfficialText(TextBattleFled, 0xff, 0xff, 0xff);
+                break;
+        }
+        state.BeginFinish(outcome);
     }
 
     private void OnCapture(BattleCaptureS2CPacket packet)
     {
-        // ✅ 0x00af9a30: plays capture throw SFX immediately; result sprite (0x7b/0x7c), chat ("Taming success"/"Taming failure")
-        //    and win/lose SFX (0x11/0x16) fire at frame 0x15 (step 42) of effect_capture_a.spr (0x00a4b1b6..0x00a4b2c5).
+        // ✅ 0x00af9a30
         bool isLocalTamer = session.Character is null || packet.Tamer == session.Character.Serial;
-        state.QueueSound(SoundCaptureThrow);
         if (packet.Success && isLocalTamer && !packet.Target.IsEmpty)
             session.UpdatePartyDigimon(packet.Target);
         state.RecordCaptureResult(packet.Success, packet.Target.Serial, packet.Actor, isLocalTamer);

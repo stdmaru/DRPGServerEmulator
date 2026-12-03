@@ -10,25 +10,41 @@ namespace DRPG.Client.Startup;
 public sealed class DigimonSkillTable
 {
     private readonly FrozenDictionary<uint, string> _names;
+    private readonly FrozenDictionary<uint, byte> _types;
 
-    private DigimonSkillTable(FrozenDictionary<uint, string> names) => _names = names;
+    private DigimonSkillTable(FrozenDictionary<uint, string> names, FrozenDictionary<uint, byte> types)
+    {
+        _names = names;
+        _types = types;
+    }
 
-    public static DigimonSkillTable Empty { get; } = new(FrozenDictionary<uint, string>.Empty);
+    public static DigimonSkillTable Empty { get; } = new(FrozenDictionary<uint, string>.Empty, FrozenDictionary<uint, byte>.Empty);
 
     public string Name(uint skillId) => _names.GetValueOrDefault(skillId, "");
+
+    /// <summary>
+    /// Column 4 of <c>digimon_skill_us</c>: 1 melee, 2 ranged (0 when unknown). ❓ Read by the battle as <c>+0x34</c> of the skill
+    /// record (<c>0x00859340</c>, <c>0x007f4080</c>); the column ↔ field match is not proven.
+    /// </summary>
+    public int Type(uint skillId) => _types.GetValueOrDefault(skillId);
 
     public static DigimonSkillTable From(IReadOnlyDictionary<string, IReadOnlyList<string[]>> tables)
     {
         if (!tables.TryGetValue("digimon_skill", out var rows) || rows.Count == 0)
             return Empty;
         var map = new Dictionary<uint, string>(rows.Count);
+        var types = new Dictionary<uint, byte>(rows.Count);
         foreach (var row in rows)
         {
-            // ✅ digimon_skill_us: col 0 = id, col 1 = required level, col 3 = name (ClientTables.cs)
+            // ✅ digimon_skill_us: col 0 = id, col 1 = required level, col 3 = name, col 4 = type (ClientTables.cs)
             if (row.Length >= 4 && uint.TryParse(row[0], out uint id) && id > 0)
+            {
                 map[id] = row[3];
+                if (row.Length >= 5 && byte.TryParse(row[4], out byte type))
+                    types[id] = type;
+            }
         }
-        return new DigimonSkillTable(map.ToFrozenDictionary());
+        return new DigimonSkillTable(map.ToFrozenDictionary(), types.ToFrozenDictionary());
     }
 
     /// <summary>Applies <c>Language\Digimon_Skill_US.bin</c> (<c>id|kr|en</c> separated by CR) on top of base rows.</summary>
@@ -46,6 +62,6 @@ public sealed class DigimonSkillTable
             if (parts.Length >= 3 && uint.TryParse(parts[0], out uint id) && id > 0 && parts[2].Length > 0)
                 map[id] = parts[2];
         }
-        return new DigimonSkillTable(map.ToFrozenDictionary());
+        return new DigimonSkillTable(map.ToFrozenDictionary(), _types);
     }
 }
