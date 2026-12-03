@@ -249,7 +249,7 @@ public sealed class BattleCombatant
     }
 
     /// <summary>One logic step (✅ <c>0x007f3df0</c>, battle mode).</summary>
-    public void Tick(IBattleWorld world, ulong nowMs, bool barsUnlocked)
+    public void Tick(IBattleWorld world, ulong nowMs, bool barsUnlocked, bool barsRunThrough = false)
     {
         _world = world;
         if (AtCellCentre())
@@ -275,7 +275,7 @@ public sealed class BattleCombatant
             Cell = Cell.AtPixel(WorldX, WorldY);
         if (Popup is { } popup)
             Popup = popup.Step < DamagePopup.LastStep ? popup with { Step = popup.Step + 1 } : null;
-        UpdateLocalGauge(nowMs, barsUnlocked);
+        UpdateLocalGauge(nowMs, barsUnlocked, barsRunThrough);
     }
 
     /// <summary>✅ <c>0x007f4cf0</c>: the frame stays its <c>.ani</c> delay + 1 steps (state 0x0f: 2 steps), then the offset grows.</summary>
@@ -314,6 +314,16 @@ public sealed class BattleCombatant
 
     /// <summary>✅ S2C <c>0x6B</c> (<c>0x00afc930</c>).</summary>
     public void SyncGauge(int gauge) => ServerGauge = Math.Clamp(gauge, 0, MaxGauge);
+
+    /// <summary>✅ <c>0x00af4f60</c>: the actor's local gauge when its command is queued (0, or half with Jumper ROM).</summary>
+    public void SetLocalGauge(int gauge) => Gauge = gauge;
+
+    /// <summary>✅ <c>0x00af4f60</c> (EC Quick/Ulforce/Fastest Speed): <c>+0xac0 = +0x8bc = 500</c>.</summary>
+    public void FillGauge()
+    {
+        Gauge = DefaultMaxGauge;
+        ServerGauge = DefaultMaxGauge;
+    }
 
     public void ResetGauge()
     {
@@ -683,9 +693,11 @@ public sealed class BattleCombatant
     /// <summary>
     /// ✅ <c>0x0085dfd0</c> (player digimon only, vtable <c>0x0100733c</c>): every 30 ms while standing and the bars run
     /// (after S2C <c>0x69</c>), the gauge grows by <see cref="LocalGaugeStepPer30Ms"/> while below the maximum, then holds it.
-    /// Dead, it is 0. ❓ Map <c>'k'</c> with buff 0x84 (levels 0x15..0x18) divides the step by 4: not ported.
+    /// Dead, it is 0. With <c>+0xd24</c> (<paramref name="barsRunThrough"/>, Haste) it fills while acting or moving and
+    /// ignores the lock. ❓ Map <c>'k'</c> with buff 0x84 (levels 0x15..0x18) divides the step by 4 and <c>+0xac4</c> stops
+    /// it (skills 0x259/0x260): not ported.
     /// </summary>
-    private void UpdateLocalGauge(ulong nowMs, bool barsUnlocked)
+    private void UpdateLocalGauge(ulong nowMs, bool barsUnlocked, bool barsRunThrough)
     {
         if (Side != BattleTeamSide.Player)
             return;
@@ -695,9 +707,9 @@ public sealed class BattleCombatant
             return;
         }
         // ✅ Moving or acting it holds (the clock is not reset, so the time catches up when it stands again).
-        if ((byte)(State - 2) < 0xf)
+        if ((byte)(State - 2) < 0xf && !barsRunThrough)
             return;
-        if (!barsUnlocked)
+        if (!barsUnlocked && !barsRunThrough)
         {
             _gaugeTicking = false;
             return;

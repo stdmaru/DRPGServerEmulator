@@ -24,6 +24,8 @@ public sealed class CardAttackContext
     public double BonusCurrentHpDamageFraction { get; set; }
     public bool LeaveOneHp { get; set; }
     public double KeepGaugeFraction { get; set; }
+    /// <summary>✅ <c>+0xd24</c> no cliente: as barras do jogador seguem enchendo até a próxima ação (Haste).</summary>
+    public bool BarsRunThrough { get; set; }
     public bool EvolveNext { get; set; }
     public bool EvolveMax { get; set; }
 

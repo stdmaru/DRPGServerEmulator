@@ -225,6 +225,12 @@ public sealed class BattleState(IBattleAnimations animations, DigimonSkillTable 
     /// <summary>✅ <c>+0x7a8 == 'i'</c>: S2C 0x69 unlocked the bars, S2C 0x68 locks them.</summary>
     public bool BarsUnlocked { get; private set; }
 
+    /// <summary>
+    /// ✅ <c>+0xd24</c> (<c>0x00af4f60</c>): Haste (cards 0x51/0x77/0x2711/0x2712) and EC Ulforce (0x27) / Fastest Speed (0xa8) set
+    /// it; every S2C <c>0x67</c> clears it first. While on, the player's gauges fill through actions and the <c>0x68</c> lock.
+    /// </summary>
+    public bool BarsRunThrough { get; set; }
+
     /// <summary>✅ <c>+0x7ad</c>.</summary>
     public bool InputEnabled => Phase == BattlePhase.Active;
 
@@ -339,6 +345,7 @@ public sealed class BattleState(IBattleAnimations animations, DigimonSkillTable 
         LastActor = null;
         Phase = BattlePhase.Active;
         BarsUnlocked = false;
+        BarsRunThrough = false;
         CaptureMode = false;
         CapturesUsed = 0;
         RemainingCardSlashes = DefaultCardSlashLimit;
@@ -589,6 +596,7 @@ public sealed class BattleState(IBattleAnimations animations, DigimonSkillTable 
         Outcome = outcome;
         Phase = BattlePhase.Finishing;
         BarsUnlocked = false;
+        BarsRunThrough = false;
         CaptureMode = false;
         FinishCounter = FinishCounterStart;
         ResultMark = null;
@@ -600,6 +608,7 @@ public sealed class BattleState(IBattleAnimations animations, DigimonSkillTable 
         var snapshots = _endStatuses.Count > 0 ? _endStatuses.ToArray() : _teamA.Select(c => c.Status).ToArray();
         Phase = BattlePhase.Inactive;
         BarsUnlocked = false;
+        BarsRunThrough = false;
         CaptureMode = false;
         ReadyToReturnToField = false;
         PendingBattleMapLoad = false;
@@ -652,7 +661,7 @@ public sealed class BattleState(IBattleAnimations animations, DigimonSkillTable 
         for (int i = 0; i < team.Count; i++)
         {
             var c = team[i];
-            c.Tick(this, nowMs, BarsUnlocked);
+            c.Tick(this, nowMs, BarsUnlocked, BarsRunThrough);
             if (c.Removed)
             {
                 if (HoveredCombatant == c.Serial)

@@ -11,7 +11,7 @@ Dados: 67 batalhas v322 em `captures.db` (sessões 53, 54, 56 e 58; 362 golpes, 
    - C2S `0x69` (serial da batalha);
    - S2C `0x10` do tamer com estado 11;
    - S2C `0x69` vazio.
-2. **Barras:** a cada **200 ms** o servidor manda um `0x6B` (serial, i32 barra, i32 0) para cada combatente vivo com barra `< 500` (após ~540 ms na abertura e ~200 ms pós-animação). A barra cheia vale **500** (`0x6B` 500 enviado uma única vez).
+2. **Barras:** a cada **200 ms** o servidor manda um `0x6B` (serial, i32 barra, i32 0) para cada combatente vivo com barra `< 500`. A barra cheia vale **500** (`0x6B` 500 enviado uma única vez). Tempos em [barra de ação](#barra-de-ação-por-passo-de-200-ms).
 3. **Escolha (jogador):**
    - O cliente manda C2S `0x35` (50 B): u8 2, u16 ícone (`0x0A` ataque, `0x04` fuga), u8 0, quem age, alvo.
    - O servidor responde com S2C `0x35` (36 B), com o mesmo ícone e o mesmo alvo:
@@ -77,9 +77,11 @@ Dados: 67 batalhas v322 em `captures.db` (sessões 53, 54, 56 e 58; 362 golpes, 
 
 ## Barra de ação (por passo de 200 ms)
 - ✅ **Jogador (fórmula exata do cliente, `DigimonRPG.bin @ 0x0085E0B8`):**
-  - O cliente só começa a encher a barra após a animação de entrada/retorno (`[digimon + 0x149]` sair dos estados `2..16`): **~540 ms** na abertura da batalha (mediana de 536 ms em 76 batalhas) e **~200 ms** na retomada pós-animação (mediana de 196 ms em 272 turnos).
+  - Início da barra no oficial, extrapolado do 1º `0x6B` (`tools/proxy/captures.db`, 199 batalhas): na abertura o `S2C 0x69` sai **~330 ms** depois do `C2S 0x69` (mediana 327 ms) e a barra do jogador começa **~520 ms** depois dele (mediana 522 ms); a dos selvagens ~80 ms depois. Na retomada, todas voltam **~190 ms** depois do `S2C 0x69` (mediana 190 ms em 1160 amostras).
+  - O oficial enche em contínuo e amostra a cada 200 ms: o 1º `0x6B` tem valor parcial (ex.: 103 com step 19, 1 logo depois da retomada) e os seguintes somam `6·step`.
   - Depois disso, anima localmente a cada `30 ms` somando o inteiro `step = ⌊min(50, (4 − 2,5/L)·4 + AGI/25)⌋`. Como descarta o resto de `timeGetTime()`, a 60 FPS cada passo leva **~33,3 ms** (`6` passos a cada `200 ms`).
-  - No emulador, cada passo de `200 ms` soma `6 × step` (após `OpeningDelay = 540 ms` / `ResumeDelay = 200 ms`), mantendo L1 a L160 dentro de `0..+100 ms` da barra visual do cliente.
+  - No emulador, a barra enche em contínuo (`6 × step` por 200 ms) a partir de `OpeningDelay = 850 ms` (jogador) / `WildOpeningDelay = 410 ms` (selvagens), contados do `C2S 0x69`, ou de `ResumeDelay = 190 ms`, e é amostrada a cada 200 ms. O cliente só conta depois da corrida de entrada (~600 ms), então o servidor nunca enche antes da barra visual. O `S2C 0x69` da abertura sai na hora (❓ o oficial esperava ~330 ms).
+  - Haste: a barra do ator zera e as barras do jogador seguem enchendo durante a animação até a próxima ação (o cliente faz o mesmo com `+0xd24`, ver [cliente](../cliente/batalha.md#-sincronia-das-barras-cliente--servidor)).
   - O campo `off296` do bloco de status usa a versão contínua `⌊min(50, (4 − 2,5/L)·4 + AGI/25) · (200/30)⌋` (**26/26 amostras de L1 a L160 com 0 erros**): L1 (AGI 10) → 42, L2 (AGI 12) → 76, L3 (AGI 14) → 88, L10 (AGI 32) → 108, L11 (AGI 60) → 116, L20 (AGI 76) → 123, L160 (AGI 95) → 131.
   - Ao atingir `500`, o servidor envia `0x6B(..., 500)` **uma única vez** e para de enviar para aquele combatente até a ação ocorrer.
 - ✅ **Selvagem:**

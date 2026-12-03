@@ -26,7 +26,18 @@ public sealed class Combatant(Digimon digimon, BattleSide side, Player? owner, W
     public Player? Owner { get; } = owner;
     public WildMember? Wild { get; } = wild;
     public bool IsWild => Owner is null;
-    public int Gauge { get; set; }
+    /// <summary>Barra de ação inteira (o que vai no <c>0x6B</c>/<c>0x67</c>); por dentro enche em contínuo (<see cref="Fill"/>).</summary>
+    public int Gauge
+    {
+        get => (int)Math.Min(BattleFormulas.MaxGauge, Fill);
+        set => Fill = value;
+    }
+    /// <summary>✅ O oficial enche a barra em função do tempo e amostra a cada 200 ms (o 1º <c>0x6B</c> vem com valor parcial).</summary>
+    internal double Fill { get; set; }
+    /// <summary>Instante (relógio da batalha) a partir do qual a barra volta a encher.</summary>
+    internal TimeSpan FillFrom { get; set; } = TimeSpan.MaxValue;
+    /// <summary>Último valor mandado no <c>0x6B</c> (o 500 vai uma vez só).</summary>
+    internal int LastSentGauge { get; set; } = -1;
     /// <summary>✅ Ações feitas na batalha (u16 no offset 134 da entrada do 0x67).</summary>
     public int Actions { get; set; }
     /// <summary>Ação marcada pelo jogador (0x35); acontece quando a barra enche.</summary>
@@ -57,12 +68,18 @@ public sealed class Combatant(Digimon digimon, BattleSide side, Player? owner, W
 /// </summary>
 public sealed class Battle
 {
-    /// <summary>✅ Passo das barras: 200 ms (6 passos visuais de ~33,3 ms do cliente a 60 FPS).</summary>
+    /// <summary>✅ Amostragem das barras: um <c>0x6B</c> a cada 200 ms (6 passos de ~33,3 ms do cliente).</summary>
     public static readonly TimeSpan TickInterval = TimeSpan.FromMilliseconds(200);
-    /// <summary>✅ Atraso após S2C 0x69 na abertura da batalha enquanto a animação de entrada bloqueia a barra no cliente (mediana 536 ms em 76 batalhas).</summary>
-    public static readonly TimeSpan OpeningDelay = TimeSpan.FromMilliseconds(540);
-    /// <summary>✅ Atraso após S2C 0x69 na retomada pós-animação antes da barra voltar a subir (mediana 196 ms em 272 turnos).</summary>
-    public static readonly TimeSpan ResumeDelay = TimeSpan.FromMilliseconds(200);
+    /// <summary>
+    /// ✅ Abertura, contada do <c>C2S 0x69</c>: o oficial responde o <c>0x69</c> em ~330 ms (mediana 327 ms, 167 batalhas) e a
+    /// barra do jogador começa ~520 ms depois disso (mediana 522 ms, 146 amostras extrapoladas do 1º <c>0x6B</c>). O cliente
+    /// só conta depois da caminhada de entrada (~16 passos de 33 ms + 1 de relógio), então fica sempre à frente do servidor.
+    /// </summary>
+    public static readonly TimeSpan OpeningDelay = TimeSpan.FromMilliseconds(850);
+    /// <summary>✅ Abertura dos selvagens: ~80 ms depois do <c>S2C 0x69</c> oficial (mediana 80 ms, 331 amostras) = 410 ms do <c>C2S 0x69</c>.</summary>
+    public static readonly TimeSpan WildOpeningDelay = TimeSpan.FromMilliseconds(410);
+    /// <summary>✅ Retomada pós-animação: as barras voltam ~190 ms depois do <c>S2C 0x69</c> (mediana 190 ms, 1160 amostras).</summary>
+    public static readonly TimeSpan ResumeDelay = TimeSpan.FromMilliseconds(190);
     /// <summary>✅ Selvagens usam skills em ~31 % dos turnos nas capturas v322 (22 de 70 ações) quando têm VP.</summary>
     public const double WildSkillChance = 0.30;
     public const int MaxPerSide = 5;
@@ -78,7 +95,12 @@ public sealed class Battle
     private readonly Dictionary<Player, int> _captureAttempts = [];
     private readonly Dictionary<Player, CardBattleState> _cardStates = [];
     private Phase _phase = Phase.Opening;
+    /// <summary>Relógio da batalha (só anda enquanto alguma barra pode encher).</summary>
+    private TimeSpan _now;
+    /// <summary>Tempo desde a última amostra de 200 ms.</summary>
     private TimeSpan _timer;
+    /// <summary>✅ <c>+0xd24</c> do cliente (Haste): as barras do jogador não param até a próxima ação.</summary>
+    private bool _barsRunThrough;
 
     internal Battle(BattleSystem system, Player player, WildDigimon wild, Func<WildMember, Digimon> enemyOf, Random random)
     {
@@ -139,51 +161,84 @@ public sealed class Battle
     /// <summary>0x69: o cliente terminou de carregar (abertura) ou de animar (depois de cada ação).</summary>
     public void ClientReady(Player player)
     {
-        TimeSpan delay;
         switch (_phase)
         {
             case Phase.Opening:
                 player.Zone?.Broadcast(new RefreshCharacterInfoPacket(player.Character, TamerState.InBattle));
-                delay = OpeningDelay;
+                foreach (var c in All)
+                    c.FillFrom = _now + (c.IsWild ? WildOpeningDelay : OpeningDelay);
                 break;
             case Phase.Animating:
                 ClearDeadChoices();
-                delay = ResumeDelay;
+                foreach (var c in All)
+                    if (!RunsThrough(c))
+                        c.FillFrom = _now + ResumeDelay;
                 break;
             default:
                 return;
         }
         player.Send(new BattleBeginPacket());
         _phase = Phase.Running;
-        _timer = -delay;
+        _timer = TimeSpan.Zero;
     }
 
+    /// <summary>Com Haste, as barras do jogador seguem durante a animação (o cliente ignora o <c>0x68</c>).</summary>
+    private bool RunsThrough(Combatant c) => _barsRunThrough && !c.IsWild;
+
+    /// <summary>
+    /// ✅ As barras enchem em contínuo (<see cref="BattleFormulas.GaugeGain"/> por 200 ms) a partir de <see cref="Combatant.FillFrom"/>
+    /// e são amostradas a cada <see cref="TickInterval"/>: <c>0x6B</c> de quem mudou e, com a barra cheia, a ação.
+    /// </summary>
     internal void Update(TimeSpan dt)
     {
-        if (_phase != Phase.Running) return;
-        _timer += dt;
-        if (_timer < TickInterval) return;
-        _timer -= TickInterval;
-        Step();
+        while (dt > TimeSpan.Zero && (_phase == Phase.Running || (_phase == Phase.Animating && _barsRunThrough)))
+        {
+            var chunk = TickInterval - _timer;
+            if (chunk > dt) chunk = dt;
+            FillGauges(chunk);
+            dt -= chunk;
+            _timer += chunk;
+            if (_timer < TickInterval) continue;
+            _timer = TimeSpan.Zero;
+            Sample();
+        }
     }
 
-    private void Step()
+    private void FillGauges(TimeSpan dt)
+    {
+        var from = _now;
+        _now += dt;
+        foreach (var c in All)
+        {
+            if (c.Digimon.IsKnockedOut || c.GaugeFull) continue;
+            if (_phase != Phase.Running && !RunsThrough(c)) continue;
+            var start = c.FillFrom > from ? c.FillFrom : from;
+            if (start >= _now) continue;
+            double perMs = BattleFormulas.GaugeGain(c.Digimon, c.IsWild) / TickInterval.TotalMilliseconds;
+            c.Fill = Math.Min(BattleFormulas.MaxGauge, c.Fill + perMs * (_now - start).TotalMilliseconds);
+        }
+    }
+
+    private void Sample()
     {
         var alive = All.Where(c => !c.Digimon.IsKnockedOut).ToList();
         foreach (var c in alive)
         {
-            if (c.GaugeFull) continue;
-            c.Gauge = Math.Min(BattleFormulas.MaxGauge, c.Gauge + BattleFormulas.GaugeGain(c.Digimon, c.IsWild));
+            if (c.FillFrom >= _now || c.Gauge == c.LastSentGauge) continue;
+            if (_phase != Phase.Running && !RunsThrough(c)) continue;
+            c.LastSentGauge = c.Gauge;
             Broadcast(new ActionCooldownPacket(c.Digimon.Serial, c.Gauge));
         }
 
         // ✅ quem tem a barra cheia e uma ação age; o selvagem age sozinho, o jogador espera a escolha
-        if (alive.FirstOrDefault(c => c.GaugeFull && (c.IsWild || c.Choice != BattleIcon.None)) is { } actor)
+        if (_phase == Phase.Running
+            && alive.FirstOrDefault(c => c.GaugeFull && (c.IsWild || c.Choice != BattleIcon.None)) is { } actor)
             Act(actor);
     }
 
     private void Act(Combatant actor)
     {
+        _barsRunThrough = false;                // ✅ todo 0x67 começa limpando o +0xd24 do cliente
         if (actor.IsWild)
         {
             var targets = _teamA.Where(c => !c.Digimon.IsKnockedOut).ToList();
@@ -269,6 +324,10 @@ public sealed class Battle
 
         actor.Actions++;
         actor.Gauge = GaugeAfterAttack(plan.Attack);
+        _barsRunThrough = plan.Attack?.BarsRunThrough == true;
+        foreach (var c in All)
+            if (RunsThrough(c))
+                c.FillFrom = _now;
         GrantKnockoutRewards(actor, target, plan);
 
         byte attackType = skill?.Type ?? Data.GameData.SkillInfo.TypeMelee;

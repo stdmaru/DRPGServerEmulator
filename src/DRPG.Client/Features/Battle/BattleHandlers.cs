@@ -35,6 +35,13 @@ public sealed class BattleHandlers(
     private const int TextLevelUp = 0x624;
     private const int TextBattleFled = 0xbb1;
 
+    // ✅ 0x00af4f60 lines 1070-1090: cards that change the actor's gauge
+    private const uint CardJumperRom = 0x34;
+    private static bool IsHasteCard(uint card) => card is 0x51 or 0x77 or 0x2711 or 0x2712;
+
+    // ✅ 0x00af4f60 lines 1373-1430: EC attributes (ec_battle_attribute / ec_attribute ids) that fill gauges
+    private const uint EcQuick = 0x11, EcUlforce = 0x27, EcFastestSpeed = 0xa8;
+
     public bool Handle(object packet)
     {
         switch (packet)
@@ -161,6 +168,10 @@ public sealed class BattleHandlers(
     {
         BattleCombatant? actor = null;
         bool anyCardActivated = false;
+        // ✅ line 372: +0xd24 off; line 357: local_b01 (half gauge) off
+        state.BarsRunThrough = false;
+        bool halfGauge = false;
+        bool ourSideActs = packet.ActingSide == BattleActionResultsS2CPacket.SidePlayer;
 
         for (int i = 0; i < packet.ActingTeam.Length; i++)
         {
@@ -176,6 +187,9 @@ public sealed class BattleHandlers(
                 EchoActivatedCards(combatant.Status.Name, entry);
             }
             combatant.ApplyActionEntry(entry);
+            ApplyGaugeCards(entry, ref halfGauge);
+            if (entry.AttackType != 0)
+                ApplyGaugeEcAttributes(packet, entry, ourSideActs, ref halfGauge);
         }
 
         var hits = new List<BattleHitTarget>();
@@ -219,7 +233,9 @@ public sealed class BattleHandlers(
             return;
 
         state.SetLastActor(actor);
-        actor.ResetGauge();
+        // ✅ line 3137: Jumper ROM leaves half the gauge; otherwise it empties (Haste too, which keeps the bars running).
+        //    ❓ +0x3e7f keeps it untouched: not ported.
+        actor.SetLocalGauge(halfGauge ? actor.MaxGauge / 2 : 0);
         actor.SetTargets(hits);
         byte command = BattleCommand.Attack;
         if (packet.SkillId != 0)
@@ -233,6 +249,56 @@ public sealed class BattleHandlers(
         }
         int delta = packet.ActingSide == BattleActionResultsS2CPacket.SidePlayer ? 1 : -1;
         actor.Enqueue(new BattleCommand(command, firstTarget.HomeCell.X + delta, firstTarget.HomeCell.Y + delta));
+    }
+
+    /// <summary>✅ <c>0x00af4f60</c> lines 1070-1090: Jumper ROM asks for half a gauge (unless Haste already ran), Haste sets <c>+0xd24</c>.</summary>
+    private void ApplyGaugeCards(BattleActionEntry entry, ref bool halfGauge)
+    {
+        foreach (uint card in (ReadOnlySpan<uint>)[entry.CardId0, entry.CardId1, entry.CardId2])
+        {
+            if (card == CardJumperRom)
+            {
+                if (!state.BarsRunThrough)
+                    halfGauge = true;
+            }
+            else if (IsHasteCard(card))
+            {
+                halfGauge = false;
+                state.BarsRunThrough = true;
+            }
+        }
+    }
+
+    /// <summary>
+    /// ✅ <c>0x00af4f60</c> lines 1333-1430 (the actor's EC list, <c>+0x50</c>): Quick (0x11) and Ulforce (0x27) fill the gauges
+    /// of the other digimons of the acting team when it is ours; Ulforce and Fastest Speed (0xa8, the actor's own gauge) also set
+    /// <c>+0xd24</c>. ❓ The other ids (texts, effects, Sloth 0x02/0x3a, Greed 0x34/0x3b/0x70, 100 → 0x14, 0xc5) are not ported.
+    /// </summary>
+    private void ApplyGaugeEcAttributes(BattleActionResultsS2CPacket packet, BattleActionEntry entry, bool ourSideActs,
+        ref bool halfGauge)
+    {
+        foreach (uint ec in entry.EcAttributes)
+        {
+            if (ec is EcQuick or EcUlforce)
+            {
+                foreach (var other in packet.ActingTeam)
+                {
+                    if (ourSideActs && !other.IsEmpty && other.Serial != entry.Serial)
+                        state.Find(other.Serial)?.FillGauge();
+                    if (ec == EcUlforce)
+                    {
+                        halfGauge = false;
+                        state.BarsRunThrough = true;
+                    }
+                }
+            }
+            else if (ec == EcFastestSpeed)
+            {
+                state.Find(entry.Serial)?.FillGauge();
+                halfGauge = false;
+                state.BarsRunThrough = true;
+            }
+        }
     }
 
     private void OnReward(BattleRewardBitExpS2CPacket packet)

@@ -161,7 +161,7 @@ public sealed record BattleFleeTamerS2CPacket(Serial Tamer) : ITwoWayPacket<Batt
 public sealed record BattleActionEntry(
     Serial Serial, int Hp, int Vp, int Evp, int Gauge, byte AttackType, byte HitResult,
     uint CardId0, uint CardId1, uint CardId2, uint CardRemaining0, uint CardRemaining1, uint CardRemaining2,
-    ushort Actions)
+    ushort Actions, uint Ec0 = 0, uint Ec1 = 0, uint Ec2 = 0, uint Ec3 = 0)
 {
     public const int Length = 136;
     public const byte AttackMelee = 1, AttackRanged = 2;
@@ -170,6 +170,9 @@ public sealed record BattleActionEntry(
     public static readonly BattleActionEntry Empty = new(Serial.Empty, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
 
     public bool IsEmpty => Serial == Serial.Empty;
+
+    /// <summary>✅ <c>+0x50..+0x5c</c>: EC attributes (<c>ec_attribute</c>/<c>ec_battle_attribute</c> ids) that fired this action (<c>0x00af4f60</c>).</summary>
+    public uint[] EcAttributes => [Ec0, Ec1, Ec2, Ec3];
 
     public static BattleActionEntry Read(PacketReader r)
     {
@@ -184,9 +187,11 @@ public sealed record BattleActionEntry(
         r.Skip(2);                              // 38..39
         uint c0 = r.ReadU32(), c1 = r.ReadU32(), c2 = r.ReadU32();  // 40..51
         uint r0 = r.ReadU32(), r1 = r.ReadU32(), r2 = r.ReadU32();  // 52..63
-        r.Skip(70);                             // 64..133
+        r.Skip(16);                             // 64..79
+        uint e0 = r.ReadU32(), e1 = r.ReadU32(), e2 = r.ReadU32(), e3 = r.ReadU32();  // 80..95: EC attributes
+        r.Skip(38);                             // 96..133
         ushort actions = r.ReadU16();           // 134
-        return new(serial, hp, vp, evp, gauge, attackType, hitResult, c0, c1, c2, r0, r1, r2, actions);
+        return new(serial, hp, vp, evp, gauge, attackType, hitResult, c0, c1, c2, r0, r1, r2, actions, e0, e1, e2, e3);
     }
 
     public void Write(PacketWriter w)
@@ -206,7 +211,12 @@ public sealed record BattleActionEntry(
         w.WriteU32(CardRemaining0);
         w.WriteU32(CardRemaining1);
         w.WriteU32(CardRemaining2);
-        w.WriteZeros(70);
+        w.WriteZeros(16);
+        w.WriteU32(Ec0);
+        w.WriteU32(Ec1);
+        w.WriteU32(Ec2);
+        w.WriteU32(Ec3);
+        w.WriteZeros(38);
         w.WriteU16(Actions);
     }
 }

@@ -186,10 +186,14 @@ public sealed record KeepGaugeEffect(int Percent) : ICardAttackEffect
     public void Apply(CardAttackContext ctx) => ctx.KeepGaugeFraction = Math.Max(ctx.KeepGaugeFraction, Percent / 100.0);
 }
 
-/// <summary>Haste: mantém a barra cheia, mas não ativa em ataques seguidos (<see cref="CardBattleState"/>).</summary>
+/// <summary>
+/// Haste (✅ cliente <c>0x00af4f60</c>, cards 0x51/0x77/0x2711/0x2712 → <c>+0xd24</c>): a barra do ator zera, mas as barras do
+/// jogador não param durante a animação nem com o <c>0x68</c> até a próxima ação; não ativa em ataques seguidos
+/// (<see cref="CardBattleState"/>).
+/// </summary>
 public sealed record HasteEffect : ICardAttackEffect
 {
-    public void Apply(CardAttackContext ctx) => ctx.KeepGaugeFraction = 1.0;
+    public void Apply(CardAttackContext ctx) => ctx.BarsRunThrough = true;
 }
 
 /// <summary>Evolui para a próxima forma liberada.</summary>

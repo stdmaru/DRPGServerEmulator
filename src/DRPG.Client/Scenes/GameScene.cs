@@ -78,6 +78,8 @@ public sealed class GameScene(GameContext game, Random random) : IScene
     private long _stepsRun;
     private ulong _startMs;
     private ulong _lastNowMs;
+    /// <summary>Nominal time of the logic step being run (<see cref="_startMs"/> + n · 1000 / <see cref="StepsPerSecond"/>).</summary>
+    private ulong _stepNowMs;
     private bool _started;
     private TimeSpan _clockOffset;
     private readonly FrameStats _stats = new();
@@ -498,22 +500,31 @@ public sealed class GameScene(GameContext game, Random random) : IScene
         long due = (long)(nowMs - _startMs) * StepsPerSecond / 1000;
         long steps = Math.Min(due - _stepsRun, MaxStepsPerFrame);
         for (long i = 0; i < steps; i++)
+        {
+            // ✅ 0x0085dfd0 counts (now − last) / 30 ms and drops the rest: each 33.3 ms step must see its own time, or
+            //    steps run back to back in one frame would count 0 and the local gauge would fall behind the server's.
+            _stepNowMs = _startMs + (ulong)((_stepsRun + i + 1) * 1000 / StepsPerSecond);
             Step(viewport);
+        }
         _stepsRun = steps == MaxStepsPerFrame ? due : _stepsRun + Math.Max(0, steps);
     }
 
     /// <summary>One logic step of the field (<see cref="FieldState.Step()"/>) and of its portal swirls.</summary>
-    internal void Step() => Step(Viewport.Original);
+    internal void Step()
+    {
+        _stepNowMs = _lastNowMs;
+        Step(Viewport.Original);
+    }
 
     internal void Step(Viewport viewport)
     {
         if (_battle.IsInBattle)
         {
             _battleView.Step();
-            _battle.Step(_lastNowMs);
+            _battle.Step(_stepNowMs);
             return;
         }
-        _battle.Step(_lastNowMs);
+        _battle.Step(_stepNowMs);
         _state!.Step(viewport);
         _view.Step();
     }

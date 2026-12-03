@@ -243,6 +243,37 @@ public class CardSlashTests
     }
 
     [Fact]
+    public void Haste_empties_the_actor_gauge_and_keeps_player_bars_running_through_the_animation()
+    {
+        InventoryItem? haste = null;
+        var (battle, player, _, _) = StartBattleWithCards(inv => () => haste = inv.CardSlots.Add(81, 5)[0]);
+        Assert.True(battle.EquipCard(player, 0, haste!.Uid, 81));
+
+        var me = battle.TeamA[0];
+        var enemy = battle.TeamB[0];
+        enemy.Gauge = 0;
+        me.Gauge = BattleFormulas.MaxGauge;
+        battle.RequestAction(player, BattleIcon.Attack, me.Digimon.Serial, enemy.Digimon.Serial);
+        for (int i = 0; i < 10 && battle.IsRunning; i++)
+            battle.Update(Battle.TickInterval);
+        Assert.False(battle.IsRunning);
+        Assert.Equal(4u, haste.Amount);
+        Assert.Equal(0, me.Gauge);                           // ✅ cliente: +0xac0 = 0 com +0xd24 ligado
+
+        // ✅ +0xd24: durante a animação a barra do jogador segue enchendo; a do selvagem não
+        int enemyGauge = enemy.Gauge;
+        battle.Update(Battle.TickInterval);
+        Assert.Equal(BattleFormulas.GaugeGain(me.Digimon, wild: false), me.Gauge);
+        Assert.Equal(enemyGauge, enemy.Gauge);
+
+        // na retomada a barra do jogador não espera o ResumeDelay
+        battle.ClientReady(player);
+        int before = me.Gauge;
+        battle.Update(TimeSpan.FromMilliseconds(100));
+        Assert.True(me.Gauge > before);
+    }
+
+    [Fact]
     public void BattleCardHandlers_equip_and_unequip_slots_and_reject_unequipped_bag_cards()
     {
         InventoryItem? equippedDrill = null;

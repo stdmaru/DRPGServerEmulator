@@ -425,6 +425,75 @@ public sealed class BattleTests
     }
 
     [Fact]
+    public void Entry_run_lasts_seventeen_steps_so_the_local_gauge_starts_after_the_server_opening_delay()
+    {
+        var state = NewState();
+        state.StartBattle(new BattleCreateS2CPacket([MakeDigimon(EnemySer, "Yuramon", 1, 2, 1, 100, 100)],
+            [MakeDigimon(PlayerSer, "Agumon", 10, 12, 2, 300, 300)]), PlayerSer);
+        var player = state.TeamA[0];
+        int steps = StepUntil(state, () => player.IsStanding);
+        // ✅ 4 cells × 32 px at 8 px per step + the arrival step: 17 steps of 33.3 ms (~567 ms) before 0x0085dfd0 counts
+        //    (one more to set its clock); the server starts the player's gauge 850 ms after C2S 0x69
+        Assert.Equal(17, steps);
+    }
+
+    [Fact]
+    public void Haste_empties_the_actor_gauge_and_keeps_bars_filling_through_the_action_and_the_lock()
+    {
+        var player = MakeDigimon(PlayerSer, "Agumon", 10, 12, 2, 300, 300, agi: 25);
+        var enemy = MakeDigimon(EnemySer, "Koromon", 2, 3, 1, 100, 100);
+        var (state, handlers) = StartPve(player, enemy, new FakeAnimations(frames: 10));
+        var actor = state.TeamA[0];
+        int step = BattleCombatant.LocalGaugeStepPer30Ms(10, 25);
+        handlers.Handle(new BattleBeginS2CPacket());
+        state.Step(1000);
+        state.Step(1033);
+        Assert.Equal(step, actor.Gauge);
+
+        handlers.Handle(new BattleLockActionBarS2CPacket());
+        var actorEntry = new BattleActionEntry(PlayerSer, 300, 100, 0, 0, BattleActionEntry.AttackMelee, 0, CardId0: 0x51, 0, 0, 4, 0, 0, 1);
+        var targetEntry = new BattleActionEntry(EnemySer, 60, 0, 0, 0, 0, BattleActionEntry.HitLanded, 0, 0, 0, 0, 0, 0, 0);
+        handlers.Handle(new BattleActionResultsS2CPacket([actorEntry], [targetEntry], BattleActionResultsS2CPacket.SidePlayer, 0));
+        Assert.True(state.BarsRunThrough);
+        Assert.Equal(0, actor.Gauge);
+
+        // ✅ +0xd24: locked and running to the target, the gauge still fills (0x0085dfd0 skips both holds)
+        ulong now = 1033;
+        StepUntil(state, () => !state.IsCardSlashPlaying);
+        for (int i = 0; i < 5; i++)
+            state.Step(now += 33);
+        Assert.False(actor.IsStanding);
+        Assert.Equal(step * 5, actor.Gauge);
+
+        // ✅ every 0x67 starts clearing +0xd24
+        var plain = actorEntry with { CardId0 = 0, CardRemaining0 = 0 };
+        handlers.Handle(new BattleActionResultsS2CPacket([plain], [targetEntry], BattleActionResultsS2CPacket.SidePlayer, 0));
+        Assert.False(state.BarsRunThrough);
+    }
+
+    [Fact]
+    public void Jumper_rom_leaves_half_the_gauge_and_fastest_speed_fills_the_server_gauge_and_runs_the_bars()
+    {
+        var player = MakeDigimon(PlayerSer, "Agumon", 10, 12, 2, 300, 300);
+        var enemy = MakeDigimon(EnemySer, "Koromon", 2, 3, 1, 100, 100);
+        var (state, handlers) = StartPve(player, enemy);
+        var actor = state.TeamA[0];
+        var targetEntry = new BattleActionEntry(EnemySer, 90, 0, 0, 0, 0, BattleActionEntry.HitLanded, 0, 0, 0, 0, 0, 0, 0);
+
+        var jumper = new BattleActionEntry(PlayerSer, 300, 100, 0, 250, BattleActionEntry.AttackMelee, 0, CardId0: 0x34, 0, 0, 4, 0, 0, 1);
+        handlers.Handle(new BattleActionResultsS2CPacket([jumper], [targetEntry], BattleActionResultsS2CPacket.SidePlayer, 0));
+        Assert.Equal(actor.MaxGauge / 2, actor.Gauge);
+        Assert.False(state.BarsRunThrough);
+
+        // ✅ EC Fastest Speed (0xa8): +0xac0 = +0x8bc = 500, then +0xd24 empties +0xac0 when the command is queued
+        var fastest = new BattleActionEntry(PlayerSer, 300, 100, 0, 0, BattleActionEntry.AttackMelee, 0, 0, 0, 0, 0, 0, 0, 2, Ec0: 0xa8);
+        handlers.Handle(new BattleActionResultsS2CPacket([fastest], [targetEntry with { Hp = 80 }], BattleActionResultsS2CPacket.SidePlayer, 0));
+        Assert.True(state.BarsRunThrough);
+        Assert.Equal(500, actor.ServerGauge);
+        Assert.Equal(0, actor.Gauge);
+    }
+
+    [Fact]
     public void Damage_popup_is_one_per_digimon_and_lasts_0x30_steps()
     {
         var c = new BattleCombatant(MakeDigimon(PlayerSer, "Agumon", 10, 12, 2, 300, 300), BattleTeamSide.Player, 0, false, new FakeAnimations());

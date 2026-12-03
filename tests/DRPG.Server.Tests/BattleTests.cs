@@ -65,13 +65,15 @@ public class BattleTests
         var battle = Open();
         var me = battle.TeamA[0];
         var enemy = battle.TeamB[0];
-        // ✅ na abertura o servidor aguarda OpeningDelay antes do primeiro passo
+        // ✅ abertura: selvagens começam em WildOpeningDelay, o jogador em OpeningDelay; amostras a cada 200 ms
         Tick();
         Assert.DoesNotContain((ushort)0x6B, _session.SentOpcodes());
+        Advance(Battle.OpeningDelay - Battle.TickInterval);            // 850 ms: amostras em 400, 600 e 800
         Assert.Equal(0, me.Gauge);
-        Advance(Battle.OpeningDelay);
+        Assert.Equal(2 * battle.TeamB.Count, _session.SentOpcodes().Count(o => o == 0x6B));
+        Advance(TimeSpan.FromMilliseconds(150));                      // amostra em 1000: 150 ms de barra (valor parcial)
+        Assert.Equal((int)(BattleFormulas.GaugeGain(me.Digimon, wild: false) / 200.0 * 150), me.Gauge);
         Assert.Equal(1 + battle.TeamB.Count, _session.SentOpcodes().Count(o => o == 0x6B));
-        Assert.Equal(BattleFormulas.GaugeGain(me.Digimon, wild: false), me.Gauge);
 
         // ✅ clicar alterna: marca (1), desmarca (4)
         battle.RequestAction(_player, BattleIcon.Attack, me.Digimon.Serial, enemy.Digimon.Serial);
@@ -101,9 +103,10 @@ public class BattleTests
         Assert.DoesNotContain((ushort)0x6B, _session.SentOpcodes());
         battle.ClientReady(_player);
         Assert.Contains((ushort)0x69, _session.SentOpcodes());
-        Tick();
-        Assert.DoesNotContain((ushort)0x6B, _session.SentOpcodes());
-        Tick();
+        Advance(Battle.ResumeDelay);
+        Assert.Equal(0, me.Gauge);
+        Advance(Battle.TickInterval - Battle.ResumeDelay);            // ✅ 1ª amostra com só 10 ms de barra (oficial: 0x6B 1)
+        Assert.Equal((int)(BattleFormulas.GaugeGain(me.Digimon, wild: false) / 200.0 * 10), me.Gauge);
         Assert.Contains((ushort)0x6B, _session.SentOpcodes());
     }
 
