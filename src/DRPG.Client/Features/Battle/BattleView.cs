@@ -27,8 +27,6 @@ public sealed class BattleView(IFieldSprites sprites, UiSprites ui, EntityPlates
     public const string DefeatMarkSprite = "Effect\\effect_defeatmark.spr";
 
     /// <summary>✅ <c>0x00a159a0</c> lines 9-10 &amp; <c>0x00a11d50</c>: damage digits and HIT/MISS/CRIT text sprites.</summary>
-    public const string DamageNumSprite = "Interface\\df_normal_num.spr";
-    public const string DamageTextSprite = "Interface\\df_normal_text.spr";
 
     /// <summary>✅ <c>0x00a11d50</c> line 177: horizontal step between damage digits (right-to-left).</summary>
     private const int DamageDigitStepX = 0x21;
@@ -375,18 +373,23 @@ public sealed class BattleView(IFieldSprites sprites, UiSprites ui, EntityPlates
     private const int DamageTextBaseOffsetY = -23;
 
     /// <summary>
-    /// ✅ <c>0x00a11d50</c> (sprite set 0 of <c>0x00a151b0</c>; ❓ the set from the <c>0x67</c> byte <c>+0x3735</c> is not read):
-    /// digits right to left, 0x21 px apart, frame <c>phase + digit·10</c> (+100 for CRIT/special). Steps 1..6 bounce
-    /// (<see cref="DamageBounceY"/>, phase = step − 1), 7..18 hold 10 px up (phase 5), from 19 they rise 2 px a step and fade
-    /// (<c>0x56 − 3·step</c>, phase <c>step − 13</c> cycling 6..9). The HIT/CRIT text enters on steps 6..9, holds at (+16, −12)
-    /// and fades from step 19 (<c>0x32 − step</c>); MISS is the text alone (value 0).
+    /// ✅ <c>0x00a11d50</c> with the damage font of <c>+0x3735</c> (<see cref="DamageFonts"/>, <c>0x00a151b0</c>): digits right to
+    /// left, 0x21 px apart. Sets below 5 animate: digit frame <c>phase + digit·10</c> (+100 for CRIT/special), text frame
+    /// <c>text phase + 0/4/8/12</c> (HIT/MISS/CRIT/special); sets from 5 have one frame per glyph (digit, digit + 10; text 0..3)
+    /// and draw their mark (<c>_ef</c>) left of the digits on CRIT/special. Steps 1..6 bounce (set 2: 2 px up a step), 7..18 hold
+    /// 10 px up (phase 5), from 19 they rise and fade (set 2: 10 px a step, alpha <c>0x32 − step</c>, phase <c>(step % 10) / 2 + 5</c>;
+    /// others: 2 px, <c>0x56 − 3·step</c>, phase <c>step − 13</c> cycling 6..9). The text enters on steps 6..9, holds at (+16, −12)
+    /// and fades from step 19 (<c>0x32 − step</c>); MISS is the text alone (value 0). ❓ The number override <c>+0xb14</c> is not ported.
     /// </summary>
     private void DrawDamagePopups(IRenderer renderer, BattleState state, int cameraX, int cameraY)
     {
-        var numFrames = ui.Load(DamageNumSprite);
-        var textFrames = ui.Load(DamageTextSprite);
+        var font = DamageFonts.Of(state.DamageFont);
+        var numFrames = ui.Load(font.Digits);
+        var textFrames = ui.Load(font.Text);
+        var markFrames = font.Mark is { } mark ? ui.Load(mark) : [];
         if (numFrames.Length == 0 || textFrames.Length == 0)
             return;
+        int set = state.DamageFont < DamageFonts.Count ? state.DamageFont : 0;
         DrawTeamPopups(state.TeamB);
         DrawTeamPopups(state.TeamA);
 
@@ -394,12 +397,12 @@ public sealed class BattleView(IFieldSprites sprites, UiSprites ui, EntityPlates
         {
             for (int i = 0; i < team.Count; i++)
                 if (team[i].Popup is { } popup)
-                    DrawPopup(renderer, team[i], popup, numFrames, textFrames, cameraX, cameraY);
+                    DrawPopup(renderer, team[i], popup, set, numFrames, textFrames, markFrames, cameraX, cameraY);
         }
     }
 
-    private void DrawPopup(IRenderer renderer, BattleCombatant c, DamagePopup popup, ITexture[] numFrames, ITexture[] textFrames,
-        int cameraX, int cameraY)
+    private void DrawPopup(IRenderer renderer, BattleCombatant c, DamagePopup popup, int set, ITexture[] numFrames,
+        ITexture[] textFrames, ITexture[] markFrames, int cameraX, int cameraY)
     {
         if (popup.Value < 0)
             return;
@@ -408,11 +411,12 @@ public sealed class BattleView(IFieldSprites sprites, UiSprites ui, EntityPlates
         int y = c.WorldY - cameraY - Math.Min(c.NameHeight, DamageMaxHeight) + DamageOffsetY;
         int textX = x + numFrames[0].Width / 2;
         int textY = y + numFrames[0].Height + DamageTextBaseOffsetY;
+        bool animated = set < DamageFonts.FirstSingleFrameSet;
 
         int numAlpha = 0x20, phase = 0;
         if (step is >= 1 and <= 6)
         {
-            y += DamageBounceY[step];
+            y += set == DamageFonts.OldSet ? -2 * step : DamageBounceY[step];
             phase = step - 1;
         }
         if (step is >= 7 and <= 0x12)
@@ -422,11 +426,20 @@ public sealed class BattleView(IFieldSprites sprites, UiSprites ui, EntityPlates
         }
         if (step > 0x12)
         {
-            y += (0xd - step) * 2;
-            numAlpha = 0x56 - step * 3;
-            phase = step - 0xd;
-            if (phase > 9)
-                phase = (phase & 3) + 6;
+            if (set == DamageFonts.OldSet)
+            {
+                y += (0x11 - step) * 10;
+                numAlpha = 0x32 - step;
+                phase = step % 10 / 2 + 5;
+            }
+            else
+            {
+                y += (0xd - step) * 2;
+                numAlpha = 0x56 - step * 3;
+                phase = step - 0xd;
+                if (phase > 9)
+                    phase = (phase & 3) + 6;
+            }
         }
 
         bool showText = false;
@@ -449,43 +462,49 @@ public sealed class BattleView(IFieldSprites sprites, UiSprites ui, EntityPlates
                 textAlpha = 0x32 - step;
         }
 
-        int textBase;
+        int textFrame;
         if (popup.Value == 0)
         {
             if (!showText || popup.Kind != DamageKind.Miss)
                 return;
-            textBase = 4;
+            textFrame = animated ? textPhase + 4 : 1;
         }
         else
         {
+            bool strong = popup.Kind is DamageKind.Critical or DamageKind.Special;
             string digits = popup.Value.ToString(System.Globalization.CultureInfo.InvariantCulture);
             int digitX = x;
-            int add = popup.Kind is DamageKind.Critical or DamageKind.Special ? 100 : 0;
             for (int d = digits.Length - 1; d >= 0; d--)
             {
-                int frame = Math.Min(phase, 9) + (digits[d] - '0') * 10 + add;
-                if (frame < numFrames.Length)
+                int digit = digits[d] - '0';
+                int frame = -1;
+                if (popup.Kind == DamageKind.Hit)
+                    frame = animated ? Math.Min(phase, 9) + digit * 10 : digit;
+                else if (strong)
+                    frame = animated ? Math.Min(phase, 9) + digit * 10 + 100 : digit + 10;
+                if (frame >= 0 && frame < numFrames.Length)
                     DrawAlpha(renderer, numFrames[frame], digitX, y, numAlpha);
                 digitX -= DamageDigitStepX;
             }
+            if (strong && markFrames.Length > 0)
+                DrawAlpha(renderer, markFrames[0], digitX, y, numAlpha);
             if (!showText)
                 return;
             switch (popup.Kind)
             {
                 case DamageKind.Hit:
-                    textBase = 0;
+                    textFrame = animated ? textPhase : 0;
                     break;
                 case DamageKind.Critical:
-                    textBase = 8;
+                    textFrame = animated ? textPhase + 8 : 2;
                     break;
                 case DamageKind.Special:
-                    textBase = 0xc;
+                    textFrame = animated ? textPhase + 0xc : 3;
                     break;
                 default:
                     return;
             }
         }
-        int textFrame = textBase + textPhase;
         if (textFrame < textFrames.Length)
             DrawAlpha(renderer, textFrames[textFrame], textX, textY, textAlpha);
     }

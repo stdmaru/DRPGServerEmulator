@@ -167,11 +167,17 @@ public sealed class BattleHandlers(
     private void OnActionResults(BattleActionResultsS2CPacket packet)
     {
         BattleCombatant? actor = null;
-        bool anyCardActivated = false;
         // ✅ line 372: +0xd24 off; line 357: local_b01 (half gauge) off
         state.BarsRunThrough = false;
         bool halfGauge = false;
         bool ourSideActs = packet.ActingSide == BattleActionResultsS2CPacket.SidePlayer;
+        // ✅ line 356: the damage font of the popups (+0x3735); lines 380-470: the Card Slash animation and its sound
+        state.DamageFont = packet.DamageFont;
+        if (packet.CardSlashKind != 0)
+        {
+            state.StartCardSlash(packet.CardSlashKind);
+            state.PlaySound(SoundCardSlash);
+        }
 
         for (int i = 0; i < packet.ActingTeam.Length; i++)
         {
@@ -182,7 +188,6 @@ public sealed class BattleHandlers(
                 actor = combatant;
             if (entry.CardId0 != 0 || entry.CardId1 != 0 || entry.CardId2 != 0)
             {
-                anyCardActivated = true;
                 state.ConsumeCardSlashTurn(entry, session.UpdateCardSlotAmount);
                 EchoActivatedCards(combatant.Status.Name, entry);
             }
@@ -201,7 +206,6 @@ public sealed class BattleHandlers(
                 continue;
             if (entry.CardId0 != 0 || entry.CardId1 != 0 || entry.CardId2 != 0)
             {
-                anyCardActivated = true;
                 state.ConsumeCardSlashTurn(entry, session.UpdateCardSlotAmount);
                 EchoActivatedCards(target.Status.Name, entry);
             }
@@ -221,12 +225,6 @@ public sealed class BattleHandlers(
             hits.Add(new BattleHitTarget(target.Serial, damage, kind, 0));
             if (entry.Hp < 1)
                 target.MarkLethal();
-        }
-
-        if (anyCardActivated)
-        {
-            state.PlaySound(SoundCardSlash);
-            state.StartCardSlash();
         }
 
         if (actor is null || firstTarget is null)

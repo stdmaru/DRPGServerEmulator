@@ -362,7 +362,7 @@ public sealed class BattleTests
 
         var actorEntry = new BattleActionEntry(PlayerSer, 300, 100, 0, 0, BattleActionEntry.AttackMelee, 0, CardId0: 74, 0, 0, 2, 0, 0, 1);
         var targetEntry = new BattleActionEntry(EnemySer, 60, 0, 0, 0, 0, BattleActionEntry.HitLanded, 0, 0, 0, 0, 0, 0, 0);
-        handlers.Handle(new BattleActionResultsS2CPacket([actorEntry], [targetEntry], BattleActionResultsS2CPacket.SidePlayer, 0));
+        handlers.Handle(new BattleActionResultsS2CPacket([actorEntry], [targetEntry], BattleActionResultsS2CPacket.SidePlayer, 0, CardSlash0: 1));
         Assert.Equal(BattleState.DefaultCardSlashLimit - 1, state.RemainingCardSlashes);
         Assert.Equal((ushort)2, state.EquippedCards[0]?.Amount);
         Assert.True(state.IsCardSlashPlaying);
@@ -491,6 +491,46 @@ public sealed class BattleTests
         Assert.True(state.BarsRunThrough);
         Assert.Equal(500, actor.ServerGauge);
         Assert.Equal(0, actor.Gauge);
+    }
+
+    [Fact]
+    public void Card_slash_animation_follows_the_0x67_slash_bytes_and_the_font_byte_sets_the_popup_font()
+    {
+        var player = MakeDigimon(PlayerSer, "Agumon", 10, 12, 2, 300, 300);
+        var enemy = MakeDigimon(EnemySer, "Koromon", 2, 3, 1, 100, 100);
+        var (state, handlers) = StartPve(player, enemy);
+        var targetEntry = new BattleActionEntry(EnemySer, 90, 0, 0, 0, 0, BattleActionEntry.HitLanded, 0, 0, 0, 0, 0, 0, 0);
+
+        // ✅ 0x00af4f60 lines 380-391: no slash byte, no animation (the card ids alone do not start it)
+        var withCard = new BattleActionEntry(PlayerSer, 300, 100, 0, 0, BattleActionEntry.AttackMelee, 0, CardId0: 74, 0, 0, 3, 0, 0, 1);
+        handlers.Handle(new BattleActionResultsS2CPacket([withCard], [targetEntry], BattleActionResultsS2CPacket.SidePlayer, 0, DamageFont: 3));
+        Assert.False(state.IsCardSlashPlaying);
+        Assert.Equal(3, state.DamageFont);
+
+        // ✅ case 0x0b (largest of the three bytes): skin pair 0x0e (colour-key) + 0x0f (additive), centred
+        handlers.Handle(new BattleActionResultsS2CPacket([withCard], [targetEntry with { Hp = 80 }], BattleActionResultsS2CPacket.SidePlayer, 0,
+            CardSlash0: 1, CardSlash2: 0x0b));
+        var first = Assert.Single(state.Effects, e => e.Id == 0x0e);
+        var second = Assert.Single(state.Effects, e => e.Id == 0x0f);
+        Assert.Equal(BattleEffectSpace.ScreenCenter, first.Space);
+        Assert.Equal(BattleEffectBlend.Opaque, first.Blend);
+        Assert.Equal(BattleEffectBlend.Additive, second.Blend);
+        Assert.DoesNotContain(state.Effects, e => e.Id is BattleEffectSprites.CardSlashBlue or BattleEffectSprites.CardSlashLight);
+        Assert.True(state.IsCardSlashPlaying);
+    }
+
+    [Theory]
+    [InlineData(0, @"Interface\df_normal_num.spr", @"Interface\df_normal_text.spr", null)]
+    [InlineData(2, @"Interface\df_old_num.spr", @"Interface\df_old_text.spr", null)]
+    [InlineData(3, @"Interface\df_metal_num.spr", @"Interface\df_metal_text.spr", @"Interface\df_metal_ef.spr")]
+    [InlineData(0x2f, @"Interface\df_RedGem_num.spr", @"Interface\df_RedGem_txt.spr", @"Interface\df_RedGem_ef.spr")]
+    [InlineData(0x30, @"Interface\df_normal_num.spr", @"Interface\df_normal_text.spr", null)]
+    public void Damage_font_sets_match_0x00a151b0(int set, string digits, string text, string? mark)
+    {
+        var font = DamageFonts.Of(set);
+        Assert.Equal(digits, font.Digits);
+        Assert.Equal(text, font.Text);
+        Assert.Equal(mark, font.Mark);
     }
 
     [Fact]
@@ -630,7 +670,8 @@ public sealed class BattleTests
 
         var actorEntry = new BattleActionEntry(PlayerSer, 100, 79, 0, 0, 2, 0, CardId0: 1001, 0, 0, 1, 0, 0, 1);
         var targetEntry = new BattleActionEntry(EnemySer, 60, 0, 0, 0, 0, BattleActionEntry.HitLanded, 0, 0, 0, 0, 0, 0, 0);
-        handlers.Handle(new BattleActionResultsS2CPacket([actorEntry], [targetEntry], BattleActionResultsS2CPacket.SidePlayer, SkillId: 90));
+        handlers.Handle(new BattleActionResultsS2CPacket([actorEntry], [targetEntry], BattleActionResultsS2CPacket.SidePlayer, SkillId: 90,
+            CardSlash0: 1));
 
         var cardLine = Assert.Single(chat.Lines, l => l.Text == "'Patamon' used card Golden Drill X .");
         Assert.Equal((byte)0xa4, cardLine.Red);

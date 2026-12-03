@@ -226,9 +226,16 @@ public sealed record BattleActionEntry(
 /// Entries 0..4 are the acting team, 5..9 the other team; followed by acting side (1 = enemy, 2 = player), skill id (0 = basic attack) and 0.
 /// </summary>
 public sealed record BattleActionResultsS2CPacket(
-    BattleActionEntry[] ActingTeam, BattleActionEntry[] OtherTeam, int ActingSide, int SkillId)
+    BattleActionEntry[] ActingTeam, BattleActionEntry[] OtherTeam, int ActingSide, int SkillId,
+    byte CardSlash0 = 0, byte CardSlash1 = 0, byte CardSlash2 = 0, byte DamageFont = 0)
     : ITwoWayPacket<BattleActionResultsS2CPacket>
 {
+    /// <summary>
+    /// ✅ <c>0x00af4f60</c> lines 380-389: the largest of the three Card Slash bytes picks the animation (0 none; 1/2 the
+    /// standard slash; 0x0b..0x14 the slash skins).
+    /// </summary>
+    public byte CardSlashKind => Math.Max(CardSlash0, Math.Max(CardSlash1, CardSlash2));
+
     public const int SideEnemy = 1, SidePlayer = 2;
     public static ushort Opcode => (ushort)MapOpcode.BattleActionResults;
     public static PacketLength Length => PacketLength.Exact(BattleCreateS2CPacket.MaxPerSide * 2 * BattleActionEntry.Length + 12);
@@ -243,8 +250,9 @@ public sealed record BattleActionResultsS2CPacket(
             other[i] = BattleActionEntry.Read(r);
         int side = r.ReadI32();
         int skillId = r.ReadI32();
-        r.ReadI32();
-        return new(acting, other, side, skillId);
+        byte s0 = r.ReadU8(), s1 = r.ReadU8(), s2 = r.ReadU8();   // 1368..1370: Card Slash per slot
+        byte font = r.ReadU8();                                    // 1371: damage font (+0x3735)
+        return new(acting, other, side, skillId, s0, s1, s2, font);
     }
 
     public void Write(PacketWriter w)
@@ -253,7 +261,10 @@ public sealed record BattleActionResultsS2CPacket(
         WriteTeam(w, OtherTeam);
         w.WriteI32(ActingSide);
         w.WriteI32(SkillId);
-        w.WriteI32(0);
+        w.WriteU8(CardSlash0);
+        w.WriteU8(CardSlash1);
+        w.WriteU8(CardSlash2);
+        w.WriteU8(DamageFont);
     }
 
     private static void WriteTeam(PacketWriter w, BattleActionEntry[] team)

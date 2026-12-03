@@ -11,6 +11,12 @@ public static partial class BattleEffectSprites
     /// <summary>✅ <c>0x00af4f60</c> lines 397-400: Card Slash light (additive) and blue (opaque).</summary>
     public const int CardSlashLight = 0x05, CardSlashBlue = 0x06;
 
+    /// <summary>✅ <c>0x00af4f60</c> cases 0x0b..0x14: the Card Slash skins, pairs from 0x0e to 0x21 (RK1..RK6, MK, US, UF, Emotional Runaway).</summary>
+    public const int CardSlashSkinFirst = 0x0e, CardSlashLast = 0x21;
+
+    /// <summary>✅ Init <c>0x00a1bdaa</c> (ids 6..0x21) and <c>0x00a1be09</c> (5): centred in 800×600 and <c>+0x2cfd</c> on.</summary>
+    public static bool IsCardSlash(int id) => id is >= CardSlashLight and <= CardSlashLast;
+
     /// <summary>✅ <c>0x0085d3c0</c>: level up.</summary>
     public const int LevelUp = 0x22;
 
@@ -40,10 +46,12 @@ public static partial class BattleEffectSprites
         int dir = direction == Direction.NorthWest ? 3 : 7;
         if (MotionsById.TryGetValue((id, dir), out var motion))
             return motion;
-        if (id is CardSlashBlue or CardSlashLight)
+        if (IsCardSlash(id))
         {
-            // ✅ 0x00a1bf04/0x00a9f7ec for 5 and 6: speed 1 at (400 − W/2, 300 − H/2); 6 drawn colour-key (0x00b56ff0), 5 additive
-            int blend = id == CardSlashBlue ? (int)BattleEffectBlend.Opaque : (int)BattleEffectBlend.Additive;
+            // ✅ 0x00a1bf04/0x00a9f7ec for 5..0x21: speed 1 at (400 − W/2, 300 − H/2); draw 0x00a452b6 colour-key (6, 7 and the
+            //    even skin ids) or 0x00a46e0a additive (5 and the odd skin ids)
+            bool opaque = id is CardSlashBlue or 7 || (id >= CardSlashSkinFirst && id % 2 == 0);
+            int blend = opaque ? (int)BattleEffectBlend.Opaque : (int)BattleEffectBlend.Additive;
             return EffectMotion.Default with { Id = id, Direction = dir, Speed = 1, Blend = blend, Exact = 1 };
         }
         return EffectMotion.Default with { Id = id, Direction = dir };

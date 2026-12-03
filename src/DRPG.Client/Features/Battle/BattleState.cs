@@ -537,9 +537,7 @@ public sealed class BattleState(IBattleAnimations animations, DigimonSkillTable 
     {
         if (BattleEffectSprites.Path(effectId) is not { } path)
             return null;
-        var space = effectId is BattleEffectSprites.CardSlashBlue or BattleEffectSprites.CardSlashLight
-            ? BattleEffectSpace.ScreenCenter
-            : BattleEffectSpace.World;
+        var space = BattleEffectSprites.IsCardSlash(effectId) ? BattleEffectSpace.ScreenCenter : BattleEffectSpace.World;
         var effect = new BattleEffect(effectId, path, space, worldX, worldY, direction, owner,
             BattleEffectSprites.MotionOf(effectId, direction), animations.EffectFrameCount(path), animations);
         _effects.Add(effect);
@@ -561,11 +559,29 @@ public sealed class BattleState(IBattleAnimations animations, DigimonSkillTable 
 
     public int Roll() => roll();
 
-    /// <summary>✅ <c>0x00af4f60</c> lines 397-400: Card Slash in the screen centre (0x06 blue, opaque, then 0x05 light, additive).</summary>
-    public void StartCardSlash()
+    /// <summary>✅ <c>+0x3735</c> of <c>[DAT_0135a300]</c>: the damage font set the next popups use (byte 1371 of each <c>0x67</c>).</summary>
+    public byte DamageFont { get; set; }
+
+    /// <summary>
+    /// ✅ <c>0x00af4f60</c> lines 392-470, by the largest Card Slash byte of the <c>0x67</c>: 1/2 → 0x06 (blue, opaque) then 0x05
+    /// (light, additive), and in a Battle Zone channel (<c>0x00b39760</c>) also 0x08..0x0d; 0x0b..0x14 → the skin pair <c>0x0e + 2·(kind − 0x0b)</c> and the
+    /// next id; 3..0x0a only the sound. ❓ The Battle Zone ids 0x08..0x0d have their own update/draw (<c>0x00a503e5</c>,
+    /// <c>0x00a4583b</c>..<c>0x00a45971</c>, not extracted) and are skipped; case 0x0b also sets <c>[DAT_01158504]+0x3227</c>.
+    /// </summary>
+    public void StartCardSlash(int kind = 1)
     {
-        StartEffect(BattleEffectSprites.CardSlashBlue, 0, 0);
-        StartEffect(BattleEffectSprites.CardSlashLight, 0, 0);
+        if (kind is 1 or 2)
+        {
+            StartEffect(BattleEffectSprites.CardSlashBlue, 0, 0);
+            StartEffect(BattleEffectSprites.CardSlashLight, 0, 0);
+            return;
+        }
+        if (kind is >= 0x0b and <= 0x14)
+        {
+            int first = BattleEffectSprites.CardSlashSkinFirst + 2 * (kind - 0x0b);
+            StartEffect(first, 0, 0);
+            StartEffect(first + 1, 0, 0);
+        }
     }
 
     public void ConsumeCardSlashTurn(BattleActionEntry entry, Action<uint, uint>? onCardAmountChanged = null)

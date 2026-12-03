@@ -354,6 +354,8 @@ public class CardSlashTests
         Assert.Equal(0u, BitConverter.ToUInt32(atkEntry[40..]));
         Assert.Equal(74u, BitConverter.ToUInt32(atkEntry[44..]));
         Assert.Equal(19u, BitConverter.ToUInt32(atkEntry[48..]));
+        // ✅ 1368..1370: 1 por slot ativado (sessões 56/58: 74 no slot 0 → 01 00 00), 1371 fonte de dano
+        Assert.Equal(new byte[] { 0, 1, 1, 0 }, atk0x67.AsSpan(PacketHeader.Length + 1368, 4).ToArray());
         Assert.Equal(0u, BitConverter.ToUInt32(atkEntry[52..]));
         Assert.Equal(49u, BitConverter.ToUInt32(atkEntry[56..]));
         Assert.Equal(0u, BitConverter.ToUInt32(atkEntry[60..]));
@@ -376,6 +378,7 @@ public class CardSlashTests
         // Na entrada do defensor (posição 5 do 0x67 = 5 × 136 = 680)
         var defEntry = def0x67.AsSpan(PacketHeader.Length + 5 * ActionResultsPacket.EntryLength, ActionResultsPacket.EntryLength);
         Assert.Equal(5u, BitConverter.ToUInt32(defEntry[40..]));
+        Assert.Equal(new byte[] { 1, 0, 0, 0 }, def0x67.AsSpan(PacketHeader.Length + 1368, 4).ToArray());
         Assert.Equal(0u, BitConverter.ToUInt32(defEntry[44..]));
         Assert.Equal(0u, BitConverter.ToUInt32(defEntry[48..]));
         Assert.Equal(2u, BitConverter.ToUInt32(defEntry[52..]));

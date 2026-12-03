@@ -137,7 +137,9 @@ public sealed class LockActionBarPacket : ServerPacket
 
 /// <summary>
 /// 0x67: resultado de uma ação. ✅ Time de quem age nas posições 0..4, o outro em 5..9, 136 bytes por posição;
-/// depois u32 lado (1 inimigo, 2 jogador), u32 skill (0 = ataque básico), u32 0. Layout em docs/mecanicas/batalha.md.
+/// depois u32 lado (1 inimigo, 2 jogador), u32 skill (0 = ataque básico), 3 bytes de Card Slash (✅ 1 no slot cujo card
+/// ativou; o cliente escolhe a animação pelo maior, <c>0x00af4f60</c>) e 1 byte da fonte de dano (<c>+0x3735</c>).
+/// Layout em docs/mecanicas/batalha.md.
 /// </summary>
 public sealed class ActionResultsPacket(
     IReadOnlyList<Combatant> actingTeam, IReadOnlyList<Combatant> otherTeam, Combatant actor,
@@ -155,7 +157,9 @@ public sealed class ActionResultsPacket(
         WriteTeam(w, otherTeam);
         w.WriteI32(actor.Side == BattleSide.B ? 1 : 2);
         w.WriteI32(skillId);                    // ✅ skill (0 = ataque básico)
-        w.WriteI32(0);
+        for (int slot = 0; slot < 3; slot++)    // ✅ 1368..1370: 1 por slot de card ativado (ataque ou defesa)
+            w.WriteU8(activatedCards?.Values.Any(cards => cards[slot] is not null) == true ? (byte)1 : (byte)0);
+        w.WriteU8(0);                           // 1371 ❓ fonte de dano (df_*_num.spr), item cosmético ainda sem suporte
     }
 
     private void WriteTeam(PacketWriter w, IReadOnlyList<Combatant> team)
