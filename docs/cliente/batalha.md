@@ -32,7 +32,7 @@ Cada digimon roda a própria lógica por passo de 30 Hz (`BattleCombatant.Tick`)
 8. **Barra local** (`0x0085dfd0`, só digimon do jogador): a cada 30 ms parado e com as barras liberadas (`S2C 0x69`), soma `⌊min(50, (4 − 2,5/L)·4 + AGI/25)⌋` enquanto abaixo do máximo (pode passar uma vez), senão trava no máximo; agindo ou andando não conta e não zera o relógio; morto = 0.
 9. **Quadros** (`0x007f4cf0`): cada quadro dura o atraso do `.ani` + 1 passos (2 + 1 para as sprites 0x11b, 0x11c, 0x15d, 0x343, 0x360; estado 0x0f: 2).
 
-- **Célula de ataque** (`BattleAttackCells`): base = slot do alvo ± 1 (`0x00af4f60` linha 1974). Skill de alcance 2: 3 células antes da base, do lado do ator (empate vai para trás em direção 7); skill 1 das espécies 0x34, 200, 0x291 e skill 2 da 0xbd tocam no lugar.
+- **Célula de ataque** (`BattleAttackCells`): base = slot do alvo ± 1 (`0x00af4f60` linha 1974), depois a tabela da espécie: ataque `0x0085c1cc` → 73 casos (`0x0085c0a4`), skill 1 `0x0085c760` → `0x0085c584`, skill 2 `0x0085cd14` → `0x0085cb24` (deslocamentos por direção, células fixas como (8, 13), ou 3 células para o lado do ator). As tabelas saem de `tools/re/extract_battle_attack_cells.py` e `tools/re/extract_battle_skill_cells.py` (o segundo executa cada caso de skill para as direções 3 e 7). Depois da tabela: skill de alcance 2 fica 3 células antes, do lado do ator (empate vai para trás em direção 7); skill 1 das espécies 0x34, 200, 0x291 e skill 2 da 0xbd tocam no lugar; ajustes fixos de 0x12, 0x84, 0x365, 0x90, 0x36f, 0xae, 0xba, 0x94, 0x65, 0x83, 0x34c (skill 1) e 0xbb, 0xc6, 0x161, 0xd1 (skill 2).
 - **Popup** (`0x0085e380`, `0x00a11d50`): um por digimon, passos 0..0x30. Dígitos da direita para a esquerda (0x21 px): passos 1..6 saltam (`0, −9, −10, −1, 2, −16`), 7..18 ficam 10 px acima, do 19 em diante sobem 2 px/passo com alpha `0x56 − 3·passo` e fase `passo − 13` ciclando 6..9. Texto HIT/MISS/CRIT entra nos passos 6..9 e fica em (+16, −12), some com `0x32 − passo`.
 - **Efeitos** (`BattleEffectSprites`): tabela id → sprite extraída de `0x00a26ab0` por `tools/re/extract_battle_effects.py` (243 ids com nome fixo).
 - **Mortos** (`0x007e79d0`): alpha `0x19 − 3·quadro` até 10/32 (0xfe/0xff/0x3f2 até 0; 0x141..0x143 invisíveis). Capturado: alpha `0x20 − x`, +2 por desenho, e sai da batalha em `0x20`.
@@ -48,7 +48,7 @@ Cada digimon roda a própria lógica por passo de 30 Hz (`BattleCombatant.Tick`)
 
 ## ❓ Ainda não portado
 
-- Tabelas por espécie de célula de ataque (`0x0085c186`, `0x0085c726`, `0x0085ccda`) e a coreografia por espécie (~400 KB em `0x007f55d0`, `0x007ff330`, `0x0082a030`): todas as espécies usam o caso padrão.
+- Coreografia por espécie (~400 KB em `0x007f55d0`, `0x007ff330`, `0x0082a030`: quadro do impacto, efeitos e sons de cada espécie): todas as espécies usam o caso padrão.
 - Correntes de combo de espécies especiais no passo 9 (`0x34`, `0x291`, 200, `0xe2`, `0x3f3`, `0xb2`, `0xb5`, `0x11e`, `0x321`).
 - Conjunto de sprites do popup pelo byte `+0x3735` do `0x67`; sobrescrita do tipo de golpe por `+0x2d08` (cards).
 - Posicionamento, velocidade e blend dos efeitos fora dos ids listados em `BattleEffectSprites.PlacementOf`.

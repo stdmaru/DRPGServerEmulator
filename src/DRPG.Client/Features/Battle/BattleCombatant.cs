@@ -381,7 +381,7 @@ public sealed class BattleCombatant
     private void StartAttack(BattleCommand command, IBattleWorld world)
     {
         ActionStep = StepAttack;
-        Destination = BattleAttackCells.Attack(Status.SpeciesId, FaceDirection, Cell, new Cell(command.A, command.B)).NotNegative();
+        Destination = BattleAttackCells.Attack(Status.SpeciesId, Direction, Cell, new Cell(command.A, command.B)).NotNegative();
         SetState(Run);
     }
 

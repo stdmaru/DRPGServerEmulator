@@ -230,6 +230,27 @@ public sealed class BattleTests
         Assert.Equal(BattleOutcome.Defeat, state.ResultMark!.Outcome);
     }
 
+    [Theory]
+    [InlineData(10, Direction.NorthWest, 8, 13)]       // ✅ species < 0x46: default, no shift
+    [InlineData(0x46, Direction.NorthWest, 9, 14)]     // case 0: (+1, +1) facing 3
+    [InlineData(0x46, Direction.SouthEast, 7, 11)]     // case 0: (−1, −2) otherwise
+    [InlineData(0x81, Direction.NorthWest, 11, 16)]    // case 2: (±3, ±3)
+    [InlineData(0xfa, Direction.SouthEast, 4, 8)]      // case 0x10: (−4, −5)
+    [InlineData(0x85, Direction.NorthWest, 14, 19)]    // case 4: towards the actor twice (+6, +6)
+    [InlineData(0x313, Direction.SouthEast, 7, 12)]    // case 0x3e: (7, 12) facing 7
+    [InlineData(0x313, Direction.NorthWest, 8, 13)]
+    public void Attack_cell_follows_the_species_table_of_0x00859340(int species, Direction direction, int x, int y) =>
+        Assert.Equal(new Cell(x, y), BattleAttackCells.Attack((ushort)species, direction, new Cell(12, 18), new Cell(8, 13)));
+
+    [Theory]
+    [InlineData(0x64, true, Direction.NorthWest, 8, 13)]     // ✅ skill 2 case 0: fixed (8, 13) facing 3
+    [InlineData(0x64, true, Direction.SouthEast, 11, 17)]    //    and (0x0b, 0x11) otherwise (0x0085afe0)
+    [InlineData(0x10a, false, Direction.NorthWest, 6, 14)]   // ✅ skill 1 case 0x12: (−2, +1) facing 3 (0x00859e82)
+    [InlineData(0x10a, false, Direction.SouthEast, 9, 17)]   //    (+1, +4) otherwise
+    public void Melee_skill_cell_follows_the_species_tables(int species, bool skill2, Direction direction, int x, int y) =>
+        Assert.Equal(new Cell(x, y),
+            BattleAttackCells.Skill((ushort)species, skill2, ranged: false, direction, new Cell(12, 18), new Cell(8, 13)));
+
     [Fact]
     public void Miss_steps_aside_and_walks_back_and_damage_zero_shows_miss()
     {
