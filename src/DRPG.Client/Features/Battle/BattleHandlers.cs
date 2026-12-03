@@ -42,6 +42,9 @@ public sealed class BattleHandlers(
     private const uint CardJumperRom = 0x34;
     private static bool IsHasteCard(uint card) => card is 0x51 or 0x77 or 0x2711 or 0x2712;
 
+    // ✅ 0x00af4f60 lines 879-891: boss cards whose next 0x67 is kept in B (Marionete 0x254, Piemon 0x298, Apocalymon 0x2a0)
+    private static bool IsBossComboCard(uint card) => card is 0x254 or 0x298 or 0x2a0;
+
     // ✅ 0x00af4f60 lines 1373-1430: EC attributes (ec_battle_attribute / ec_attribute ids) that fill gauges
     private const uint EcQuick = 0x11, EcUlforce = 0x27, EcFastestSpeed = 0xa8;
 
@@ -142,6 +145,7 @@ public sealed class BattleHandlers(
     {
         var leader = session.Character is { Party.Length: > 0 } character ? character.Party[0].Serial : default;
         state.StartBattle(packet, leader);
+        state.ActionResultsHandler = OnActionResults;
         AddOfficialText(TextBattleStart, 0xff, 0xff, 0x00);
     }
 
@@ -186,6 +190,9 @@ public sealed class BattleHandlers(
         BattleCombatant? actor = null;
         // ✅ line 322: +0xd20 = 3; line 372: +0xd24 off; line 357: local_b01 (half gauge) off
         state.EndReason = BattleState.EndReasonAction;
+        // ✅ lines 337-352: with a buffer armed (EC 100, boss cards) the packet is kept for the combo chain and not played now
+        if (state.Combo.TryKeep(packet))
+            return;
         state.BarsRunThrough = false;
         bool halfGauge = false;
         bool ourSideActs = packet.ActingSide == BattleActionResultsS2CPacket.SidePlayer;
@@ -238,6 +245,8 @@ public sealed class BattleHandlers(
                     // ✅ 100 (the Alpha inForce test row) shows as 0x14 and stores the next 0x67 (+0x33b8). ❓ The replay belongs
                     //    to the combo chains of the special species (0x007f4080 step 9), not ported.
                     uint ec = listed == EcAlphaInForceTest ? EcAlphaInForce : listed;
+                    if (listed == EcAlphaInForceTest)
+                        state.Combo.StoreNextA = true;
                     ShowExclusiveCharacteristic(combatant, ec, ActorGreen);
                     if (IsSloth(ec))
                         sloth = true;
@@ -297,8 +306,8 @@ public sealed class BattleHandlers(
 
         state.SetLastActor(actor);
         // ✅ line 3137: Jumper ROM leaves half the gauge; otherwise it empties (Haste too, which keeps the bars running).
-        //    ❓ +0x3e7f keeps it untouched: not ported.
-        actor.SetLocalGauge(halfGauge ? actor.MaxGauge / 2 : 0);
+        //    A replayed combo packet (+0x3e7f) keeps it.
+        actor.SetLocalGauge(halfGauge ? actor.MaxGauge / 2 : state.BarsRunThrough || !state.Combo.Replaying ? 0 : actor.Gauge);
         actor.SetTargets(hits);
         byte command = BattleCommand.Attack;
         if (packet.SkillId != 0)
@@ -365,6 +374,10 @@ public sealed class BattleHandlers(
             {
                 halfGauge = false;
                 state.BarsRunThrough = true;
+            }
+            else if (IsBossComboCard(card))
+            {
+                state.Combo.StoreNextB = true;      // ✅ lines 879-891: the next 0x67 is the boss's extra attack
             }
         }
     }

@@ -145,7 +145,8 @@ public sealed class ActionResultsPacket(
     IReadOnlyList<Combatant> actingTeam, IReadOnlyList<Combatant> otherTeam, Combatant actor,
     IReadOnlyDictionary<Combatant, byte> targetHits, byte attackType = Data.GameData.SkillInfo.TypeMelee,
     ushort skillId = 0, IReadOnlyDictionary<Combatant, ActivatedCards>? activatedCards = null,
-    IReadOnlyList<ushort>? attackCharacteristics = null, IReadOnlyDictionary<Combatant, IReadOnlyList<ushort>>? defenseCharacteristics = null)
+    IReadOnlyList<ushort>? attackCharacteristics = null, IReadOnlyDictionary<Combatant, IReadOnlyList<ushort>>? defenseCharacteristics = null,
+    IReadOnlyList<uint>? actorExclusive = null)
     : ServerPacket
 {
     public const int EntryLength = 136;
@@ -203,7 +204,10 @@ public sealed class ActionResultsPacket(
             w.WriteU32(attack is { Count: > 1 } ? attack[1] : 0u);      // 68
             w.WriteU32(defense is { Count: > 0 } ? defense[0] : 0u);    // 72 ✅ ... e de defesa
             w.WriteU32(defense is { Count: > 1 } ? defense[1] : 0u);    // 76
-            w.WriteZeros(54);                   // 80..133 ❓ 80..95 EC, 96 add_attribute (0x00af4f60)
+            var exclusive = c == actor ? actorExclusive : null;
+            for (int e = 0; e < 4; e++)         // 80..95 ✅ Characteristics exclusivas (EC) que ativaram
+                w.WriteU32(exclusive is not null && e < exclusive.Count ? exclusive[e] : 0u);
+            w.WriteZeros(38);                   // 96..133 ❓ 96 add_attribute (0x00af4f60)
             w.WriteU16((ushort)c.Actions);      // 134 ações feitas na batalha
         }
     }

@@ -66,6 +66,12 @@ public interface IBattleWorld
 
     /// <summary>✅ Skill type at <c>+0x34</c> of the skill record (1 melee, 2 ranged); 0 when the skill is unknown (❓ column 4 of <c>digimon_skill_us</c>).</summary>
     int SkillType(uint skillId);
+
+    /// <summary>✅ The kept <c>0x67</c> of the combo chains (<c>+0x33b8</c>, <c>+0x3918</c>, <c>+0x3e7d</c>, <c>+0x3e7f</c>).</summary>
+    BattleCombo Combo { get; }
+
+    /// <summary>✅ <c>0x00af4f60</c> called again on a kept packet (<c>0x007f4080</c> step 9).</summary>
+    void Replay(BattleActionResultsS2CPacket packet);
 }
 
 /// <summary>
@@ -334,6 +340,7 @@ public sealed class BattleCombatant
     {
         if ((State == state && state != Hurt) || (State == Dead && state == Hurt))
             return;
+        PreviousState = State;
         State = state;
         Animation = state;
         FrameOffset = 0;
@@ -347,6 +354,9 @@ public sealed class BattleCombatant
     }
 
     private IBattleWorld? _world;
+
+    /// <summary>✅ <c>+0x148</c>: the state before the last change (<c>0x0085e4c0</c>).</summary>
+    public byte PreviousState { get; private set; }
 
     /// <summary>✅ S2C <c>0x6B</c> (<c>0x00afc930</c>).</summary>
     public void SyncGauge(int gauge) => ServerGauge = Math.Clamp(gauge, 0, MaxGauge);
@@ -576,10 +586,7 @@ public sealed class BattleCombatant
                     ActionStep = StepNone;
                     break;
                 case StepReturn:
-                    // ❓ The species chains of 0x34, 0x291, 200, 0xe2, 0x3f3, 0xb2, 0xb5, 0x11e and 0x321 are not ported.
-                    Destination = HomeCell;
-                    SetState(Run);
-                    ActionStep = StepReturned;
+                    ReturnFromAction(world);
                     break;
                 case StepReturned:
                     world.SendReady();
@@ -654,6 +661,7 @@ public sealed class BattleCombatant
                 {
                     _readyAfterDeath = true;
                     SetState(Dead);
+                    DropKeptPacket(world.Combo);
                 }
                 else
                 {
@@ -679,6 +687,104 @@ public sealed class BattleCombatant
         }
         FrameOffset = restartOffset;
         return AfterFrameEnd();
+    }
+
+    /// <summary>✅ <c>0x007f4080</c> lines 249-282: a digimon that dies at the end of its skill drops the kept <c>0x67</c>.</summary>
+    private static void DropKeptPacket(BattleCombo combo)
+    {
+        if (!combo.Holding)
+            return;
+        if (combo.StoreNextA)
+        {
+            combo.StoreNextA = false;
+            combo.ClearA();
+        }
+        else if (combo.StoreNextB)
+        {
+            combo.StoreNextB = false;
+            combo.ClearB();
+        }
+        combo.Holding = false;
+    }
+
+    /// <summary>
+    /// ✅ <c>0x007f4080</c> step 9 (lines 66-158): Renamon (0x34, 0x291) and Lord Knightmon (200) jump back to their slot after skill 1;
+    /// Alphamon Ouryuken (0xe2, 0x3f3) plays the packet kept in A and Pinochimon (0xb2), Piemon (0xb5) and Apocalymon (0x11e)
+    /// the one in B, instead of going back; once the replay is over its buffer is emptied. Everyone else runs back (step 10).
+    /// The kept packet is dropped unless the species is 0xb2 or 0x321 (❓ 0x321 Sinduramon keeps it with no replay here).
+    /// </summary>
+    private void ReturnFromAction(IBattleWorld world)
+    {
+        var combo = world.Combo;
+        ushort species = Status.SpeciesId;
+        if (species is 0x34 or 0x291 or 200 && PreviousState == Skill1)
+        {
+            JumpTo(HomeCell);
+            Destination = HomeCell;
+            ActionStep = StepReturned;
+            return;
+        }
+        if (species == 0xe2)
+        {
+            if (combo.Holding)
+            {
+                ReplayKept(world, b: false);
+                return;
+            }
+            if (combo.Replaying && !combo.StoreNextA)
+                EndReplayA(combo);
+        }
+        else if (species == 0x3f3 && combo.Holding)
+        {
+            ReplayKept(world, b: false);
+            return;
+        }
+        else if (species == 0x3f3 && combo.Replaying && !combo.StoreNextA)
+        {
+            EndReplayA(combo);
+        }
+
+        // ✅ 0x007f4365..0x007f448e
+        if (species is 0xb2 or 0xb5 or 0x11e && combo.Holding)
+        {
+            ReplayKept(world, b: true);
+            return;
+        }
+        if (species is 0xb2 or 0xb5 or 0x11e && combo.Replaying && !combo.StoreNextB)
+        {
+            combo.Replaying = false;
+            combo.Holding = false;
+            combo.ClearB();
+        }
+        if (combo.Holding && species is not (0xb2 or 0x321))
+            combo.Holding = false;
+        Destination = HomeCell;
+        SetState(Run);
+        ActionStep = StepReturned;
+    }
+
+    private static void EndReplayA(BattleCombo combo)
+    {
+        combo.Replaying = false;
+        combo.Holding = false;
+        combo.ClearA();
+    }
+
+    /// <summary>✅ Lines 89-93 / 150-154: clear the targets (<c>0x007f37a0</c>), mark the replay, play the kept packet, disarm.</summary>
+    private void ReplayKept(IBattleWorld world, bool b)
+    {
+        var combo = world.Combo;
+        var packet = b ? combo.StoredB : combo.StoredA;
+        _targets.Clear();
+        _dispatch = NoDispatch;
+        combo.Replaying = true;
+        if (packet is not null)
+            world.Replay(packet);
+        if (b)
+            combo.StoreNextB = false;
+        else
+            combo.StoreNextA = false;
+        combo.Holding = false;
     }
 
     /// <summary>✅ <c>0x007f4935</c>: a lethal hit on a digimon that stands with nothing to do kills it at once.</summary>

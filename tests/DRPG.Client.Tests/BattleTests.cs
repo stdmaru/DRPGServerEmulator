@@ -730,6 +730,65 @@ public sealed class BattleTests
     }
 
     [Fact]
+    public void Renamon_jumps_back_to_its_slot_after_skill_1()
+    {
+        var skills = DRPG.Client.Startup.DigimonSkillTable.From(new Dictionary<string, IReadOnlyList<string[]>>
+        {
+            ["digimon_skill"] = [["70", "52", "0", "Koyosetsu", "1"]],
+        });
+        var player = MakeDigimon(PlayerSer, "Renamon", 0x34, 20, 2, 300, 300, skill1: new DigimonSkill(70, 1, 1));
+        var enemy = MakeDigimon(EnemySer, "Koromon", 2, 3, 1, 100, 100);
+        var (state, handlers) = StartPve(player, enemy, new FakeAnimations(frames: 10), skills);
+        var actor = state.TeamA[0];
+        var actorEntry = new BattleActionEntry(PlayerSer, 300, 90, 0, 0, BattleActionEntry.AttackMelee, 0, 0, 0, 0, 0, 0, 0, 1);
+        var targetEntry = new BattleActionEntry(EnemySer, 60, 0, 0, 0, 0, BattleActionEntry.HitLanded, 0, 0, 0, 0, 0, 0, 0);
+        handlers.Handle(new BattleActionResultsS2CPacket([actorEntry], [targetEntry], BattleActionResultsS2CPacket.SidePlayer, SkillId: 70));
+        StepUntil(state, () => actor.ActionStep == BattleCombatant.StepReturn);
+        state.Step(0);
+        // ✅ 0x007f4080 step 9: 0x0085e8e0 puts it on its slot at once (no run), step 10
+        Assert.Equal(actor.HomeCell, actor.Cell);
+        Assert.Equal(BattleCombatant.StepReturned, actor.ActionStep);
+        Assert.NotEqual(BattleCombatant.Run, actor.State);
+    }
+
+    [Fact]
+    public void Alphamon_keeps_the_next_0x67_after_alpha_inforce_and_plays_it_instead_of_going_back()
+    {
+        var player = MakeDigimon(PlayerSer, "Alphamon", 0xe2, 80, 5, 3000, 3000);
+        var enemy = MakeDigimon(EnemySer, "Koromon", 2, 3, 1, 1000, 1000);
+        var (state, handlers) = StartPve(player, enemy, new FakeAnimations(frames: 60));
+        var actor = state.TeamA[0];
+        var first = new BattleActionEntry(PlayerSer, 3000, 100, 0, 0, BattleActionEntry.AttackMelee, 0, 0, 0, 0, 0, 0, 0, 1,
+            Ec0: 100);
+        handlers.Handle(new BattleActionResultsS2CPacket([first],
+            [new BattleActionEntry(EnemySer, 900, 0, 0, 0, 0, BattleActionEntry.HitLanded, 0, 0, 0, 0, 0, 0, 0)],
+            BattleActionResultsS2CPacket.SidePlayer, 0));
+        Assert.True(state.Combo.StoreNextA);
+
+        // ✅ the second 0x67 is kept, not played; the end counter would wait for it
+        var second = first with { Ec0 = 0, Actions = 2 };
+        handlers.Handle(new BattleActionResultsS2CPacket([second],
+            [new BattleActionEntry(EnemySer, 800, 0, 0, 0, 0, BattleActionEntry.HitLanded, 0, 0, 0, 0, 0, 0, 0)],
+            BattleActionResultsS2CPacket.SidePlayer, 0));
+        Assert.True(state.Combo.Holding);
+        Assert.True(state.FinishCounterHeld);
+        Assert.Equal(1000, state.TeamB[0].Status.Hp);    // HP drops only when the first hit lands
+
+        // ✅ step 9: plays the kept packet (attacks again) instead of running back
+        StepUntil(state, () => actor.ActionStep == BattleCombatant.StepReturn);
+        state.Step(0);
+        Assert.False(state.Combo.Holding);
+        Assert.True(state.Combo.Replaying);
+        Assert.Equal(100, Assert.Single(actor.Targets).Damage);
+        Assert.NotEqual(BattleCombatant.Run, actor.State);
+
+        // ✅ after the replayed action it empties the buffer and runs back
+        StepUntil(state, () => actor.ActionStep == BattleCombatant.StepReturned, 3000);
+        Assert.False(state.Combo.Replaying);
+        Assert.Null(state.Combo.StoredA);
+    }
+
+    [Fact]
     public void Damage_popup_is_one_per_digimon_and_lasts_0x30_steps()
     {
         var c = new BattleCombatant(MakeDigimon(PlayerSer, "Agumon", 10, 12, 2, 300, 300), BattleTeamSide.Player, 0, false, new FakeAnimations());

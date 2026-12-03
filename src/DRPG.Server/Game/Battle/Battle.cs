@@ -318,9 +318,33 @@ public sealed class Battle
     private void Attack(Combatant actor, Combatant target, int? skillSlot)
     {
         Broadcast(new LockActionBarPacket());
-        var (acting, other) = actor.Side == BattleSide.A ? (_teamA, _teamB) : (_teamB, _teamA);
         var (skill, skillLevel) = ChooseSkill(actor.Digimon, skillSlot);
-        var plan = ResolveModifiers(actor, target, skill, skillLevel, acting, other);
+        bool alphaInForce = RollAlphaInForce(actor, skill);
+        if (HitOnce(actor, target, skill, skillLevel, cards: true, alphaInForce ? [AlphaInForceSecondHit] : null)) return;
+        // ✅ o cliente guarda este 0x67 e o toca no passo 9 do Alphamon, sem voltar ao slot (0x007f4080)
+        if (alphaInForce && !target.Digimon.IsKnockedOut && HitOnce(actor, target, skill, skillLevel, cards: false, null)) return;
+        _phase = Phase.Animating;
+    }
+
+    /// <summary>
+    /// ✅ EC 100 no <c>0x67</c>: o cliente mostra "Alpha inForce" (0x14) e guarda o <c>0x67</c> seguinte (<c>+0x33b8</c>), que o
+    /// Alphamon Ouryuken (0xe2, 0x3f3) toca no fim do golpe.
+    /// </summary>
+    public const uint AlphaInForceSecondHit = 100;
+
+    /// <summary>
+    /// Alpha inForce (EC 20: "15 % de chance de atacar de novo o mesmo alvo com a mesma skill", 30 % em skill). ❓ O EC por
+    /// digimon não está nos dados: aqui é do Alphamon Ouryuken, que o cliente sabe repetir.
+    /// </summary>
+    private bool RollAlphaInForce(Combatant actor, Data.GameData.SkillInfo? skill) =>
+        actor.Digimon.Species.Id is 0xe2 or 0x3f3 && _system.Random.NextDouble() < (skill is null ? 0.15 : 0.30);
+
+    /// <summary>Um golpe com o seu <c>0x67</c>. True se a batalha acabou.</summary>
+    private bool HitOnce(Combatant actor, Combatant target, Data.GameData.SkillInfo? skill, int skillLevel, bool cards,
+        IReadOnlyList<uint>? exclusive)
+    {
+        var (acting, other) = actor.Side == BattleSide.A ? (_teamA, _teamB) : (_teamB, _teamA);
+        var plan = ResolveModifiers(actor, target, skill, skillLevel, acting, other, cards);
 
         var hits = new Dictionary<Combatant, byte>(plan.Targets.Count);
         var defenses = new Dictionary<Combatant, IReadOnlyList<ushort>>();
@@ -344,11 +368,12 @@ public sealed class Battle
         byte attackType = skill?.Type ?? Data.GameData.SkillInfo.TypeMelee;
         Broadcast(new ActionResultsPacket(acting, other, actor, hits, attackType, skill?.Id ?? 0,
             plan.ActivatedCards.Count > 0 ? plan.ActivatedCards : null,
-            plan.AttackCharacteristics.Select(c => c.Id).ToList(), defenses));
+            plan.AttackCharacteristics.Select(c => c.Id).ToList(), defenses, exclusive));
 
         if (_teamB.All(c => c.Digimon.IsKnockedOut)) End(BattleResult.Win);
         else if (_teamA.All(c => c.Digimon.IsKnockedOut)) End(BattleResult.Lose);
-        else _phase = Phase.Animating;
+        else return false;
+        return true;
     }
 
     /// <summary>A skill do slot, se está aprendida e o VP paga; senão ataque básico (null).</summary>
@@ -367,14 +392,14 @@ public sealed class Battle
     /// nessa ordem.
     /// </summary>
     private AttackPlan ResolveModifiers(Combatant actor, Combatant target, Data.GameData.SkillInfo? skill, int skillLevel,
-        IReadOnlyList<Combatant> acting, IReadOnlyList<Combatant> other)
+        IReadOnlyList<Combatant> acting, IReadOnlyList<Combatant> other, bool cards = true)
     {
         var activatedCards = new Dictionary<Combatant, ActivatedCards>();
         CardAttackContext? atkCtx = null;
         CardDefenseContext? defCtx = null;
 
         // ✅ Card Slash de Ataque (col 23 == 1): ativa quando o jogador ataca
-        if (actor.Owner is { } attackerOwner
+        if (cards && actor.Owner is { } attackerOwner
             && CardStateOf(attackerOwner).TryActivate(attackerOwner, CardTrigger.Attack, out var atkActivated))
         {
             activatedCards[actor] = atkActivated;
@@ -386,7 +411,7 @@ public sealed class Battle
         var targets = SelectTargets(target, other, maxTargets);
 
         // ✅ Card Slash de Defesa (col 23 == 2, conn=446): ativa quando o selvagem ataca o jogador
-        if (actor.IsWild && target.Owner is { } defenderOwner
+        if (cards && actor.IsWild && target.Owner is { } defenderOwner
             && CardStateOf(defenderOwner).TryActivate(defenderOwner, CardTrigger.Defense, out var defActivated))
         {
             activatedCards[target] = defActivated;

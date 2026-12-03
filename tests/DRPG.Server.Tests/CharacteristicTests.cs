@@ -69,4 +69,50 @@ public class CharacteristicTests
         var targetEntry = frame.AsSpan(PacketHeader.Length + 5 * ActionResultsPacket.EntryLength, ActionResultsPacket.EntryLength);
         Assert.Contains(targetEntry[37], new byte[] { Battle.HitCritical, Battle.HitMissed });
     }
+
+    private sealed class LowRandom : Random
+    {
+        public override double NextDouble() => 0.0;
+        public override int Next(int maxValue) => 0;
+        public override int Next(int minValue, int maxValue) => minValue;
+    }
+
+    [Fact]
+    public void Alphamon_alpha_inforce_sends_ec_100_and_a_second_0x67_on_the_same_target()
+    {
+        var world = new GameWorld(NullLogger<GameWorld>.Instance) { Random = new LowRandom() };
+        var zones = new ZoneSystem(TestSupport.Data, world, TestSupport.Clock, NullLogger<ZoneSystem>.Instance);
+        var battles = TestSupport.NewBattles(world, TestSupport.Data, TestSupport.GameOptions(o => o.CharacteristicChance = 0));
+        var species = TestSupport.Data.Species[10] with { Id = 0xe2 };   // Alphamon: Ouryuken
+        var leader = new Digimon(TestSupport.Data, species, 1) { Uid = 10, Name = "Alphamon" };
+        var character = new Character(leader, new Inventory(TestSupport.Data.FindItem, 999, _ => null, TestSupport.Clock))
+        {
+            Uid = 1, AccountUid = 1, Slot = 0, Name = "Tamer", TamerId = 1, MapId = 79, X = 56, Y = 56,
+        };
+        var session = TestSupport.NewSession();
+        var player = new Player(session, new AuthenticatedAccount(1, "u", Authority.None), character);
+        session.Player = player;
+        zones.Find(79)!.Enter(player);
+        var battle = battles.StartPve(player, player.StandBy(zones.Find(79)!.WildDigimons.First()))!;
+        battle.SendTeams(player);
+        battle.ClientReady(player);
+        session.DrainOutgoing();
+        var me = battle.TeamA[0];
+        var enemy = battle.TeamB[0];
+        enemy.Digimon.Heal(100000, 0, 0);
+        foreach (var e in battle.TeamB) e.Gauge = int.MinValue / 2;
+        me.Gauge = BattleFormulas.MaxGauge;
+        battle.RequestAction(player, BattleIcon.Attack, me.Digimon.Serial, enemy.Digimon.Serial);
+        for (int i = 0; i < 20 && battle.IsRunning; i++)
+            battle.Update(Battle.TickInterval);
+
+        var results = session.DrainOutgoing().Where(f => PacketHeader.Read(f).Opcode == (ushort)MapOpcode.BattleActionResults).ToList();
+        Assert.False(enemy.Digimon.IsKnockedOut);
+        Assert.Equal(2, results.Count);
+        Assert.Equal(Battle.AlphaInForceSecondHit, BitConverter.ToUInt32(results[0].AsSpan(PacketHeader.Length + 80)));
+        Assert.Equal(0u, BitConverter.ToUInt32(results[1].AsSpan(PacketHeader.Length + 80)));
+        var firstTarget = results[0].AsSpan(PacketHeader.Length + 5 * ActionResultsPacket.EntryLength, 16).ToArray();
+        var secondTarget = results[1].AsSpan(PacketHeader.Length + 5 * ActionResultsPacket.EntryLength, 16).ToArray();
+        Assert.Equal(firstTarget, secondTarget);
+    }
 }

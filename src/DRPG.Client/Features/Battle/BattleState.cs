@@ -271,8 +271,8 @@ public sealed class BattleState(IBattleAnimations animations, DigimonSkillTable 
     /// </summary>
     public bool DigimonsHeld => IsCardSlashPlaying || _banners.Count > 0 || AnyEffect(e => BattleEffectSprites.HoldsDigimons(e.Id));
 
-    /// <summary>✅ <c>0x00b4e550</c>: the end counter waits for <c>+0x2cfd</c>, <c>+0x2d14</c> and <c>+0x2d15</c> (not <c>+0x2cff</c>).</summary>
-    public bool FinishCounterHeld => IsCardSlashPlaying || _banners.Count > 0;
+    /// <summary>✅ <c>0x00b4e550</c>: the end counter waits for <c>+0x2cfd</c>, <c>+0x2d14</c>, <c>+0x2d15</c> and <c>+0x3e7d</c> (not <c>+0x2cff</c>).</summary>
+    public bool FinishCounterHeld => IsCardSlashPlaying || _banners.Count > 0 || Combo.Holding;
 
     /// <summary>The exclusive characteristic banners on screen (<c>[+0x18304]</c>, <c>0x00a1b480</c>).</summary>
     public IReadOnlyList<BattleEffect> Banners => _banners;
@@ -358,6 +358,14 @@ public sealed class BattleState(IBattleAnimations animations, DigimonSkillTable 
 
     public int SkillType(uint skillId) => skills.Type(skillId);
 
+    /// <summary>✅ The combo chains (<see cref="BattleCombo"/>).</summary>
+    public BattleCombo Combo { get; } = new();
+
+    /// <summary>The <c>0x67</c> handler, to replay a kept packet (set by <see cref="BattleHandlers"/>).</summary>
+    public Action<BattleActionResultsS2CPacket>? ActionResultsHandler { get; set; }
+
+    public void Replay(BattleActionResultsS2CPacket packet) => ActionResultsHandler?.Invoke(packet);
+
     internal void AddChat(string text, byte r, byte g, byte b) => _pendingChat.Enqueue(new BattleChatMessage(text, r, g, b));
 
     /// <summary>✅ <c>0x00afaea0</c>.</summary>
@@ -402,6 +410,7 @@ public sealed class BattleState(IBattleAnimations animations, DigimonSkillTable 
         BarsUnlocked = false;
         BarsRunThrough = false;
         EndReason = EndReasonAction;
+        Combo.Reset();
         CaptureMode = false;
         CapturesUsed = 0;
         RemainingCardSlashes = DefaultCardSlashLimit;
