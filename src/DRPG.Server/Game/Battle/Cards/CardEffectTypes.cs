@@ -38,6 +38,8 @@ public static class CardEffectTypes
         ["Lifesteal"] = p => new LifestealEffect(Percent(p)),
         ["HalveEnemyHp"] = _ => new HalveEnemyHpEffect(),
         ["LeaveOneHp"] = _ => new LeaveOneHpEffect(),
+        ["TargetEvpLoss"] = p => new TargetEvpLossEffect(p.PositiveInt("Amount")),
+        ["InstantKill"] = _ => new InstantKillEffect(),
         ["CurrentHpDamage"] = p => new CurrentHpDamageEffect(Percent(p)),
         ["SlotReturn"] = _ => new SlotReturnEffect(),
         ["Defense"] = p => new DefenseEffect(p.PositiveInt("Percent")),
@@ -117,6 +119,18 @@ public sealed record LeaveOneHpEffect : ICardAttackEffect
 }
 
 /// <summary>Dano extra de N% do HP atual do alvo.</summary>
+/// <summary>Ao acertar, o alvo perde <paramref name="Amount"/> de EVP (Chaotic Wave: "the opponent's EVP is reduced by 2000").</summary>
+public sealed record TargetEvpLossEffect(int Amount) : ICardAttackEffect
+{
+    public void Apply(CardAttackContext ctx) => ctx.TargetEvpLoss += Amount;
+}
+
+/// <summary>Ao acertar, o alvo cai (Emotion Explosion, card de GM: "100% chance to instantly kill").</summary>
+public sealed record InstantKillEffect : ICardAttackEffect
+{
+    public void Apply(CardAttackContext ctx) => ctx.InstantKill = true;
+}
+
 public sealed record CurrentHpDamageEffect(int Percent) : ICardAttackEffect
 {
     public void Apply(CardAttackContext ctx) => ctx.BonusCurrentHpDamageFraction += Percent / 100.0;

@@ -125,6 +125,28 @@ Dados: 67 batalhas v322 em `captures.db` (sessões 53, 54, 56 e 58; 362 golpes, 
   - `2` (**Defesa**, `conn=446`): ativa quando o inimigo ataca (`side = 1`), gravando nos mesmos offsets `+40..63` na entrada do **defensor** (`0x67`, `s5..s9`), mesmo se o golpe inimigo errar.
 - **Sincronização:** o cliente toca a animação do Card Slash (+0,5–1,0 s) antes de enviar `C2S 0x69`, logo o servidor não precisa de delay artificial extra.
 - **Efeitos (`Resources/Card/CardEffects.xml`, tipos em `Game/Battle/Cards/CardEffectTypes.cs`, ver [dados](../emulador/dados.md#efeitos-pr-41-e3-e4)):** cobre os cards padrão de PvE/loja (`+X%` dano, recuperação de HP/VP/EVP individual e em grupo, AoE 100%, mudança de atributo, sacrifício, roubo de vida, `Slot Return`, `Haste`, `+X%` DEF, `−X%` dano recebido e reflexão `Reverse Sevens`).
+- **Revisão do `CardEffects.xml` (2026-12-03):**
+  - **Fonte:** o binário não tem valor de efeito de card. A `card_info` só traz o texto (colunas 4..10 e 25), o gatilho (coluna 23) e a coluna 29 (0 = card de monstro). Então a revisão foi contra o texto e as capturas.
+  - **Capturas:** só 3 cards aparecem nelas, e as amostras batem com o XML:
+    - Golden Drill X (74): 29 usos, acertou todos os alvos vivos, nenhum MISS;
+    - Recovery Floppy L (19): +50 HP nas 2 amostras;
+    - Defense Plug-In C (5): a única amostra é MISS, então não mede nada.
+  - **Corrigido:** Data Explosion (136) passa de +110 % para +100 %, que é o da descrição. A coluna 25 dele repete a do Data Explosion_V2 (31, +110 %).
+  - **Adicionados, todos de ataque:**
+    - Chaotic Wave (35): o alvo perde 2000 de EVP ao ser atingido (`TargetEvpLoss`);
+    - Emotion Explosion (133, card de GM): derruba o alvo (`InstantKill`);
+    - Super Power Charger (722): acerto garantido e +100 %;
+    - os 31 selos (5000..5030): +5 %.
+  - ❓ **Sem efeito por falta de regra ou de sistema:**
+    - Data Copy (14): atacar com o ATK do oponente; só Battle Zone;
+    - Evolution Cancel (32): desevoluir o alvo; falta saber o pacote que avisa o cliente;
+    - Bandaid of Love (36) e No Items Allowed (40): não há sistema de bloqueio de cards;
+    - Royal Knights Force (75/76/130), Avalon's Gate (85/131), Emperor's Fang (86/132), Magnum Kick (123), Urgent Fear (127): golpe de outra espécie, com dano desconhecido;
+    - Red/Green Energy (300/301): evento do Xuanwumon;
+    - Haste (for Ladder) (10001): marcado como indisponível.
+  - **Outras divergências:**
+    - Death-X Evolution (114) é card de monstro e diz 80 % na descrição e 60 % na coluna 25 (o XML usa 60);
+    - CSAT Mirror (80) diz "Defense-only" mas tem gatilho 1 (ataque); o XML segue o gatilho.
 
 ## Characteristics (`Game/Battle/Characteristics.cs`)
 - ✅ Cada espécie tem até 8 Characteristics nas colunas 13..20 do `digimon_us` (ids de `attribute_us`; o Huanglongmon tem 30 *Recovery*, como diz a `resonance_us`).

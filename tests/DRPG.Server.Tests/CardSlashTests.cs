@@ -25,6 +25,8 @@ public class CardSlashTests
     {
         [41] = new(41, "Slot Return") { Trigger = CardTrigger.Attack },
         [81] = new(81, "Haste") { Trigger = CardTrigger.Attack },
+        [133] = new(133, "Emotion Explosion") { Trigger = CardTrigger.Attack },
+        [722] = new(722, "Super Power Charger") { Trigger = CardTrigger.Attack },
         [5] = new(5, "Defense Plug-In C")
         {
             Type = 1, SubType = 2, BuyPrice = 500, SellPrice = 250, UnknownCol19 = 1,
@@ -240,6 +242,28 @@ public class CardSlashTests
         battle.ClientReady(player);
         session.DrainOutgoing();
         return (battle, player, session, world);
+    }
+
+    [Fact]
+    public void Emotion_explosion_with_a_guaranteed_hit_knocks_the_target_out()
+    {
+        InventoryItem? kill = null, charger = null;
+        var (battle, player, _, _) = StartBattleWithCards(inv => () =>
+        {
+            kill = inv.CardSlots.Add(133, 1)[0];
+            charger = inv.CardSlots.Add(722, 1)[0];
+        });
+        Assert.True(battle.EquipCard(player, 0, kill!.Uid, 133));
+        Assert.True(battle.EquipCard(player, 1, charger!.Uid, 722));
+        var me = battle.TeamA[0];
+        var enemy = battle.TeamB[0];
+        enemy.Digimon.Heal(100000, 0, 0);
+        foreach (var e in battle.TeamB) e.Gauge = int.MinValue / 2;
+        me.Gauge = BattleFormulas.MaxGauge;
+        battle.RequestAction(player, BattleIcon.Attack, me.Digimon.Serial, enemy.Digimon.Serial);
+        for (int i = 0; i < 10 && battle.IsRunning; i++)
+            battle.Update(Battle.TickInterval);
+        Assert.True(enemy.Digimon.IsKnockedOut);
     }
 
     [Fact]
@@ -472,6 +496,20 @@ public class CardSlashTests
         Assert.Equal([new DamageReductionEffect(35)], RealEffects[10000]);                                        // Silver Robe
         Assert.Equal([new HasteEffect()], RealEffects[119]);
         Assert.Equal([new SlotReturnEffect()], RealEffects[41]);
+        // Revisão contra a card_info (texto das col. 4..10 e 25): os que faltavam e o Data Explosion (+100%, não +110%)
+        Assert.Equal([new TargetEvpLossEffect(2000)], RealEffects[35]);                                          // Chaotic Wave
+        Assert.Equal([new InstantKillEffect()], RealEffects[133]);                                               // Emotion Explosion
+        Assert.Equal([new GuaranteedHitEffect(), new DamageEffect(100)], RealEffects[722]);                      // Super Power Charger
+        Assert.All(Enumerable.Range(5000, 31), id => Assert.Equal([new DamageEffect(5)], RealEffects[(uint)id])); // selos
+        Assert.Equal([new SelfHpCostEffect(50), new DamageEffect(100)], RealEffects[136]);
+        Assert.Equal([new SelfHpCostEffect(50), new DamageEffect(110)], RealEffects[31]);
+
+        var ctx = new ActivatedCards();
+        ctx[0] = Activated(35, 1);
+        ctx[1] = Activated(133, 1);
+        var attack = CardEffectEvaluator.EvaluateAttack(ctx);
+        Assert.Equal(2000, attack.TargetEvpLoss);
+        Assert.True(attack.InstantKill);
     }
 
     [Theory]

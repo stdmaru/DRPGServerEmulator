@@ -99,6 +99,9 @@
   <Card ID="34" Name="Golden Banana">
     <Effect Type="PartyHealEvp" Percent="30" />
   </Card>
+  <Card ID="35" Name="Chaotic Wave">
+    <Effect Type="TargetEvpLoss" Amount="2000" />
+  </Card>
   <Card ID="37" Name="Digimon Graveyard">
     <Effect Type="HalveEnemyHp" />
   </Card>
@@ -289,6 +292,9 @@
     <Effect Type="AllTargets" />
     <Effect Type="GuaranteedHit" />
   </Card>
+  <Card ID="133" Name="Emotion Explosion">
+    <Effect Type="InstantKill" />
+  </Card>
   <Card ID="134" Name="Data Explosion_V2 X">
     <Effect Type="SelfHpCost" Percent="50" />
     <Effect Type="Damage" Percent="110" />
@@ -296,12 +302,111 @@
   <Card ID="135" Name="Berserk Sword X">
     <Effect Type="Damage" Percent="100" />
   </Card>
+  <!-- Descrição (col. 4): +100%; a col. 25 repete a do Data Explosion_V2 (31, +110%). -->
   <Card ID="136" Name="Data Explosion">
     <Effect Type="SelfHpCost" Percent="50" />
-    <Effect Type="Damage" Percent="110" />
+    <Effect Type="Damage" Percent="100" />
   </Card>
   <Card ID="302" Name="Data Corruption">
     <Effect Type="SelfHpCost" Percent="5" />
+  </Card>
+  <Card ID="722" Name="Super Power Charger">
+    <Effect Type="GuaranteedHit" />
+    <Effect Type="Damage" Percent="100" />
+  </Card>
+  <!-- 5000..5030: selos (Volcamon, V-dramon, …), todos "Damage +5%". -->
+  <Card ID="5000" Name="Sealed Volcamon Seal Card">
+    <Effect Type="Damage" Percent="5" />
+  </Card>
+  <Card ID="5001" Name="Sealed V-dramon Seal Card">
+    <Effect Type="Damage" Percent="5" />
+  </Card>
+  <Card ID="5002" Name="Sealed Waru Monzaemon Seal Card">
+    <Effect Type="Damage" Percent="5" />
+  </Card>
+  <Card ID="5003" Name="Sealed Wizarmon Seal Card">
+    <Effect Type="Damage" Percent="5" />
+  </Card>
+  <Card ID="5004" Name="Sealed Raremon Seal Card">
+    <Effect Type="Damage" Percent="5" />
+  </Card>
+  <Card ID="5005" Name="Sealed Super DarkKnightmon Seal Card">
+    <Effect Type="Damage" Percent="5" />
+  </Card>
+  <Card ID="5006" Name="Sealed Vajramon Seal Card">
+    <Effect Type="Damage" Percent="5" />
+  </Card>
+  <Card ID="5007" Name="Sealed Ranamon Seal Card">
+    <Effect Type="Damage" Percent="5" />
+  </Card>
+  <Card ID="5008" Name="Sealed Arbormon Seal Card">
+    <Effect Type="Damage" Percent="5" />
+  </Card>
+  <Card ID="5009" Name="Sealed Sinduramon Seal Card">
+    <Effect Type="Damage" Percent="5" />
+  </Card>
+  <Card ID="5010" Name="Sealed Keramon Seal Card">
+    <Effect Type="Damage" Percent="5" />
+  </Card>
+  <Card ID="5011" Name="Sealed Dark Tyranomon Seal Card">
+    <Effect Type="Damage" Percent="5" />
+  </Card>
+  <Card ID="5012" Name="Sealed Mechanorimon Seal Card">
+    <Effect Type="Damage" Percent="5" />
+  </Card>
+  <Card ID="5013" Name="Sealed Knightmon Seal Card">
+    <Effect Type="Damage" Percent="5" />
+  </Card>
+  <Card ID="5014" Name="Sealed Goatmon Seal Card">
+    <Effect Type="Damage" Percent="5" />
+  </Card>
+  <Card ID="5015" Name="Sealed Cerberumon Seal Card">
+    <Effect Type="Damage" Percent="5" />
+  </Card>
+  <Card ID="5016" Name="Sealed SkullKnightmon Seal Card">
+    <Effect Type="Damage" Percent="5" />
+  </Card>
+  <Card ID="5017" Name="Sealed DeadlyAxemon Seal Card">
+    <Effect Type="Damage" Percent="5" />
+  </Card>
+  <Card ID="5018" Name="Sealed Sunflowermon Seal Card X">
+    <Effect Type="Damage" Percent="5" />
+  </Card>
+  <Card ID="5019" Name="Sealed Agnimon Seal Card">
+    <Effect Type="Damage" Percent="5" />
+  </Card>
+  <Card ID="5020" Name="Sealed Megadramon Seal Card">
+    <Effect Type="Damage" Percent="5" />
+  </Card>
+  <Card ID="5021" Name="Sealed Gigadramon Seal Card">
+    <Effect Type="Damage" Percent="5" />
+  </Card>
+  <Card ID="5022" Name="Sealed Death-X-DORUguremon Seal Card">
+    <Effect Type="Damage" Percent="5" />
+  </Card>
+  <Card ID="5023" Name="Sealed Tyranomon Seal Card">
+    <Effect Type="Damage" Percent="5" />
+  </Card>
+  <Card ID="5024" Name="Sealed Kuwagamon Seal Card">
+    <Effect Type="Damage" Percent="5" />
+  </Card>
+  <Card ID="5025" Name="Sealed Snimon Seal Card">
+    <Effect Type="Damage" Percent="5" />
+  </Card>
+  <Card ID="5026" Name="Sealed Jyureimon Seal Card">
+    <Effect Type="Damage" Percent="5" />
+  </Card>
+  <Card ID="5027" Name="Sealed Whamon Seal Card">
+    <Effect Type="Damage" Percent="5" />
+  </Card>
+  <Card ID="5028" Name="Sealed Sorcerimon Seal Card">
+    <Effect Type="Damage" Percent="5" />
+  </Card>
+  <Card ID="5029" Name="Sealed Kazemon Seal Card">
+    <Effect Type="Damage" Percent="5" />
+  </Card>
+  <Card ID="5030" Name="Sealed Zephyrmon Seal Card">
+    <Effect Type="Damage" Percent="5" />
   </Card>
   <Card ID="10000" Name="Silver Robe">
     <Effect Type="DamageReduction" Percent="35" />

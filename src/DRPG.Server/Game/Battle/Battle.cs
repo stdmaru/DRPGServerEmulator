@@ -533,10 +533,14 @@ public sealed class Battle
             return (characteristics.Kind, defenseIds);
         }
 
+        if (atkCtx?.InstantKill == true)
+            damage = Math.Max(damage, victim.Digimon.Hp);
         if (atkCtx?.LeaveOneHp == true && damage >= victim.Digimon.Hp)
             damage = Math.Max(0, victim.Digimon.Hp - 1);
 
         victim.Digimon.TakeDamage(damage);
+        if (atkCtx?.TargetEvpLoss > 0)
+            victim.Digimon.Heal(0, 0, -atkCtx.TargetEvpLoss);
         AfterHit(attacker, damage, atkCtx, plan.AttackerEquipment);
         return (characteristics.Kind, defenseIds);
     }
