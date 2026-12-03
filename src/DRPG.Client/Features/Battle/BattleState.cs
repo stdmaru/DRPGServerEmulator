@@ -705,6 +705,9 @@ public sealed class BattleState(IBattleAnimations animations, DigimonSkillTable 
         return fired;
     }
 
+    /// <summary>✅ The A* of the loaded battle map (<c>0x0085dda0</c> → <c>0x00b43200</c>); null keeps the straight line.</summary>
+    public DRPG.Client.World.FieldPathfinder? Route { get; set; }
+
     /// <summary>✅ <c>[DAT_011584f8]+0x511c98</c>: the map the battle is on (the monster card texts and lines depend on it).</summary>
     public int MapId { get; set; }
 

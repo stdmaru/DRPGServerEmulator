@@ -75,6 +75,9 @@ public interface IBattleWorld
 
     /// <summary>✅ <c>0x00b869a0</c>: a chat line in the given colour.</summary>
     void AddChat(string text, byte r, byte g, byte b);
+
+    /// <summary>✅ The A* of the battle map (<c>0x00b43200</c>), or null while it is not loaded (straight line then).</summary>
+    DRPG.Client.World.FieldPathfinder? Route { get; }
 }
 
 /// <summary>
@@ -313,7 +316,7 @@ public sealed class BattleCombatant
         if (State is Walk or Run or Fast)
         {
             if (Cell != Destination && AtCellCentre())
-                Direction = FieldDirection.FromTo(Cell, Destination) ?? Direction;
+                FaceNextCell(world);
             Move();
         }
         if (AtCellCentre())
@@ -321,6 +324,26 @@ public sealed class BattleCombatant
         if (Popup is { } popup)
             Popup = popup.Step < DamagePopup.LastStep ? popup with { Step = popup.Step + 1 } : null;
         UpdateLocalGauge(nowMs, barsUnlocked, barsRunThrough);
+    }
+
+    /// <summary>
+    /// ✅ <c>0x0085dda0</c> (vtable <c>+0x28</c>, battle digimons have <c>+4 = 0</c>): at a cell centre, the A* of the battle map
+    /// (<c>0x00b43200</c>: 8 neighbours, walkable cells, destination always passable, depth ≤ 25) gives the first step and the
+    /// digimon faces it (<c>0x007f3880</c>); with no path the destination becomes its cell and it stops.
+    /// </summary>
+    private void FaceNextCell(IBattleWorld world)
+    {
+        if (world.Route is not { } route)
+        {
+            Direction = FieldDirection.FromTo(Cell, Destination) ?? Direction;
+            return;
+        }
+        if (!route.TryFindFirstStep(Cell, Destination, out var next))
+        {
+            Destination = Cell;
+            return;
+        }
+        Direction = FieldDirection.FromTo(Cell, next) ?? Direction;
     }
 
     /// <summary>✅ <c>0x007f4cf0</c>: the frame stays its <c>.ani</c> delay + 1 steps (state 0x0f: 2 steps), then the offset grows.</summary>

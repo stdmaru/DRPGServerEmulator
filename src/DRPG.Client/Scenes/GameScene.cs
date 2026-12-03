@@ -415,6 +415,7 @@ public sealed class GameScene(GameContext game, Random random) : IScene
                 var mapFile = MapFile.Parse(game.Resource.ReadEntry(battleMapPath));
                 _battleMap?.Dispose();
                 _battleMap = new FieldMap(mapFile, game.Resource, renderer, game.Log);
+                _battle.Route = new FieldPathfinder(new FieldCollision(mapFile));
             }
             catch (Exception e) when (e is MapFormatException or PackFormatException or InvalidDataException or IOException)
             {
@@ -441,6 +442,7 @@ public sealed class GameScene(GameContext game, Random random) : IScene
         _battleHud?.ResetPopups();
         _battleMap?.Dispose();
         _battleMap = null;
+        _battle.Route = null;
 
         if (_state is not null)
         {

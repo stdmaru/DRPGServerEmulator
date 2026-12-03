@@ -199,6 +199,45 @@ public sealed class BattleTests
         Assert.Equal(PlayerSer, state.ActiveDigimon?.Serial);
     }
 
+    private static DRPG.Client.World.FieldPathfinder BattleRoute(Func<int, int, bool> blocked)
+    {
+        var rows = Enumerable.Range(0, 30)
+            .Select(y => new string(Enumerable.Range(0, 30).Select(x => blocked(x, y) ? '#' : '.').ToArray())).ToArray();
+        return new DRPG.Client.World.FieldPathfinder(new DRPG.Client.World.FieldCollision(FieldFixture.Grid(rows)));
+    }
+
+    [Fact]
+    public void Running_goes_around_blocked_cells_of_the_battle_map()
+    {
+        var state = NewState();
+        // ✅ 0x0085dda0 → 0x00b43200: a wall on the straight diagonal from (16, 22) to the home cell (12, 18)
+        state.Route = BattleRoute((x, y) => x == y - 6 && x is >= 13 and <= 15);
+        state.StartBattle(new BattleCreateS2CPacket([MakeDigimon(EnemySer, "Yuramon", 1, 2, 1, 100, 100)],
+            [MakeDigimon(PlayerSer, "Agumon", 10, 12, 2, 300, 300)]), PlayerSer);
+        var player = state.TeamA[0];
+        var visited = new HashSet<Cell>();
+        StepUntil(state, () =>
+        {
+            visited.Add(player.Cell);
+            return player.Cell == player.HomeCell && player.IsStanding;
+        });
+        Assert.DoesNotContain(visited, c => c.X == c.Y - 6 && c.X is >= 13 and <= 15);
+    }
+
+    [Fact]
+    public void A_destination_with_no_route_stops_the_digimon_where_it_is()
+    {
+        var state = NewState();
+        // the home cell (12, 18) walled in: the A* finds no first step, the destination becomes the current cell
+        state.Route = BattleRoute((x, y) => Math.Max(Math.Abs(x - 12), Math.Abs(y - 18)) == 1);
+        state.StartBattle(new BattleCreateS2CPacket([MakeDigimon(EnemySer, "Yuramon", 1, 2, 1, 100, 100)],
+            [MakeDigimon(PlayerSer, "Agumon", 10, 12, 2, 300, 300)]), PlayerSer);
+        var player = state.TeamA[0];
+        StepUntil(state, () => player.IsStanding);
+        Assert.Equal(new Cell(16, 22), player.Cell);
+        Assert.Equal(player.Cell, player.Destination);
+    }
+
     [Fact]
     public void Basic_attack_runs_to_target_slot_plus_one_impacts_on_frame_7_and_sends_0x69_back_home()
     {

@@ -82,6 +82,20 @@ O cliente não trava a ação: ele manda o `0x35` e o servidor executa quando a 
 - **Servidor:** o Alpha inForce do Alphamon Ouryuken (texto do EC 20: 15 % no ataque, 30 % na skill) manda o EC 100 e um segundo `0x67` no mesmo alvo. ❓ O dono do EC é suposição (nome); não há chefes com os cards do buffer B no emulador.
 
 
+
+## ✅ Rota ao correr (`0x0085dda0`)
+
+- **Quando roda:** é a vtable `+0x28` do digimon de batalha (`0x01007310`), chamada por `0x007f3df0` enquanto a célula não é o destino.
+- **Ramo:** os digimons de batalha nascem com `+4 = 0` (`0x00ad01a0`, `0x00ad0343`), então caem no 1º ramo.
+- **O que faz:** no centro da célula (`0x00b35f00`), o A* do mapa de batalha (`0x00b43200` → `0x00b430f0`, o mesmo `FieldPathfinder` do campo) dá a 1ª célula, e o digimon vira para ela (`0x007f3880`).
+  - O A* usa 8 vizinhos, células andáveis, o destino sempre passável e profundidade ≤ 25.
+  - Sem caminho, o destino vira a célula atual e ele para.
+- **Mapa:** o `GameScene` monta o A* (`BattleState.Route`) com o mapa de batalha carregado. Enquanto ele não carrega, segue a linha reta.
+- **Conferido nos 81 mapas de batalha do pacote:**
+  - em 79, as 10 células de slot são andáveis;
+  - `bs_map1` (7,12) e `mugen_battle_06` (5,14) têm um slot bloqueado, alcançável porque o destino é passável;
+  - em um mapa, uma entrada não chega ao slot, e o digimon para nela, como no original.
+
 ## ✅ Evolução em batalha
 
 Três pacotes trocam a forma de um digimon na batalha (despacho: tabela de bytes `0x00acb6a4` → saltos `0x00acb2c4`, índice = opcode − 2):
@@ -191,7 +205,7 @@ Servidor (capturas, 3 evoluções escolhidas): a forma nova chega com HP e VP ch
   - `% 10000 == 0xbbf` com resultado 2/3 tem outro ramo.
   - Não portado: falta saber o que é `bVar57`, e o servidor não manda característica adicionada.
 - ❓ Leviamon: os textos `0xdc2`/`0xdc3` não aparecem como constante no `0x00af4f60` (devem vir do `M_Pattern_Message` ou de outra função).
-- Lado `+0x799` (PvP): só o lado 2 (PvE) é montado. Rota dos digimons ao correr (`0x0085dda0`): direção reta para o destino.
+- Lado `+0x799` (PvP): só o lado 2 (PvE) é montado.
 
 ## ✅ Posições dos 10 slots e câmera (`0x00abc1f0`, `0x00afe310`)
 
