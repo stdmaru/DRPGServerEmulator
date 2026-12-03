@@ -12,8 +12,14 @@ namespace DRPG.Server.Data.GameData;
 /// Espécie de digimon, lida das tabelas do cliente (<c>digimon_us</c> e <c>dex_us</c>, ver docs/cliente/arquivos-de-dados.md).
 /// <paramref name="Growth"/>: atributos ganhos por nível (✅ in-training e rookie nas capturas); null se a dex não tem a espécie.
 /// </summary>
+/// <param name="Characteristics">✅ Characteristics da espécie (<c>digimon_us</c> colunas 13..20, ids de <c>attribute_us</c>;
+/// o Huanglongmon tem 30 "Recovery", como diz a <c>resonance_us</c>).</param>
 public sealed record DigimonSpecies(
-    ushort Id, string Name, byte Stage, byte Attribute, Game.Stats.Attributes? Growth, ushort Skill1, ushort Skill2, byte Element = 0);
+    ushort Id, string Name, byte Stage, byte Attribute, Game.Stats.Attributes? Growth, ushort Skill1, ushort Skill2, byte Element = 0,
+    IReadOnlyList<ushort>? Characteristics = null)
+{
+    public IReadOnlyList<ushort> CharacteristicIds => Characteristics ?? [];
+}
 
 /// <summary>Item de <c>item_info_us</c> com as colunas que o registro de 108 bytes repete (ver <see cref="ClientTables.Items"/>).</summary>
 public sealed record ItemInfo(uint Id, string Name)

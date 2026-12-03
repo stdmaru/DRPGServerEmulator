@@ -143,8 +143,9 @@ public sealed class LockActionBarPacket : ServerPacket
 /// </summary>
 public sealed class ActionResultsPacket(
     IReadOnlyList<Combatant> actingTeam, IReadOnlyList<Combatant> otherTeam, Combatant actor,
-    IReadOnlyDictionary<Combatant, bool> targetHits, byte attackType = Data.GameData.SkillInfo.TypeMelee,
-    ushort skillId = 0, IReadOnlyDictionary<Combatant, ActivatedCards>? activatedCards = null)
+    IReadOnlyDictionary<Combatant, byte> targetHits, byte attackType = Data.GameData.SkillInfo.TypeMelee,
+    ushort skillId = 0, IReadOnlyDictionary<Combatant, ActivatedCards>? activatedCards = null,
+    IReadOnlyList<ushort>? attackCharacteristics = null, IReadOnlyDictionary<Combatant, IReadOnlyList<ushort>>? defenseCharacteristics = null)
     : ServerPacket
 {
     public const int EntryLength = 136;
@@ -180,7 +181,7 @@ public sealed class ActionResultsPacket(
             w.WriteI32(c.Gauge);                // 28 barra de ação
             w.WriteI32(0);                      // 32
             w.WriteU8(c == actor ? attackType : (byte)0); // 36 ✅ quem age: 1 corpo-a-corpo/básico, 2 distância
-            w.WriteU8(targetHits.TryGetValue(c, out bool landed) ? (byte)(landed ? 1 : 3) : (byte)0); // 37 ✅ alvo: 1 acertou, 3 errou
+            w.WriteU8(targetHits.TryGetValue(c, out byte result) ? result : (byte)0); // 37 ✅ alvo: 1 acertou, 3 errou, 4 crítico, 5 combo
             w.WriteZeros(2);                    // 38..39
             if (activatedCards is not null && activatedCards.TryGetValue(c, out var cards))
             {
@@ -196,7 +197,13 @@ public sealed class ActionResultsPacket(
             {
                 w.WriteZeros(24);
             }
-            w.WriteZeros(70);                   // 64..133 ❓ 64/68 atributos de ataque, 72/76 de defesa (attribute_us), 80..95 EC (0x00af4f60)
+            var attack = c == actor ? attackCharacteristics : null;
+            var defense = defenseCharacteristics?.GetValueOrDefault(c);
+            w.WriteU32(attack is { Count: > 0 } ? attack[0] : 0u);      // 64 ✅ Characteristics de ataque que ativaram
+            w.WriteU32(attack is { Count: > 1 } ? attack[1] : 0u);      // 68
+            w.WriteU32(defense is { Count: > 0 } ? defense[0] : 0u);    // 72 ✅ ... e de defesa
+            w.WriteU32(defense is { Count: > 1 } ? defense[1] : 0u);    // 76
+            w.WriteZeros(54);                   // 80..133 ❓ 80..95 EC, 96 add_attribute (0x00af4f60)
             w.WriteU16((ushort)c.Actions);      // 134 ações feitas na batalha
         }
     }

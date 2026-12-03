@@ -18,6 +18,7 @@ public sealed class BattleSystem : IWorldSystem
     private readonly GameWorld _world;
     private readonly GameData _data;
     private readonly GameOptions _options;
+    internal GameOptions Options => _options;
     private readonly ExpEventService _expEvents;
     private readonly InteractionGuard _guard;
     private readonly ILogger<BattleSystem> _log;

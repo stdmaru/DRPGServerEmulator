@@ -304,7 +304,11 @@ public sealed class Battle
         double DamageMultiplier,
         double DefenseMultiplier,
         double AttackerBrMultiplier,
-        double TargetBrMultiplier);
+        double TargetBrMultiplier,
+        List<Characteristic> AttackCharacteristics);
+
+    /// <summary>✅ Resultado de um alvo no <c>0x67</c> (offset 37): 1 acertou, 3 errou, 4 crítico, 5 combo.</summary>
+    public const byte HitLanded = 1, HitMissed = 3, HitCritical = 4, HitCombo = 5;
 
     /// <summary>
     /// Golpe: resolve skill e modificadores, aplica em cada alvo, ajusta a barra, dá recompensas de nocaute e avisa
@@ -318,9 +322,16 @@ public sealed class Battle
         var (skill, skillLevel) = ChooseSkill(actor.Digimon, skillSlot);
         var plan = ResolveModifiers(actor, target, skill, skillLevel, acting, other);
 
-        var hits = new Dictionary<Combatant, bool>(plan.Targets.Count);
+        var hits = new Dictionary<Combatant, byte>(plan.Targets.Count);
+        var defenses = new Dictionary<Combatant, IReadOnlyList<ushort>>();
         foreach (var victim in plan.Targets)
-            hits[victim] = Strike(actor, victim, plan);
+        {
+            var (result, defense) = Strike(actor, victim, plan);
+            hits[victim] = result;
+            if (defense.Count > 0) defenses[victim] = defense;
+        }
+        if (plan.AttackCharacteristics.Any(c => c.Kind == CharacteristicKind.Recovery))
+            Recover(actor.Digimon, plan.AttackCharacteristics.First(c => c.Kind == CharacteristicKind.Recovery).Percent);
 
         actor.Actions++;
         actor.Gauge = GaugeAfterAttack(plan.Attack);
@@ -332,7 +343,8 @@ public sealed class Battle
 
         byte attackType = skill?.Type ?? Data.GameData.SkillInfo.TypeMelee;
         Broadcast(new ActionResultsPacket(acting, other, actor, hits, attackType, skill?.Id ?? 0,
-            plan.ActivatedCards.Count > 0 ? plan.ActivatedCards : null));
+            plan.ActivatedCards.Count > 0 ? plan.ActivatedCards : null,
+            plan.AttackCharacteristics.Select(c => c.Id).ToList(), defenses));
 
         if (_teamB.All(c => c.Digimon.IsKnockedOut)) End(BattleResult.Win);
         else if (_teamA.All(c => c.Digimon.IsKnockedOut)) End(BattleResult.Lose);
@@ -383,34 +395,92 @@ public sealed class Battle
 
         var equipment = actor.Owner?.Character.EquipmentModifiers ?? StatModifiers.None;
         double equipDamageMult = 1.0 + EquipmentDamageBonusPercent(equipment, skill) / 100.0;
+        // Characteristics de ataque (por ação, offsets 64/68 do ator): alcance pela skill, vários alvos pela lista
+        bool ranged = skill?.Type == Data.GameData.SkillInfo.TypeRanged;
+        var attackCharacteristics = Characteristics.Roll(actor.Digimon.Species.CharacteristicIds, defensive: false, ranged,
+            multi: targets.Count > 1, _system.Options.CharacteristicChance, _system.Random);
         return new AttackPlan(
             skill, skillLevel, targets, atkCtx, defCtx, activatedCards, equipment,
             DamageMultiplier: (atkCtx?.DamageMultiplier ?? 1.0) * (defCtx?.IncomingDamageMultiplier ?? 1.0) * equipDamageMult,
             DefenseMultiplier: defCtx?.DefenseMultiplier ?? 1.0,
             AttackerBrMultiplier: atkCtx?.BrMultiplier ?? 1.0,
-            TargetBrMultiplier: defCtx?.BrMultiplier ?? 1.0);
+            TargetBrMultiplier: defCtx?.BrMultiplier ?? 1.0,
+            attackCharacteristics);
     }
 
-    /// <summary>Um alvo: fórmula, dano extra dos cards, reflexão, dano e efeitos depois do acerto. True se acertou.</summary>
-    private bool Strike(Combatant actor, Combatant victim, AttackPlan plan)
+    /// <summary>
+    /// Characteristics num alvo: as de defesa dele (a não ser que Aiming/Detailed do atacante ativou), o dano e a defesa a
+    /// mais, crítico/combo com Amplification/Tenderness. ❓ Multiplicadores de <see cref="Configuration.GameOptions"/>.
+    /// </summary>
+    private (double Damage, double Defense, bool Evaded, byte Kind, List<Characteristic> Defenses) ApplyCharacteristics(
+        Combatant victim, AttackPlan plan)
+    {
+        var attack = plan.AttackCharacteristics;
+        var options = _system.Options;
+        var defenses = attack.Any(c => c.Kind == CharacteristicKind.IgnoreDefense)
+            ? []
+            : Characteristics.Roll(victim.Digimon.Species.CharacteristicIds, defensive: true,
+                ranged: plan.Skill?.Type == Data.GameData.SkillInfo.TypeRanged, multi: plan.Targets.Count > 1,
+                options.CharacteristicChance, _system.Random);
+        if (defenses.Any(c => c.Kind == CharacteristicKind.Evasion))
+            return (1.0, 1.0, true, HitMissed, defenses);
+
+        double damage = 1.0 + attack.Where(c => c.Kind == CharacteristicKind.Damage).Sum(c => c.Percent) / 100.0;
+        double defense = 1.0 + defenses.Where(c => c.Kind == CharacteristicKind.Defense).Sum(c => c.Percent) / 100.0;
+        byte kind = HitLanded;
+        double strong = 1.0;
+        if (attack.Any(c => c.Kind == CharacteristicKind.Combo))
+        {
+            kind = HitCombo;
+            strong = options.ComboMultiplier;
+        }
+        else if (attack.Any(c => c.Kind == CharacteristicKind.Critical))
+        {
+            kind = HitCritical;
+            strong = options.CriticalMultiplier;
+        }
+        if (kind != HitLanded)
+        {
+            double bonus = strong - 1.0;
+            if (attack.Any(c => c.Kind == CharacteristicKind.Amplification)) bonus *= 1.0 + options.AmplificationBonus;
+            if (defenses.Any(c => c.Kind == CharacteristicKind.Tenderness)) bonus *= 1.0 - options.TendernessReduction;
+            damage *= 1.0 + bonus;
+        }
+        return (damage, defense, false, kind, defenses);
+    }
+
+    /// <summary>Recovery: o atacante recupera a porcentagem do HP e do VP máximos.</summary>
+    private static void Recover(Digimon digimon, int percent) =>
+        digimon.Heal(digimon.Stats.MaxHp * percent / 100, digimon.Stats.MaxVp * percent / 100, 0);
+
+    /// <summary>
+    /// Um alvo: Characteristics, fórmula, dano extra dos cards, reflexão, dano e efeitos depois do acerto. Devolve o resultado
+    /// do offset 37 e as Characteristics de defesa que ativaram (offsets 72/76).
+    /// </summary>
+    private (byte Result, IReadOnlyList<ushort> Defenses) Strike(Combatant actor, Combatant victim, AttackPlan plan)
     {
         var attacker = actor.Digimon;
         var atkCtx = plan.Attack;
+        var characteristics = ApplyCharacteristics(victim, plan);
+        var defenseIds = characteristics.Defenses.Select(c => c.Id).ToList();
+        if (characteristics.Evaded) return (HitMissed, defenseIds);
+        double damageMultiplier = plan.DamageMultiplier * characteristics.Damage;
+        double defenseMultiplier = plan.DefenseMultiplier * characteristics.Defense;
         Hit hit = plan.Skill is { } skill
             ? BattleFormulas.Skill(attacker, victim.Digimon, skill, plan.SkillLevel, _system.Random,
-                plan.DamageMultiplier, plan.DefenseMultiplier, atkCtx?.OverrideAttackerAttribute, atkCtx?.OverrideTargetAttribute,
+                damageMultiplier, defenseMultiplier, atkCtx?.OverrideAttackerAttribute, atkCtx?.OverrideTargetAttribute,
                 plan.AttackerBrMultiplier, plan.TargetBrMultiplier, atkCtx?.GuaranteedHit == true)
             : BattleFormulas.Attack(attacker, victim.Digimon, _system.Random,
-                plan.DamageMultiplier, plan.DefenseMultiplier, atkCtx?.OverrideAttackerAttribute, atkCtx?.OverrideTargetAttribute,
+                damageMultiplier, defenseMultiplier, atkCtx?.OverrideAttackerAttribute, atkCtx?.OverrideTargetAttribute,
                 plan.AttackerBrMultiplier, plan.TargetBrMultiplier, atkCtx?.GuaranteedHit == true);
-        if (!hit.Landed) return false;
+        if (!hit.Landed) return (HitMissed, defenseIds);
 
         int damage = CardBonusDamage(hit.Damage, victim.Digimon, atkCtx);
 
         if (plan.Defense?.ReflectAttack == true)
         {
             attacker.TakeDamage(damage);
-            return true;
+            return (characteristics.Kind, defenseIds);
         }
 
         if (atkCtx?.LeaveOneHp == true && damage >= victim.Digimon.Hp)
@@ -418,7 +488,7 @@ public sealed class Battle
 
         victim.Digimon.TakeDamage(damage);
         AfterHit(attacker, damage, atkCtx, plan.AttackerEquipment);
-        return true;
+        return (characteristics.Kind, defenseIds);
     }
 
     /// <summary>Dano por HP atual do alvo e a chance de levar o HP do alvo à metade.</summary>

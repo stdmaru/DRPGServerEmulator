@@ -169,6 +169,24 @@ public sealed class GameOptions
     /// </summary>
     public double CaptureChance { get; set; } = 0.10;
 
+    /// <summary>
+    /// Chance de cada Characteristic aplicável ativar num golpe (0..1). ❓ O texto da <c>attribute_us</c> diz só "com certa
+    /// probabilidade" e as capturas têm 12 ativações de um único digimon; valor de projeto.
+    /// </summary>
+    public double CharacteristicChance { get; set; } = 0.10;
+
+    /// <summary>Multiplicador de dano do crítico (Stroke, Sniping, Sharpshooter, Boom). ❓ Sem amostra de CRIT nas capturas.</summary>
+    public double CriticalMultiplier { get; set; } = 1.5;
+
+    /// <summary>Multiplicador de dano do combo (Double Attack). ❓ Uma amostra de golpe especial, sem dano isolável.</summary>
+    public double ComboMultiplier { get; set; } = 2.0;
+
+    /// <summary>Bônus sobre o multiplicador de crítico/combo com Amplification (0..1). ❓ Valor de projeto.</summary>
+    public double AmplificationBonus { get; set; } = 0.25;
+
+    /// <summary>Redução do bônus de crítico/combo recebido com Tenderness (0..1). ❓ Valor de projeto.</summary>
+    public double TendernessReduction { get; set; } = 0.25;
+
     /// <summary>Quarto digimon na criação: 0 Chibimon, 1 Yarmon, 2 Hopmon, 3 Dorimon.</summary>
     public int FourthStarterDigimon { get; set; }
 
