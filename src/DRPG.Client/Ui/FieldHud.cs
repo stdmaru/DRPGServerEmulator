@@ -169,7 +169,7 @@ public sealed class FieldHud(GameContext game, UiSprites sprites, WindowManager 
         renderer.BeginUi(BottomBarGroup);
         DrawDigimonPanel(renderer, v.Leader, bottomMouse);
         if (v.InBattle)
-            DrawBattleTpGauge(renderer, v.BattleGaugePercent);
+            DrawBattleTpGauge(renderer, v.BattleGaugePercent, nowMs);
         else
             DrawSideButtons(renderer, bottomMouse);
 
@@ -395,10 +395,16 @@ public sealed class FieldHud(GameContext game, UiSprites sprites, WindowManager 
 
     /// <summary>✅ <c>0x00b8cc87</c> (battle only): TP bar frame (454, 473), gauge (464, 481) and badge (672, 479).</summary>
     public const int TpFrameX = 454, TpFrameY = 473, TpGaugeX = 464, TpGaugeY = 481, TpBadgeX = 672, TpBadgeY = 479;
+    private const int TpFrameOverlayAlpha = 0x14;
+    private const ulong TpFullBlinkFrameMs = 100;
 
-    private void DrawBattleTpGauge(IRenderer renderer, int percent)
+    private void DrawBattleTpGauge(IRenderer renderer, int percent, ulong nowMs)
     {
-        Frame(renderer, Gui(TpFrameSprite), 0, TpFrameX, TpFrameY);
+        var frame = Gui(TpFrameSprite);
+        Frame(renderer, frame, 0, TpFrameX, TpFrameY);
+        if (frame.Length > 1)
+            game.SpriteOptions.DrawBlended(renderer, frame[1], TpFrameX, TpFrameY, TpFrameOverlayAlpha);
+
         var gauge = Gui(TpGaugeSprite);
         if (gauge.Length > 0)
         {
@@ -406,7 +412,13 @@ public sealed class FieldHud(GameContext game, UiSprites sprites, WindowManager 
                 Math.Min(gauge[0].Width, GaugeWidth(gauge[0].Width, percent)));
             Frame(renderer, gauge, 1, TpGaugeX, TpGaugeY);
         }
-        Frame(renderer, Gui(TpBadgeSprite), 0, TpBadgeX, TpBadgeY);
+
+        // ✅ 0x00b8ce45..0x00b8cefe: dr2_main_000_008.spr blinks frames 0..2 at 100 ms when TP is full (100%), frame 0 otherwise
+        var badge = Gui(TpBadgeSprite);
+        int badgeFrame = percent >= 100 && badge.Length > 1
+            ? (int)(nowMs / TpFullBlinkFrameMs % (ulong)Math.Min(3, badge.Length))
+            : 0;
+        Frame(renderer, badge, badgeFrame, TpBadgeX, TpBadgeY);
     }
 
     /// <summary>

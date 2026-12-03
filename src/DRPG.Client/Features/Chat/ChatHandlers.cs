@@ -25,7 +25,11 @@ public sealed class ChatHandlers(ChatLog log, string tamerName, SpeechBubble tam
                     tamerBubble.Say(notice.Message, append: true);
                 return true;
             case SystemNoticeMessage system:
-                log.AddSystem(system.Message, 0xff, 0xff, 0x00);
+                // ✅ 0x00ac393f..0x00ac3a45 (S2C 0x4F): type 2 = pink (0xff, 0x9f, 0xec); type 1 = gray (0xa0, 0xa0, 0xa0)
+                if (system.Type == 2)
+                    log.AddSystem(system.Message, 0xff, 0x9f, 0xec);
+                else
+                    log.AddSystem(system.Message, 0xa0, 0xa0, 0xa0);
                 return true;
             default:
                 return false;

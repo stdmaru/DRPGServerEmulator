@@ -24,8 +24,9 @@ public sealed class DigimonSkillTable
         var map = new Dictionary<uint, string>(rows.Count);
         foreach (var row in rows)
         {
-            if (row.Length >= 2 && uint.TryParse(row[0], out uint id) && id > 0)
-                map[id] = row[1];
+            // ✅ digimon_skill_us: col 0 = id, col 1 = required level, col 3 = name (ClientTables.cs)
+            if (row.Length >= 4 && uint.TryParse(row[0], out uint id) && id > 0)
+                map[id] = row[3];
         }
         return new DigimonSkillTable(map.ToFrozenDictionary());
     }

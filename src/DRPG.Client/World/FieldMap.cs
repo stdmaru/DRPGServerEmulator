@@ -82,17 +82,15 @@ public sealed class FieldMap : IDisposable
     /// (x outside, y inside), mirrored by <see cref="MapCell.Flip"/>. With both bits <c>0x008754f0</c> starts one pixel further right
     /// and down (at <c>x + w</c> and <c>y + h</c> instead of <c>− 1</c>), so the tile lands at (+1, +1).
     /// </summary>
-    public void DrawGround(IRenderer renderer, int cameraX, int cameraY, bool extendEdges = false)
+    public void DrawGround(IRenderer renderer, int cameraX, int cameraY)
     {
         var viewport = renderer.WorldViewport;
-        int firstX = extendEdges ? (int)Math.Floor((double)cameraX / MapFile.CellWidth) : Math.Max(0, cameraX / MapFile.CellWidth);
-        int firstY = extendEdges ? (int)Math.Floor((double)cameraY / MapFile.CellHeight) : Math.Max(0, cameraY / MapFile.CellHeight);
-        int lastX = extendEdges ? firstX + ViewCellsX(viewport) : Math.Min(Map.Width - 1, firstX + ViewCellsX(viewport));
-        int lastY = extendEdges ? firstY + ViewCellsY(viewport) : Math.Min(Map.Height - 1, firstY + ViewCellsY(viewport));
+        int firstX = Math.Max(0, cameraX / MapFile.CellWidth), firstY = Math.Max(0, cameraY / MapFile.CellHeight);
+        int lastX = Math.Min(Map.Width - 1, firstX + ViewCellsX(viewport)), lastY = Math.Min(Map.Height - 1, firstY + ViewCellsY(viewport));
         for (int x = firstX; x <= lastX; x++)
             for (int y = firstY; y <= lastY; y++)
             {
-                var cell = Map[Math.Clamp(x, 0, Map.Width - 1), Math.Clamp(y, 0, Map.Height - 1)];
+                var cell = Map[x, y];
                 if (cell.TileSet == MapCell.None || Tile(cell.TileSet, cell.TileFrame, cell.Flip) is not { } texture)
                     continue;
                 int shift = cell.Flip == (TileFlip.Horizontal | TileFlip.Vertical) ? 1 : 0;

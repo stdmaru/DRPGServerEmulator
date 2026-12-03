@@ -203,6 +203,24 @@ public sealed class WorldSession(ClientSettings settings, GameCommandLine comman
         }
     }
 
+    /// <summary>Updates a card stack's remaining count in <see cref="Character"/>'s card slots after Card Slash consumption.</summary>
+    public void UpdateCardSlotAmount(uint cardUid, uint remaining)
+    {
+        if (Character is null || cardUid == 0)
+            return;
+        for (int i = 0; i < Character.CardSlots.Length; i++)
+        {
+            var card = Character.CardSlots[i];
+            if (!card.IsEmpty && card.Uid == cardUid)
+            {
+                Character.CardSlots[i] = remaining == 0
+                    ? CardData.Empty
+                    : card with { Amount = (ushort)Math.Min(ushort.MaxValue, remaining) };
+                return;
+            }
+        }
+    }
+
     /// <summary>Updates tamer level in the mirrored <see cref="Character"/> snapshot after <c>0xB1</c>.</summary>
     public void UpdateTamerLevel(ushort level)
     {

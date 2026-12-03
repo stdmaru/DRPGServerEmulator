@@ -71,18 +71,26 @@ public sealed class BattleView(IFieldSprites sprites, UiSprites ui, EntityPlates
     public bool HasLoadedAnimators => _animators.Count > 0;
 
     /// <summary>
-    /// Computes the battle camera top-left scroll in world pixels.
-    /// Always centers the exact original 800×600 battle focal point <c>(650, 506)</c> (<c>(250, 206)</c> at 800×600,
-    /// ✅ <c>0x00afe310</c>) in <paramref name="viewport"/> without clamping away from center so both teams keep the
-    /// exact same left/right framing in widescreen resolutions (docs/arquitetura/resolucao.md).
+    /// Computes the battle map camera top-left scroll in world pixels using <see cref="FieldMap.Camera(int, int, Viewport)"/>
+    /// on the original 800×600 battle focal point <c>(650, 506)</c> (<c>(250, 206)</c> at 800×600, ✅ <c>0x00afe310</c> /
+    /// <c>0x00b36b80</c>). Clamps to <c>0 .. mapSize − viewport</c> so real map tiles fill the viewport without edge artifacts.
     /// </summary>
     public static (int X, int Y) Camera(FieldMap map, Viewport viewport)
+        => map.Camera(FocalWorldX, FocalWorldY, viewport);
+
+    /// <summary>
+    /// Computes the battle entity camera top-left scroll that always keeps the original battle focal point <c>(650, 506)</c>
+    /// centered horizontally and vertically in <paramref name="viewport"/> (<c>(250, 206)</c> at 800×600, identical to
+    /// <see cref="Camera"/>). In widescreen resolutions where <c>FocalWorldX &lt; viewport.Width / 2</c>, this prevents
+    /// combatants from shifting left when the background map clamps at <c>X = 0</c>.
+    /// </summary>
+    public static (int X, int Y) EntityCamera(Viewport viewport)
         => (FocalWorldX - viewport.Width / 2, FocalWorldY - viewport.Height / 2);
 
     /// <summary>Returns the combatant under viewport pixel (<paramref name="worldScreenX"/>, <paramref name="worldScreenY"/>), or null.</summary>
     public static BattleCombatant? HitTest(FieldMap map, BattleState state, int worldScreenX, int worldScreenY, Viewport viewport)
     {
-        var (cameraX, cameraY) = Camera(map, viewport);
+        var (cameraX, cameraY) = EntityCamera(viewport);
         float wx = worldScreenX + cameraX;
         float wy = worldScreenY + cameraY;
 
@@ -111,11 +119,13 @@ public sealed class BattleView(IFieldSprites sprites, UiSprites ui, EntityPlates
         }
     }
 
-    /// <summary>Advances combatant <c>.ani</c> animators by one 30 Hz step (✅ <c>0x007f4080</c>).</summary>
+    /// <summary>Advances combatant <c>.ani</c> animators by one 30 Hz step (✅ <c>0x007f4080</c>), paused during Card Slash (<c>0x00afdba0</c>).</summary>
     public void Step(BattleState state)
     {
         _reserveTick = (_reserveTick + 1) % 10;
         _activeRingTick++;
+        if (state.IsCardSlashPlaying)
+            return;
         StepList(state, state.TeamA);
         StepList(state, state.TeamB);
     }
@@ -127,8 +137,9 @@ public sealed class BattleView(IFieldSprites sprites, UiSprites ui, EntityPlates
     public void DrawWorld(IRenderer renderer, FieldMap map, int mapId, BattleState state, SpriteOptions spriteOptions)
     {
         var viewport = renderer.WorldViewport;
-        var (cameraX, cameraY) = Camera(map, viewport);
-        map.DrawGround(renderer, cameraX, cameraY, extendEdges: true);
+        var (mapCameraX, mapCameraY) = Camera(map, viewport);
+        var (entityCameraX, entityCameraY) = EntityCamera(viewport);
+        map.DrawGround(renderer, mapCameraX, mapCameraY);
 
         // ✅ 0x00a0d340 lines 148-175 (0x00a0ee50..0x00a0ef29): effect_turn.spr under active player digimon
         //    (frame 0 while ServerGauge +0x8bc < MaxGauge +0x8e8; animated every 2 steps when full, additive mode 1)
@@ -138,20 +149,20 @@ public sealed class BattleView(IFieldSprites sprites, UiSprites ui, EntityPlates
             int frameIdx = active.ServerGauge >= active.MaxGauge ? (_activeRingTick / 2) % ringFrames.Count : 0;
             var ring = ringFrames[frameIdx];
             renderer.DrawAdditive(ring,
-                active.WorldX - cameraX - ring.Width / 2,
-                active.WorldY - cameraY - ring.Height / 2);
+                active.WorldX - entityCameraX - ring.Width / 2,
+                active.WorldY - entityCameraY - ring.Height / 2);
         }
 
         _drawer.Begin(spriteOptions, mapId);
         _queue.Clear();
-        map.QueueObjects(_queue, cameraX, cameraY, SpriteEffects.ObjectLookOf(mapId, spriteOptions), viewport);
+        map.QueueObjects(_queue, mapCameraX, mapCameraY, SpriteEffects.ObjectLookOf(mapId, spriteOptions), viewport);
 
-        QueueTeam(state.TeamB, cameraX, cameraY);
-        QueueTeam(state.TeamA, cameraX, cameraY);
+        QueueTeam(state.TeamB, entityCameraX, entityCameraY);
+        QueueTeam(state.TeamA, entityCameraX, entityCameraY);
 
         FieldMap.Sort(_queue);
         FieldMap.DrawQueue(renderer, _queue);
-        DrawWorldEffects(renderer, state, cameraX, cameraY);
+        DrawWorldEffects(renderer, state, entityCameraX, entityCameraY);
     }
 
     /// <summary>
@@ -160,7 +171,7 @@ public sealed class BattleView(IFieldSprites sprites, UiSprites ui, EntityPlates
     /// </summary>
     public void DrawOverlay(IRenderer renderer, FieldMap map, BattleState state, int language = 0)
     {
-        var (cameraX, cameraY) = Camera(map, renderer.WorldViewport);
+        var (cameraX, cameraY) = EntityCamera(renderer.WorldViewport);
 
         // ✅ 0x00a0d340 lines 1450-1466 (0x00a0fe11): player's own alive idle digimons always show 3 stacked bars (HP, VP, local +0xac0) at y + 13
         for (int i = 0; i < state.TeamA.Count; i++)
@@ -646,8 +657,11 @@ public sealed class BattleView(IFieldSprites sprites, UiSprites ui, EntityPlates
                 }
             }
 
-            // Fire damage/Hurt/SFX on the final frame of the attack/skill animation so impact never precedes the strike
-            if (combatant.IsAttackAnim && _counter == 0 && _offset == range.Count - 1)
+            // ✅ 0x007f55d0 default case: basic attack impacts at offset 7 (clamped for short animations); skills at final frame
+            int impactFrame = combatant.AnimState == CombatantAnimState.Attacking
+                ? Math.Min(7, range.Count - 1)
+                : range.Count - 1;
+            if (combatant.IsAttackAnim && _counter == 0 && _offset == impactFrame)
                 combatant.NotifyAttackImpact();
 
             if (_counter < duration)

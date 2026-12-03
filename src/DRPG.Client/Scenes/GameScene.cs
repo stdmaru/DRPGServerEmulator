@@ -262,8 +262,8 @@ public sealed class GameScene(GameContext game, Random random) : IScene
         _actions = actions;
         _handlers = new FieldHandlers(state, actions, Data.Npcs);
         _chatHandlers = new ChatHandlers(_chat, character.Name, state.TamerBubble);
-        _battleActions = new BattleActions(session, _battle);
-        _battleHandlers = new BattleHandlers(session, _battle, _battleActions, _chat, game.Texts, Data.Skills);
+        _battleActions = new BattleActions(session, _battle, _chat, game.Texts);
+        _battleHandlers = new BattleHandlers(session, _battle, _battleActions, _chat, game.Texts, Data.Skills, Data.Cards);
         _battleHud = new BattleHudWindow(game, _ui, _tooltips, _battle, _battleActions);
         // ✅ the minimap is open when the field first shows (the capture); ❓ who opens it is not read
         _miniMap = new MiniMapWindow(game, _ui, _tooltips, state, Data.Npcs, Data.MapPortals);
@@ -362,6 +362,8 @@ public sealed class GameScene(GameContext game, Random random) : IScene
                 game.Sounds.StopMusic();
             while (_battle.TryDequeueSound(out int sfx))
                 game.Sounds.PlayEffect(sfx);
+            while (_battle.TryDequeueChat(out var msg))
+                _chat.AddSystem(msg.Text, msg.R, msg.G, msg.B);
             if (_battle.NeedsReadyPacket)
                 _battleActions?.SendReady();
             return;
@@ -369,6 +371,8 @@ public sealed class GameScene(GameContext game, Random random) : IScene
 
         while (_battle.TryDequeueSound(out int sfx))
             game.Sounds.PlayEffect(sfx);
+        while (_battle.TryDequeueChat(out var msg))
+            _chat.AddSystem(msg.Text, msg.R, msg.G, msg.B);
 
         if (!_state!.Transition.LocksInput && !_windows.Locked)
         {
@@ -455,12 +459,22 @@ public sealed class GameScene(GameContext game, Random random) : IScene
             hovered = BattleView.HitTest(activeMap, _battle, mouse.WorldX, mouse.WorldY, layout.WorldViewport);
 
         _battle.SetHovered(hovered?.Serial ?? default);
-        _cursor = hovered is { Side: BattleTeamSide.Enemy, IsAlive: true } ? CursorKind.Attack4 : CursorKind.Normal;
+        if (hovered is { Side: BattleTeamSide.Enemy, IsAlive: true })
+        {
+            // ✅ 0x00b4e550 line 755: Capture cursor (0xb) in capture mode; otherwise level-based attack cursor (0x00a0fd60)
+            _cursor = _battle.CaptureMode
+                ? CursorKind.Capture
+                : EntityPlates.AttackCursor(hovered.Status.Level, _battle.ActiveDigimon?.Status.Level ?? hovered.Status.Level);
+        }
+        else
+        {
+            _cursor = CursorKind.Normal;
+        }
 
         if (mouse.Pressed && !uiCovers && !_windows.Locked && _battle.InputEnabled)
         {
             if (hovered is { Side: BattleTeamSide.Enemy, IsAlive: true })
-                _battleActions?.ClickEnemy(hovered.Serial);
+                _battleActions?.ClickEnemy(hovered.Serial, _state!.Area.MapId);
             else if (hovered is { Side: BattleTeamSide.Player, IsAlive: true })
                 _battle.SelectActiveDigimon(hovered.Serial);
             else

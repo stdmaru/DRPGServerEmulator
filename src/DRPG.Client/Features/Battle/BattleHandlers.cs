@@ -17,7 +17,8 @@ public sealed class BattleHandlers(
     BattleActions actions,
     ChatLog? chat = null,
     TextAttach? texts = null,
-    DigimonSkillTable? skills = null)
+    DigimonSkillTable? skills = null,
+    CardInfoTable? cards = null)
 {
     // ✅ GameSceneSounds IDs (0x00b4bab0)
     private const int SoundImpactHeavy = 2;     // be_impact2
@@ -31,8 +32,9 @@ public sealed class BattleHandlers(
     private const int SoundLevelUp = 0x15;      // be_levelup
     private const int SoundCaptureLose = 0x16;  // be_captlose
 
-    // ✅ Official text.bin IDs (0x00afc404, 0x00af7043, 0x00aed390, 0x00afde90, 0x0085d3c0)
+    // ✅ Official text.bin IDs (0x00afc404, 0x00af6091, 0x00af7043, 0x00aed390, 0x00afde90, 0x0085d3c0)
     private const int TextBattleStart = 0xdb6;
+    private const int TextCardUsed = 0xdc5;
     private const int TextSkillUsed = 0xdc9;
     private const int TextActionFailed = 0xf66;
     private const int TextBitsGained = 0xafa;
@@ -180,7 +182,8 @@ public sealed class BattleHandlers(
             if (entry.CardId0 != 0 || entry.CardId1 != 0 || entry.CardId2 != 0)
             {
                 anyCardActivated = true;
-                state.ConsumeCardSlashTurn(entry);
+                state.ConsumeCardSlashTurn(entry, session.UpdateCardSlotAmount);
+                EchoActivatedCards(combatant.Status.Name, entry);
             }
             combatant.ApplyActionEntry(entry, allowDeathTransition: combatant != actor);
         }
@@ -201,15 +204,22 @@ public sealed class BattleHandlers(
             if (entry.CardId0 != 0 || entry.CardId1 != 0 || entry.CardId2 != 0)
             {
                 anyCardActivated = true;
-                state.ConsumeCardSlashTurn(entry);
+                state.ConsumeCardSlashTurn(entry, session.UpdateCardSlotAmount);
+                EchoActivatedCards(target.Status.Name, entry);
             }
 
-            if (entry.HitResult == BattleActionEntry.HitLanded)
+            if (entry.HitResult is BattleActionEntry.HitLanded or 4 or 5)
             {
                 primaryTarget ??= target;
                 int damage = Math.Max(0, target.Status.Hp - Math.Max(0, entry.Hp));
+                var kind = entry.HitResult switch
+                {
+                    4 => DamageKind.Critical,
+                    5 => DamageKind.Special,
+                    _ => DamageKind.Hit,
+                };
                 state.QueuePendingHit(new PendingBattleHit(
-                    target.Serial, entry, damage, DamageKind.Hit, TriggerHurt: true, TriggerMissDodge: false, hitSound));
+                    target.Serial, entry, damage, kind, TriggerHurt: true, TriggerMissDodge: false, hitSound));
             }
             else if (entry.HitResult == BattleActionEntry.HitMissed)
             {
@@ -340,10 +350,30 @@ public sealed class BattleHandlers(
 
     private void OnCapture(BattleCaptureS2CPacket packet)
     {
-        // ✅ 0x00af9a30: plays capture throw/result SFX; no chat text
+        // ✅ 0x00af9a30: plays capture throw SFX immediately; result sprite (0x7b/0x7c), chat ("Taming success"/"Taming failure")
+        //    and win/lose SFX (0x11/0x16) fire at frame 0x15 (step 42) of effect_capture_a.spr (0x00a4b1b6..0x00a4b2c5).
+        bool isLocalTamer = session.Character is null || packet.Tamer == session.Character.Serial;
         state.QueueSound(SoundCaptureThrow);
-        state.QueueSound(packet.Success ? SoundCaptureWin : SoundCaptureLose);
-        state.RecordCaptureResult(packet.Success, packet.Target.Serial, packet.Actor);
+        if (packet.Success && isLocalTamer && !packet.Target.IsEmpty)
+            session.UpdatePartyDigimon(packet.Target);
+        state.RecordCaptureResult(packet.Success, packet.Target.Serial, packet.Actor, isLocalTamer);
+    }
+
+    /// <summary>✅ <c>0x00af6066..0x00af6218</c>: echoes <c>text[0xdc5]</c> (<c>"'%s' used card %s ."</c>) in mint green <c>(0xa4, 0xe5, 0xc5)</c>.</summary>
+    private void EchoActivatedCards(string digimonName, BattleActionEntry entry)
+    {
+        EchoCard(digimonName, entry.CardId0);
+        EchoCard(digimonName, entry.CardId1);
+        EchoCard(digimonName, entry.CardId2);
+    }
+
+    private void EchoCard(string digimonName, uint cardId)
+    {
+        if (cardId == 0)
+            return;
+        string cardName = cards?.Find(cardId)?.Name ?? "";
+        if (!string.IsNullOrEmpty(cardName))
+            AddOfficialFormattedTwo(TextCardUsed, digimonName, cardName, 0xa4, 0xe5, 0xc5);
     }
 
     private void AddOfficialText(int textId, byte r, byte g, byte b)

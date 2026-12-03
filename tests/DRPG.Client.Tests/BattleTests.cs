@@ -183,12 +183,14 @@ public sealed class BattleTests
         Assert.Equal(19, state.RemainingCardSlashes);
         Assert.Equal((ushort)2, state.EquippedCards[0]?.Amount);
 
-        // Capture fail increments CapturesUsed, capture success removes enemy
+        // Capture fail increments CapturesUsed, capture success removes enemy at frame 0x15 (step 42, ✅ 0x00a4b1b6)
         handlers.Handle(new BattleCaptureS2CPacket(false, TamerSer, enemy, PlayerSer));
         Assert.Equal(1, state.CapturesUsed);
         Assert.Single(state.TeamB);
         handlers.Handle(new BattleCaptureS2CPacket(true, TamerSer, enemy, PlayerSer));
         Assert.Equal(2, state.CapturesUsed);
+        for (int i = 0; i < 42; i++)
+            state.Step((ulong)(i * 33));
         Assert.Empty(state.TeamB);
 
         // Flee marks digimon as fled and cycles active digimon
@@ -377,16 +379,23 @@ public sealed class BattleTests
     public void Skill_use_prints_official_0xdc9_chat_line_in_orange_and_card_slash_uses_screen_center_alpha_16()
     {
         var texts = new DRPG.Client.Text.TextAttach();
-        texts.AddTableRows([["3529", "%s used %s skill."]]);
+        texts.AddTableRows([
+            ["3525", "'%s' used card %s ."],
+            ["3529", "%s used %s skill."],
+        ]);
         var skills = DRPG.Client.Startup.DigimonSkillTable.From(new Dictionary<string, IReadOnlyList<string[]>>
         {
-            ["digimon_skill"] = [["90", "공기팡"]],
+            ["digimon_skill"] = [["90", "1", "0", "공기팡"]],
         }).WithLanguage(System.Text.Encoding.UTF8.GetBytes("90|공기팡|Air Shot\r"));
+        var cards = DRPG.Client.Startup.CardInfoTable.From(new Dictionary<string, IReadOnlyList<string[]>>
+        {
+            ["card_info"] = [["1001", "Golden Drill X", "1", "1", "ATK", "", "", "", "", "", "", "42"]],
+        });
         var chat = new ChatLog();
         var state = new BattleState();
         var session = DummySession();
-        var actions = new BattleActions(session, state);
-        var handlers = new BattleHandlers(session, state, actions, chat, texts, skills);
+        var actions = new BattleActions(session, state, chat, texts);
+        var handlers = new BattleHandlers(session, state, actions, chat, texts, skills, cards);
 
         var skill2 = new DigimonSkill(Id: 90, RequiredLevel: 1, Level: 1);
         var player = MakeDigimon(PlayerSer, "Patamon", species: 54, level: 5, stage: 2, hp: 100, maxHp: 100, vp: 100, skill2: skill2);
@@ -397,6 +406,10 @@ public sealed class BattleTests
         var targetEntry = new BattleActionEntry(EnemySer, 60, 0, 0, 0, 0, BattleActionEntry.HitLanded, 0, 0, 0, 0, 0, 0, 0);
         handlers.Handle(new BattleActionResultsS2CPacket([actorEntry], [targetEntry], BattleActionResultsS2CPacket.SidePlayer, SkillId: 90));
 
+        var cardLine = Assert.Single(chat.Lines, l => l.Text == "'Patamon' used card Golden Drill X .");
+        Assert.Equal((byte)0xa4, cardLine.Red);
+        Assert.Equal((byte)0xe5, cardLine.Green);
+        Assert.Equal((byte)0xc5, cardLine.Blue);
         Assert.Contains(chat.Lines, l => l.Text == "Patamon used Air Shot skill.");
         var csBlue = Assert.Single(state.Effects, e => e.SpritePath == "Effect\\effect_cardslash_blue.spr");
         Assert.Equal(BattleEffectSpace.ScreenCenter, csBlue.Space);
@@ -412,5 +425,135 @@ public sealed class BattleTests
         // ✅ 0x00af4f60 lines 1974-1983 (base = target + 1 = (8,13)) + 0x00859340 lines 2264-2284 (+3 = (11,16))
         Assert.Equal(CombatantAnimState.DashToTarget, state.TeamA[0].AnimState);
         Assert.Equal(new DRPG.Client.World.Cell(11, 16), state.TeamA[0].Destination);
+    }
+
+    [Fact]
+    public void CardInfoTable_reads_icon_index_from_column_11_and_applies_language_overlay()
+    {
+        var table = DRPG.Client.Startup.CardInfoTable.From(new Dictionary<string, IReadOnlyList<string[]>>
+        {
+            ["card_info"] =
+            [
+                ["74", "황금드릴X", "1", "1", "ATK +50%", "", "", "", "", "", "", "42"],
+            ],
+        }).WithLanguage(System.Text.Encoding.UTF8.GetBytes("74|황금드릴X|Golden Drill X\r"));
+
+        var entry = table.Find(74);
+        Assert.NotNull(entry);
+        Assert.Equal("Golden Drill X", entry.Name);
+        Assert.Equal(42, entry.IconIndex);
+        Assert.Equal(42, table.IconIndex(74));
+        Assert.Equal(-1, table.IconIndex(9999));
+    }
+
+    [Fact]
+    public void Capture_validates_stage_level_boss_with_official_chat_errors_and_delays_result_sound()
+    {
+        var texts = new DRPG.Client.Text.TextAttach();
+        texts.AddTableRows([
+            ["2863", "Must be Rookie or above."],
+            ["2864", "Only In-Training can be captured."],
+            ["2865", "Your level is too low."],
+            ["2866", "Cannot capture this Digimon."],
+            ["2867", "Attempted to tame %d times."],
+            ["3490", "Insufficient EVP."],
+        ]);
+        var chat = new ChatLog();
+        var state = new BattleState();
+        var session = DummySession();
+        var actions = new BattleActions(session, state, chat, texts);
+        var handlers = new BattleHandlers(session, state, actions, chat, texts);
+
+        var player = MakeDigimon(PlayerSer, "Agumon", species: 1, level: 5, stage: 2, hp: 100, maxHp: 100);
+        var rookieEnemy = MakeDigimon(EnemySer, "Betamon", species: 3, level: 3, stage: 2, hp: 50, maxHp: 50);
+        var inTrainingEnemy = MakeDigimon(StandbySer, "Koromon", species: 2, level: 2, stage: 1, hp: 50, maxHp: 50);
+        handlers.Handle(new BattleStartResPacket(BattleSer, BattleType: 1, TeamSide: 2));
+        handlers.Handle(new BattleCreateS2CPacket([rookieEnemy, inTrainingEnemy], [player]));
+
+        // Capturing a Rookie enemy prints text[0xb30] (2864)
+        actions.ToggleCaptureMode();
+        Assert.True(state.CaptureMode);
+        actions.ClickEnemy(EnemySer);
+        Assert.False(state.CaptureMode);
+        Assert.Contains(chat.Lines, l => l.Text == "Only In-Training can be captured.");
+
+        // Capturing a valid In-Training enemy prints text[0xb33] ("Attempted to tame 1 times.") in white (0x00ae90d8)
+        actions.ToggleCaptureMode();
+        actions.ClickEnemy(StandbySer);
+        var attemptLine = Assert.Single(chat.Lines, l => l.Text == "Attempted to tame 1 times.");
+        Assert.Equal((byte)0xff, attemptLine.Red);
+        Assert.Equal((byte)0xff, attemptLine.Green);
+        Assert.Equal((byte)0xff, attemptLine.Blue);
+
+        // Evolving without EVP prints text[0xda2] (3490)
+        actions.RequestEvolve(0);
+        Assert.Contains(chat.Lines, l => l.Text == "Insufficient EVP.");
+
+        // S2C 0xB3 queues throw sound immediately (0x12) and at frame 0x15 (step 42) spawns effect_capture_sucess.spr,
+        // queues "Taming success" in yellow, plays win sound (0x11), and removes the captured enemy
+        state.SetHovered(StandbySer);
+        handlers.Handle(new BattleCaptureS2CPacket(Success: true, Tamer: Serial.Empty, Target: inTrainingEnemy, Actor: PlayerSer));
+        Assert.True(state.TryDequeueSound(out int firstSfx));
+        Assert.Equal(0x12, firstSfx);
+        Assert.False(state.TryDequeueSound(out _));
+        Assert.Equal(2, state.TeamB.Count);
+
+        for (int i = 0; i < 42; i++)
+            state.Step((ulong)(i * 33));
+        Assert.True(state.TryDequeueSound(out int secondSfx));
+        Assert.Equal(0x11, secondSfx);
+        Assert.True(state.TryDequeueChat(out var captureMsg));
+        Assert.Equal("Taming success", captureMsg.Text);
+        Assert.Contains(state.Effects, e => e.SpritePath == "Effect\\effect_capture_sucess.spr");
+        Assert.Single(state.TeamB);
+        Assert.Equal(Serial.Empty, state.HoveredCombatant);
+
+        // S2C 0x4F SystemNoticeMessage (type 1 = gray 0xa0,0xa0,0xa0; type 2 = pink 0xff,0x9f,0xec, ✅ 0x00ac393f)
+        var chatHandlers = new ChatHandlers(chat, "Tamer", new DRPG.Client.Features.Field.SpeechBubble());
+        chatHandlers.Handle(new SystemNoticeMessage(1, "You gained the Title of [First Win]."));
+        var titleLine = Assert.Single(chat.Lines, l => l.Text == "You gained the Title of [First Win].");
+        Assert.Equal((byte)0xa0, titleLine.Red);
+        Assert.Equal((byte)0xa0, titleLine.Green);
+        Assert.Equal((byte)0xa0, titleLine.Blue);
+    }
+
+    [Fact]
+    public void Card_slash_pauses_combatant_attack_until_screen_effect_finishes()
+    {
+        var state = new BattleState();
+        var session = DummySession();
+        var actions = new BattleActions(session, state);
+        var handlers = new BattleHandlers(session, state, actions);
+
+        var player = MakeDigimon(PlayerSer, "Agumon", species: 1, level: 5, stage: 2, hp: 100, maxHp: 100);
+        var enemy = MakeDigimon(EnemySer, "Koromon", species: 2, level: 3, stage: 1, hp: 100, maxHp: 100);
+        handlers.Handle(new BattleCreateS2CPacket([enemy], [player]));
+        // Walk combatants to home slots first
+        for (int i = 0; i < 40; i++)
+            state.Step((ulong)(i * 33));
+
+        int startX = state.TeamA[0].WorldX;
+        var actorEntry = new BattleActionEntry(PlayerSer, 100, 100, 0, 0, BattleActionEntry.AttackMelee, 0, CardId0: 74, 0, 0, 1, 0, 0, 1);
+        var targetEntry = new BattleActionEntry(EnemySer, 60, 0, 0, 0, 0, BattleActionEntry.HitLanded, 0, 0, 0, 0, 0, 0, 0);
+        handlers.Handle(new BattleActionResultsS2CPacket([actorEntry], [targetEntry], BattleActionResultsS2CPacket.SidePlayer, SkillId: 0));
+
+        Assert.True(state.IsCardSlashPlaying);
+        // Stepping while Card Slash is playing must keep the attacker paused at its slot
+        for (int i = 0; i < 10; i++)
+            state.Step((ulong)(2000 + i * 33));
+        Assert.Equal(startX, state.TeamA[0].WorldX);
+
+        // Once Card Slash finishes (32 steps headless cap), the attacker resumes dashing toward the enemy
+        for (int i = 0; i < 30; i++)
+            state.Step((ulong)(3000 + i * 33));
+        Assert.False(state.IsCardSlashPlaying);
+        Assert.NotEqual(startX, state.TeamA[0].WorldX);
+    }
+
+    [Fact]
+    public void EntityCamera_centers_focal_point_at_800x600_and_widescreen()
+    {
+        Assert.Equal((250, 206), BattleView.EntityCamera(DRPG.Engine.Rendering.Viewport.Original));
+        Assert.Equal((650 - 1536 / 2, 506 - 864 / 2), BattleView.EntityCamera(new DRPG.Engine.Rendering.Viewport(1536, 864)));
     }
 }

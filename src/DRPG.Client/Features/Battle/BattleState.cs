@@ -113,12 +113,20 @@ public sealed class BattleState
     public const int ReturnFadeStart = 100;
     public const int ReturnFadeEnd = 113;       // 0x71
 
+    /// <summary>Deferred capture result fired at frame 0x15 (step 42) of <c>effect_capture_a.spr</c> (✅ <c>0x00a4b1b6..0x00a4b2c5</c>).</summary>
+    private sealed record PendingCaptureOutcome(bool Success, Serial TargetSerial, int WorldX, int WorldY, int RemainingSteps);
+
+    /// <summary>Chat line queued by battle effects/stepping for <c>GameScene</c> to append to <c>ChatLog</c>.</summary>
+    public readonly record struct BattleChatMessage(string Text, byte R, byte G, byte B);
+
     private readonly List<BattleCombatant> _teamA = [];
     private readonly List<BattleCombatant> _teamB = [];
     private readonly List<DamagePopup> _popups = [];
     private readonly List<BattleEffect> _effects = [];
     private readonly List<PendingBattleHit> _pendingHits = [];
     private readonly List<DigimonStatus> _endStatuses = [];
+    private readonly Queue<BattleChatMessage> _pendingChat = new();
+    private PendingCaptureOutcome? _pendingCapture;
     private readonly CardData?[] _equippedCards = new CardData?[3];
     private readonly int[] _equippedCardSourceSlots = [-1, -1, -1];
     private readonly ushort[] _evolutionOptions = new ushort[3];
@@ -176,6 +184,20 @@ public sealed class BattleState
     public int ActionAnimationSteps { get; private set; }
     public bool WaitingForActionAnimation => ActionAnimationSteps > 0 || HasAnimatingActor();
 
+    /// <summary>✅ <c>0x00a452b6</c> (<c>[DAT_01158504]+0x2cfd</c>): true while a Card Slash screen-center effect is playing, pausing combatant actions and finish timer.</summary>
+    public bool IsCardSlashPlaying
+    {
+        get
+        {
+            for (int i = 0; i < _effects.Count; i++)
+                if (!_effects[i].Finished && _effects[i].Space == BattleEffectSpace.ScreenCenter)
+                    return true;
+            return false;
+        }
+    }
+
+    public bool TryDequeueChat(out BattleChatMessage message) => _pendingChat.TryDequeue(out message);
+
     /// <summary>Battle result &amp; finish sequence state (<c>0x6D</c>, <c>0x6E</c>, <c>0x70</c>, <c>0xB1</c>).</summary>
     public BattleEndResult? Result { get; private set; }
     public int FinishCounter { get; private set; }
@@ -194,8 +216,10 @@ public sealed class BattleState
 
     /// <summary>Sound effect IDs queued by handlers/stepping for <c>GameScene</c> to play.</summary>
     private readonly Queue<int> _pendingSounds = new();
+    private readonly List<(int SoundId, int DelaySteps)> _delayedSounds = [];
     public bool TryDequeueSound(out int soundId) => _pendingSounds.TryDequeue(out soundId);
     internal void QueueSound(int soundId) => _pendingSounds.Enqueue(soundId);
+    internal void QueueDelayedSound(int soundId, int delaySteps) => _delayedSounds.Add((soundId, Math.Max(0, delaySteps)));
 
     /// <summary>True at <c>FinishCounter == 280</c> so <c>GameScene</c> stops battle BGM before <c>bt_win</c>/<c>bt_lose</c> (✅ <c>0x00b4e550</c> lines 327, 355).</summary>
     public bool StopBattleMusicPending { get; private set; }
@@ -225,6 +249,9 @@ public sealed class BattleState
         _effects.Clear();
         _pendingHits.Clear();
         _endStatuses.Clear();
+        _delayedSounds.Clear();
+        _pendingChat.Clear();
+        _pendingCapture = null;
         Array.Clear(_equippedCards);
         Array.Fill(_equippedCardSourceSlots, -1);
         Array.Clear(_evolutionOptions);
@@ -373,22 +400,26 @@ public sealed class BattleState
             UnequipBattleCard(i);
     }
 
-    public void RecordCaptureResult(bool success, Serial targetSerial, Serial actorSerial)
+    /// <summary>✅ <c>0x00af9a30</c> + <c>0x00a4b1b6..0x00a4b2c5</c>: plays capture beam (<c>0x7a</c> + <c>0x79</c>), then at frame 0x15 (step 42) spawns <c>effect_capture_sucess</c>/<c>fail</c>, plays win/lose SFX, prints chat feedback, and removes the target on success.</summary>
+    public void RecordCaptureResult(bool success, Serial targetSerial, Serial actorSerial, bool isLocalTamer = true)
     {
-        CapturesUsed++;
-        CaptureMode = false;
+        if (isLocalTamer)
+        {
+            CapturesUsed++;
+            CaptureMode = false;
+        }
         if (FindPlayer(actorSerial) is { } actor)
             actor.ResetGauge();
 
         if (FindEnemy(targetSerial) is { } target)
         {
-            // ✅ 0x00af9a30 + 0x00a4b069 + 0x00a47e80: 0x7a (capture_b, additive 0x00a46e0a) + 0x79 (capture_a, opaque 0x00a452a0) at (x - 100, y - 300)
+            // ✅ 0x00af9a30 + 0x00a4b069 + 0x00a47e80: 0x7a (capture_b, additive) + 0x79 (capture_a, opaque) at (x - 100, y - 300)
             SpawnEffect("Effect\\effect_capture_b.spr", BattleEffectSpace.WorldOffset, target.WorldX, target.WorldY, offsetX: -0x64, offsetY: -0x12c, stepsPerFrame: 2, blend: BattleEffectBlend.Additive);
             SpawnEffect("Effect\\effect_capture_a.spr", BattleEffectSpace.WorldOffset, target.WorldX, target.WorldY, offsetX: -0x64, offsetY: -0x12c, stepsPerFrame: 2, blend: BattleEffectBlend.Opaque);
-            if (success)
-                _teamB.Remove(target);
+            // ✅ 0x00a4b1b6: frame 0x15 (21) at 2 steps/frame = step 42 triggers success/fail sprite, chat text, and win/lose SFX
+            _pendingCapture = new PendingCaptureOutcome(success, target.Serial, target.WorldX, target.WorldY, RemainingSteps: 42);
         }
-        StartActionAnimation(36);
+        StartActionAnimation(80);
     }
 
     public void RecordReward(long exp, double bits)
@@ -474,21 +505,22 @@ public sealed class BattleState
         BattleEffectBlend blend = BattleEffectBlend.Additive, int alpha = 0x20)
         => _effects.Add(new BattleEffect(spritePath, space, worldX, worldY, offsetX, offsetY, stepsPerFrame, blend, alpha));
 
-    public void ConsumeCardSlashTurn(BattleActionEntry entry)
+    public void ConsumeCardSlashTurn(BattleActionEntry entry, Action<uint, uint>? onCardAmountChanged = null)
     {
         if (entry.CardId0 == 0 && entry.CardId1 == 0 && entry.CardId2 == 0)
             return;
         if (RemainingCardSlashes > 0)
             RemainingCardSlashes--;
-        UpdateCardSlotCount(0, entry.CardId0, entry.CardRemaining0);
-        UpdateCardSlotCount(1, entry.CardId1, entry.CardRemaining1);
-        UpdateCardSlotCount(2, entry.CardId2, entry.CardRemaining2);
+        UpdateCardSlotCount(0, entry.CardId0, entry.CardRemaining0, onCardAmountChanged);
+        UpdateCardSlotCount(1, entry.CardId1, entry.CardRemaining1, onCardAmountChanged);
+        UpdateCardSlotCount(2, entry.CardId2, entry.CardRemaining2, onCardAmountChanged);
     }
 
-    private void UpdateCardSlotCount(int slot, uint cardId, uint remaining)
+    private void UpdateCardSlotCount(int slot, uint cardId, uint remaining, Action<uint, uint>? onCardAmountChanged)
     {
         if (cardId == 0 || _equippedCards[slot] is not { } card)
             return;
+        onCardAmountChanged?.Invoke(card.Uid, remaining);
         if (remaining == 0)
             UnequipBattleCard(slot);
         else
@@ -536,6 +568,9 @@ public sealed class BattleState
         _effects.Clear();
         _pendingHits.Clear();
         _endStatuses.Clear();
+        _delayedSounds.Clear();
+        _pendingChat.Clear();
+        _pendingCapture = null;
         ReturnFadeStep = ReturnFadeStart;
         return snapshots;
     }
@@ -555,8 +590,32 @@ public sealed class BattleState
         if (!IsInBattle)
             return;
 
-        StepTeam(_teamA, nowMs, drivenByAnimator);
-        StepTeam(_teamB, nowMs, drivenByAnimator);
+        bool cardSlashPlaying = IsCardSlashPlaying;
+
+        for (int i = _effects.Count - 1; i >= 0; i--)
+        {
+            _effects[i].Step();
+            // Headless safety cap: Card Slash finishes in ~32 steps even when no sprite frames are loaded
+            bool maxExceeded = _effects[i].Space == BattleEffectSpace.ScreenCenter && !drivenByAnimator && _effects[i].ElapsedSteps >= 32;
+            if (_effects[i].Finished || maxExceeded || _effects[i].ElapsedSteps > 600)
+                _effects.RemoveAt(i);
+        }
+
+        StepPendingCapture();
+
+        for (int i = _delayedSounds.Count - 1; i >= 0; i--)
+        {
+            var (soundId, delay) = _delayedSounds[i];
+            if (delay <= 1)
+            {
+                _pendingSounds.Enqueue(soundId);
+                _delayedSounds.RemoveAt(i);
+            }
+            else
+            {
+                _delayedSounds[i] = (soundId, delay - 1);
+            }
+        }
 
         for (int i = _popups.Count - 1; i >= 0; i--)
         {
@@ -565,12 +624,13 @@ public sealed class BattleState
                 _popups.RemoveAt(i);
         }
 
-        for (int i = _effects.Count - 1; i >= 0; i--)
-        {
-            _effects[i].Step();
-            if (_effects[i].Finished || _effects[i].ElapsedSteps > 600)
-                _effects.RemoveAt(i);
-        }
+        // ✅ 0x00afdba0 line 65, 0x00afe1c0 line 27, 0x00b4e550 line 270:
+        //    while Card Slash (+0x2cfd) is active, combatants and finish countdown pause until Card Slash finishes
+        if (cardSlashPlaying)
+            return;
+
+        StepTeam(_teamA, nowMs, drivenByAnimator);
+        StepTeam(_teamB, nowMs, drivenByAnimator);
 
         if (ActiveDigimon is { IsAlive: false })
             CycleActiveDigimon();
@@ -587,8 +647,8 @@ public sealed class BattleState
 
         if (Phase == BattlePhase.Finishing)
         {
-            // ✅ 0x00b4e550 lines 270-275: finish counter waits while the final attack/hurt animation is still playing
-            if (!HasAnimatingActor())
+            // ✅ 0x00b4e550 lines 270-275: finish counter waits while the final attack/hurt/capture animation is still playing
+            if (!HasAnimatingActor() && _pendingCapture is null)
                 FinishCounter++;
             if (!ResultBannerShown && FinishCounter >= FinishBannerStep)
             {
@@ -613,6 +673,42 @@ public sealed class BattleState
 
             if (FinishCounter >= FinishExitStep)
                 ReadyToReturnToField = true;
+        }
+    }
+
+    /// <summary>✅ <c>0x00a4b1b6..0x00a4b2c5</c>: fires capture success/fail sprite (<c>0x7b</c>/<c>0x7c</c>), chat feedback and win/lose SFX.</summary>
+    private void StepPendingCapture()
+    {
+        if (_pendingCapture is not { } pending)
+            return;
+        if (pending.RemainingSteps > 1)
+        {
+            _pendingCapture = pending with { RemainingSteps = pending.RemainingSteps - 1 };
+            return;
+        }
+        _pendingCapture = null;
+
+        if (pending.Success)
+        {
+            // ✅ 0x00a4b252 + 0x00a4b347/0x00a4b363: 0x7b (Effect\effect_capture_sucess.spr) at (-125, -200), "Taming success" yellow, sound 0x11
+            SpawnEffect("Effect\\effect_capture_sucess.spr", BattleEffectSpace.WorldOffset, pending.WorldX, pending.WorldY,
+                offsetX: -0x7d, offsetY: -0xc8, stepsPerFrame: 2, blend: BattleEffectBlend.Additive);
+            _pendingChat.Enqueue(new BattleChatMessage("Taming success", 0xff, 0xff, 0x00));
+            QueueSound(0x11);
+            if (FindEnemy(pending.TargetSerial) is { } target)
+            {
+                if (HoveredCombatant == target.Serial)
+                    HoveredCombatant = Serial.Empty;
+                _teamB.Remove(target);
+            }
+        }
+        else
+        {
+            // ✅ 0x00a4b1e9 + 0x00a4b347/0x00a4b363: 0x7c (Effect\effect_capture_fail.spr) at (-125, -200), "Taming failure" yellow, sound 0x16
+            SpawnEffect("Effect\\effect_capture_fail.spr", BattleEffectSpace.WorldOffset, pending.WorldX, pending.WorldY,
+                offsetX: -0x7d, offsetY: -0xc8, stepsPerFrame: 2, blend: BattleEffectBlend.Additive);
+            _pendingChat.Enqueue(new BattleChatMessage("Taming failure", 0xff, 0xff, 0x00));
+            QueueSound(0x16);
         }
     }
 

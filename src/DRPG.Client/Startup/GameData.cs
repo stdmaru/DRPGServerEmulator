@@ -43,6 +43,11 @@ public sealed class GameData(
         ? DigimonSkillTable.From(tables).WithLanguage(skillLang)
         : DigimonSkillTable.From(tables);
 
+    /// <summary>✅ Card icons and names of <c>card_info</c> with <c>Language\Card_Info_US.bin</c> applied (<c>0x007506b0</c>, <c>0x009b8ac0</c>).</summary>
+    public CardInfoTable Cards { get; } = language.TryGetValue(TableList.LanguageFile("Card_Info"), out var cardLang)
+        ? CardInfoTable.From(tables).WithLanguage(cardLang)
+        : CardInfoTable.From(tables);
+
     /// <summary>Raw <c>Language\*_US.bin</c> files by file name. ❓ Only <c>TextAttach</c>, <c>ProhibitedWords</c> and <c>MonsterRegen</c> are applied so far.</summary>
     public IReadOnlyDictionary<string, byte[]> Language { get; } = language;
 
