@@ -107,6 +107,34 @@ public sealed class BattleTests
         return (state, handlers);
     }
 
+    private static CharacterDataPacket WithTail(Func<ItemData[], ItemData[]> setup)
+    {
+        var tail = Enumerable.Repeat(ItemData.Empty, CharacterDataPacket.TailOffsets.Length).ToArray();
+        return new CharacterDataPacket(1, PlayerSer, "Tamer", 1, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+            Enumerable.Repeat(ItemData.Empty, 6).ToArray(), Enumerable.Repeat(CardData.Empty, 6).ToArray(), [], 0, 0,
+            setup(tail), 0, 0, 0);
+    }
+
+    private static ItemData Item(uint id, params ItemEffect[] effects) =>
+        ItemData.Empty with { Uid = id, ItemId = id, Effects = effects };
+
+    [Fact]
+    public void Card_slash_count_follows_the_digivice_spirits_and_dark_card()
+    {
+        // ✅ 0x00afb2a0: no Digivice → 20; its first effect's value; code 0x26c → 33; code 0x31 of Spirits and Dark Card add
+        Assert.Equal(20, CardSlashCount.Of(WithTail(t => t)));
+        Assert.Equal(23, CardSlashCount.Of(WithTail(t => { t[1] = Item(442, new ItemEffect(23, 0x31, 23)); return t; })));
+        Assert.Equal(33, CardSlashCount.Of(WithTail(t => { t[1] = Item(500, new ItemEffect(1, 0x26c, 5)); return t; })));
+        Assert.Equal(23 + 6 + 12 + 3, CardSlashCount.Of(WithTail(t =>
+        {
+            t[1] = Item(442, new ItemEffect(23, 0x31, 23));
+            t[14] = Item(24507, new ItemEffect(1, 1, 5), new ItemEffect(6, 0x31, 6));
+            t[16] = Item(24547, new ItemEffect(12, 0x31, 12));
+            t[13] = Item(900, new ItemEffect(3, 0x31, 3), new ItemEffect(4, 0x31, 4));   // only the first 0x31 of the Dark Card
+            return t;
+        })));
+    }
+
     [Fact]
     public void Chosen_evolution_0x81_applies_at_once_and_sends_0x69()
     {

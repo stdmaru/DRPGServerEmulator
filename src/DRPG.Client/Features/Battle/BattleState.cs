@@ -263,6 +263,9 @@ public sealed class BattleState(IBattleAnimations animations, DigimonSkillTable 
     public IReadOnlyList<int> EquippedCardSourceSlots => _equippedCardSourceSlots;
     public int RemainingCardSlashes { get; private set; } = DefaultCardSlashLimit;
 
+    /// <summary>✅ <c>+0x2ce8</c>: the Card Slash count the battle starts with (<see cref="CardSlashCount"/>).</summary>
+    public int CardSlashLimit { get; set; } = DefaultCardSlashLimit;
+
     public IReadOnlyList<ushort> EvolutionOptions => _evolutionOptions;
 
     /// <summary>
@@ -413,7 +416,7 @@ public sealed class BattleState(IBattleAnimations animations, DigimonSkillTable 
         Combo.Reset();
         CaptureMode = false;
         CapturesUsed = 0;
-        RemainingCardSlashes = DefaultCardSlashLimit;
+        RemainingCardSlashes = CardSlashLimit;
         SlashesSinceAid = 0;
         Outcome = null;
         ResultMark = null;

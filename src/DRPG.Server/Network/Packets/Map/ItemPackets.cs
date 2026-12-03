@@ -38,7 +38,7 @@ public static class ItemRecord
                 ? Math.Max(Inventory.MinClientDurationSeconds, info.DurationSeconds)
                 : info.MaxStack,
             info.BuyPrice, info.SellPrice, Unknown28(itemId), info.Level,
-            Effects(info.Modifiers), Unknown88(info), info.CoinPrice, info.LadderPrice,
+            Effects(info.Modifiers, info.Type == DigiviceType), Unknown88(info), info.CoinPrice, info.LadderPrice,
             info.UnknownCol23, info.UnknownCol24, info.UnknownCol32);
     }
 
@@ -58,11 +58,22 @@ public static class ItemRecord
     /// ✅ Capturas v322 (<c>conn=234/238/428</c>): offsets +36..83 guardam até 4 triplas <c>(effectId, statCode, value)</c>:
     /// 1=STR, 2=AGI, 3=CON, 4=INT (Digimental #215), 301=ATK, 302=DEF, 303=BR (Crest #107), 304=HP, 305=VP.
     /// </summary>
-    private static ItemEffect[] Effects(StatModifiers bonus)
+    /// <summary>Tipo (coluna 2 da <c>item_info</c>) dos D-arks, que vão no slot do Digivice.</summary>
+    public const byte DigiviceType = 9;
+
+    private static ItemEffect[] Effects(StatModifiers bonus, bool digivice = false)
     {
-        if (bonus.IsEmpty) return [];
+        if (bonus.IsEmpty && !digivice) return [];
 
         var effects = new List<ItemEffect>(ItemData.MaxEffects);
+        // ✅ 0x00afb2a0: o limite de Card Slash é o valor do 1º efeito do Digivice (+0x3714 → +0x3740), e os efeitos de código
+        //    0x31 dos Spirits 1..3 e do Dark Card somam. ❓ O código do efeito do Digivice não aparece nas capturas (o cliente
+        //    só lê o valor; 0x26c daria 33); usa-se 0x31 também.
+        int limit = bonus.Flat(StatModifierKind.CardSlashLimit), extra = bonus.Flat(StatModifierKind.ExtraCardSlashes);
+        if (digivice && limit <= 0)
+            limit = Game.Battle.Cards.CardBattleState.MaxCardSlashesPerBattle;   // sem "Card Slash N": os 20 de quem não tem Digivice
+        Add(effects, (uint)limit, CardSlashCode, limit);
+        Add(effects, (uint)extra, CardSlashCode, extra);
         var attributes = bonus.Attributes;
         int atk = bonus.Flat(StatModifierKind.Atk), def = bonus.Flat(StatModifierKind.Def), br = bonus.Flat(StatModifierKind.Br);
         int hp = bonus.Flat(StatModifierKind.Hp), vp = bonus.Flat(StatModifierKind.Vp);
@@ -77,6 +88,9 @@ public static class ItemRecord
         Add(effects, (uint)(50_000 + vp), 305, vp);
         return effects.ToArray();
     }
+
+    /// <summary>✅ Código de efeito que soma Card Slashes (<c>0x00afb2a0</c>).</summary>
+    public const uint CardSlashCode = 0x31;
 
     private static void Add(List<ItemEffect> effects, uint id, uint code, int value)
     {
