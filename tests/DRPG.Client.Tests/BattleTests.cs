@@ -520,6 +520,24 @@ public sealed class BattleTests
     }
 
     [Theory]
+    [InlineData(0x04u, 60, DamageKind.Critical)]   // Stroke
+    [InlineData(0x14u, 60, DamageKind.Critical)]   // Sharpshooter
+    [InlineData(0x1du, 60, DamageKind.Special)]    // Double Attack
+    [InlineData(0x21u, 60, DamageKind.Hit)]        // Boom: not in the list of 0x00af4f60
+    [InlineData(0x04u, 100, DamageKind.Miss)]      // no damage: MISS stays
+    public void Attack_attributes_override_the_hit_kind_like_0x2d08(uint attribute, int hpAfter, DamageKind expected)
+    {
+        var player = MakeDigimon(PlayerSer, "Agumon", 10, 12, 2, 300, 300);
+        var enemy = MakeDigimon(EnemySer, "Koromon", 2, 3, 1, 100, 100);
+        var (state, handlers) = StartPve(player, enemy);
+        var actorEntry = new BattleActionEntry(PlayerSer, 300, 100, 0, 0, BattleActionEntry.AttackMelee, 0, 0, 0, 0, 0, 0, 0, 1,
+            AttackAttribute1: attribute);
+        var targetEntry = new BattleActionEntry(EnemySer, hpAfter, 0, 0, 0, 0, BattleActionEntry.HitLanded, 0, 0, 0, 0, 0, 0, 0);
+        handlers.Handle(new BattleActionResultsS2CPacket([actorEntry], [targetEntry], BattleActionResultsS2CPacket.SidePlayer, 0));
+        Assert.Equal(expected, Assert.Single(state.TeamA[0].Targets).Kind);
+    }
+
+    [Theory]
     [InlineData(0, @"Interface\df_normal_num.spr", @"Interface\df_normal_text.spr", null)]
     [InlineData(2, @"Interface\df_old_num.spr", @"Interface\df_old_text.spr", null)]
     [InlineData(3, @"Interface\df_metal_num.spr", @"Interface\df_metal_text.spr", @"Interface\df_metal_ef.spr")]

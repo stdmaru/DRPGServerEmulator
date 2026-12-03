@@ -42,6 +42,11 @@ public sealed class BattleHandlers(
     // ✅ 0x00af4f60 lines 1373-1430: EC attributes (ec_battle_attribute / ec_attribute ids) that fill gauges
     private const uint EcQuick = 0x11, EcUlforce = 0x27, EcFastestSpeed = 0xa8;
 
+    // ✅ 0x00af4f60 lines 2598-2614: attack attributes (attribute_us) that turn a landed hit into CRIT or special
+    private const uint AttributeDoubleAttack = 0x1d;
+    private static bool IsCriticalAttribute(uint attribute) => attribute is 0x04 or 0x0c or 0x14;   // Stroke, Sniping, Sharpshooter
+    private const uint AttributeNone = 100;
+
     public bool Handle(object packet)
     {
         switch (packet)
@@ -162,7 +167,7 @@ public sealed class BattleHandlers(
     /// ✅ <c>0x00af4f60</c>: the actor queues its attack or skill towards the first target's slot ± 1 (side 2 acting: +1,
     /// line 1974) and keeps the list of targets it hits at its impact (<c>+0x1b8</c>): damage = HP now − HP in the packet
     /// (<c>+0x23c</c>), MISS when 0; a negative damage heals at once (effects 0x77/0x78, sound 0x17); a target the packet
-    /// leaves at 0 HP is marked to die (<c>+0x210 = 8</c>). ❓ Kind overrides by <c>+0x2d08</c> (card effects) are not ported.
+    /// leaves at 0 HP is marked to die (<c>+0x210 = 8</c>); the actor's attack attributes may turn the hit kind (<see cref="OverrideKind"/>).
     /// </summary>
     private void OnActionResults(BattleActionResultsS2CPacket packet)
     {
@@ -171,6 +176,7 @@ public sealed class BattleHandlers(
         state.BarsRunThrough = false;
         bool halfGauge = false;
         bool ourSideActs = packet.ActingSide == BattleActionResultsS2CPacket.SidePlayer;
+        uint lastAttribute = 0;   // ✅ +0x2d08: the last attack attribute of the actor (cleared at the end, line 3115)
         // ✅ line 356: the damage font of the popups (+0x3735); lines 380-470: the Card Slash animation and its sound
         state.DamageFont = packet.DamageFont;
         if (packet.CardSlashKind != 0)
@@ -194,7 +200,14 @@ public sealed class BattleHandlers(
             combatant.ApplyActionEntry(entry);
             ApplyGaugeCards(entry, ref halfGauge);
             if (entry.AttackType != 0)
+            {
                 ApplyGaugeEcAttributes(packet, entry, ourSideActs, ref halfGauge);
+                // ✅ lines 1166-1331: the two attack attributes; 0 and 100 are none. ❓ Their effect (0x00ad05b0), text 0xdb8
+                //    in (0x7c, 0xff, 0) and the speech balloon are not ported yet.
+                foreach (uint attribute in (ReadOnlySpan<uint>)[entry.AttackAttribute0, entry.AttackAttribute1])
+                    if (attribute is not 0 and not AttributeNone)
+                        lastAttribute = attribute;
+            }
         }
 
         var hits = new List<BattleHitTarget>();
@@ -221,7 +234,7 @@ public sealed class BattleHandlers(
                 state.SpawnEffect(BattleEffectSprites.RecoveryB, target.WorldX, target.WorldY, target.Direction);
                 state.PlaySound(0x17);
             }
-            var kind = damage == 0 ? DamageKind.Miss : (DamageKind)entry.HitResult;
+            var kind = damage == 0 ? DamageKind.Miss : OverrideKind((DamageKind)entry.HitResult, lastAttribute);
             hits.Add(new BattleHitTarget(target.Serial, damage, kind, 0));
             if (entry.Hp < 1)
                 target.MarkLethal();
@@ -247,6 +260,20 @@ public sealed class BattleHandlers(
         }
         int delta = packet.ActingSide == BattleActionResultsS2CPacket.SidePlayer ? 1 : -1;
         actor.Enqueue(new BattleCommand(command, firstTarget.HomeCell.X + delta, firstTarget.HomeCell.Y + delta));
+    }
+
+    /// <summary>
+    /// ✅ <c>0x00af4f60</c> lines 2598-2614: a landed hit (not MISS) becomes special with Double Attack (0x1d) or CRIT with
+    /// Stroke/Sniping/Sharpshooter (4, 0x0c, 0x14). ❓ The combo counter <c>[DAT_011584f0]+0xe374</c> of skills
+    /// 10 100 000.. / 0x99f610.. (+0x2d0c) is not ported.
+    /// </summary>
+    private static DamageKind OverrideKind(DamageKind kind, uint attribute)
+    {
+        if (kind == DamageKind.Miss)
+            return kind;
+        if (attribute == AttributeDoubleAttack)
+            return DamageKind.Special;
+        return IsCriticalAttribute(attribute) ? DamageKind.Critical : kind;
     }
 
     /// <summary>✅ <c>0x00af4f60</c> lines 1070-1090: Jumper ROM asks for half a gauge (unless Haste already ran), Haste sets <c>+0xd24</c>.</summary>

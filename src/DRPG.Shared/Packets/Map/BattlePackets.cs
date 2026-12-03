@@ -161,7 +161,8 @@ public sealed record BattleFleeTamerS2CPacket(Serial Tamer) : ITwoWayPacket<Batt
 public sealed record BattleActionEntry(
     Serial Serial, int Hp, int Vp, int Evp, int Gauge, byte AttackType, byte HitResult,
     uint CardId0, uint CardId1, uint CardId2, uint CardRemaining0, uint CardRemaining1, uint CardRemaining2,
-    ushort Actions, uint Ec0 = 0, uint Ec1 = 0, uint Ec2 = 0, uint Ec3 = 0)
+    ushort Actions, uint Ec0 = 0, uint Ec1 = 0, uint Ec2 = 0, uint Ec3 = 0,
+    uint AttackAttribute0 = 0, uint AttackAttribute1 = 0, uint DefenseAttribute0 = 0, uint DefenseAttribute1 = 0)
 {
     public const int Length = 136;
     public const byte AttackMelee = 1, AttackRanged = 2;
@@ -187,11 +188,12 @@ public sealed record BattleActionEntry(
         r.Skip(2);                              // 38..39
         uint c0 = r.ReadU32(), c1 = r.ReadU32(), c2 = r.ReadU32();  // 40..51
         uint r0 = r.ReadU32(), r1 = r.ReadU32(), r2 = r.ReadU32();  // 52..63
-        r.Skip(16);                             // 64..79
+        uint a0 = r.ReadU32(), a1 = r.ReadU32();  // 64..71: digimon attributes (attribute_us) that fired attacking
+        uint d0 = r.ReadU32(), d1 = r.ReadU32();  // 72..79: ... and defending
         uint e0 = r.ReadU32(), e1 = r.ReadU32(), e2 = r.ReadU32(), e3 = r.ReadU32();  // 80..95: EC attributes
         r.Skip(38);                             // 96..133
         ushort actions = r.ReadU16();           // 134
-        return new(serial, hp, vp, evp, gauge, attackType, hitResult, c0, c1, c2, r0, r1, r2, actions, e0, e1, e2, e3);
+        return new(serial, hp, vp, evp, gauge, attackType, hitResult, c0, c1, c2, r0, r1, r2, actions, e0, e1, e2, e3, a0, a1, d0, d1);
     }
 
     public void Write(PacketWriter w)
@@ -211,7 +213,10 @@ public sealed record BattleActionEntry(
         w.WriteU32(CardRemaining0);
         w.WriteU32(CardRemaining1);
         w.WriteU32(CardRemaining2);
-        w.WriteZeros(16);
+        w.WriteU32(AttackAttribute0);
+        w.WriteU32(AttackAttribute1);
+        w.WriteU32(DefenseAttribute0);
+        w.WriteU32(DefenseAttribute1);
         w.WriteU32(Ec0);
         w.WriteU32(Ec1);
         w.WriteU32(Ec2);

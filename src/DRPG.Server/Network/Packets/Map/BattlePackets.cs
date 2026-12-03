@@ -196,7 +196,7 @@ public sealed class ActionResultsPacket(
             {
                 w.WriteZeros(24);
             }
-            w.WriteZeros(70);                   // 64..133 ❓ triggers de passivas/efeitos (DigimonRPG.bin @ 0xAF6350)
+            w.WriteZeros(70);                   // 64..133 ❓ 64/68 atributos de ataque, 72/76 de defesa (attribute_us), 80..95 EC (0x00af4f60)
             w.WriteU16((ushort)c.Actions);      // 134 ações feitas na batalha
         }
     }
