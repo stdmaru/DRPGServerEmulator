@@ -1,0 +1,11 @@
+using DRPG.Client.Net;
+using DRPG.Shared.Packets.Map;
+
+namespace DRPG.Client.Features.Inventory;
+
+/// <summary>What the inventory asks of the server, the only place of the feature that sends a packet.</summary>
+public sealed class InventoryActions(WorldSession session)
+{
+    /// <summary>✅ <c>0x00adfbad</c>: <c>C2S 0x91</c>, the held item put down.</summary>
+    public void MoveItem(MoveItemRequest request) => session.SendItemMove(request);
+}

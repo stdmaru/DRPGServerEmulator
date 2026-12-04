@@ -58,6 +58,8 @@ public static class MapDecoder
                 return ClientPacket.Parse<ExitAllowedPacket>(frame.Payload);
             case (ushort)MapOpcode.ExpEvent:
                 return ClientPacket.Parse<ExpEventRawPacket>(frame.Payload);
+            case (ushort)MapOpcode.ItemDropGet:
+                return ClientPacket.Parse<ItemMovedPacket>(frame.Payload);
             case (ushort)MapOpcode.ChatNormal:
                 return ClientPacket.Parse<ChatNormalMessage>(frame.Payload);
             case (ushort)MapOpcode.ChatNotice:

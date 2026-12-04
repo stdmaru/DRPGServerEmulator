@@ -66,7 +66,17 @@ public sealed class ItemIcons(ItemTable items, Func<string, IReadOnlyList<ITextu
     /// ✅ <c>0x00b258c0(x, y, record, false, …)</c>: draws nothing for item 0 or an id the table lacks. <paramref name="now"/> is the
     /// server clock (Unix seconds); the record's <see cref="ItemData.Amount"/> is the expiry of a timed item.
     /// </summary>
-    public void Draw(IRenderer renderer, ItemData item, int x, int y, long now, SpriteOptions options)
+    public void Draw(IRenderer renderer, ItemData item, int x, int y, long now, SpriteOptions options) =>
+        Draw(renderer, item, x, y, now, options, held: false);
+
+    /// <summary>
+    /// ✅ <c>0x00b258c0(mouse x, mouse y, record, true, …)</c>, the item held in the cursor (<c>0x00b3e3d0</c>): centred on the mouse by the
+    /// size of its icon frame (<c>0x00b25ad0..0x00b25af8</c>), without the byte-105 blend and without the "+N" count.
+    /// </summary>
+    public void DrawHeld(IRenderer renderer, ItemData item, int mouseX, int mouseY, long now, SpriteOptions options) =>
+        Draw(renderer, item, mouseX, mouseY, now, options, held: true);
+
+    private void Draw(IRenderer renderer, ItemData item, int x, int y, long now, SpriteOptions options, bool held)
     {
         uint id = item.ItemId;
         if (id == 0 || items.Find(id) is not { } info)
@@ -79,12 +89,27 @@ public sealed class ItemIcons(ItemTable items, Func<string, IReadOnlyList<ITextu
             frame = kept;
         var icon = Sprite(info.IconGroup);
 
+        if (held)
+        {
+            if (Frame(icon, frame) is { } size)
+                (x, y) = (x - size.Width / 2, y - size.Height / 2);
+            DrawBody(renderer, icon, frame, id, left, x, y);
+            return;
+        }
         if (item.Byte105 != 0)
         {
             if (Frame(icon, frame) is { } marked)
                 options.DrawBlended(renderer, marked, x, y, MarkedAlpha);
         }
-        else if (id - CodedFirst < CodedCount)
+        else
+            DrawBody(renderer, icon, frame, id, left, x, y);
+        if (PlusFrame(info.Name) is { } plus)
+            DrawFrame(renderer, Sprite(BuildupCount), plus, x, y);
+    }
+
+    private void DrawBody(IRenderer renderer, IReadOnlyList<ITexture> icon, int frame, uint id, long left, int x, int y)
+    {
+        if (id - CodedFirst < CodedCount)
         {
             int color = left < 1 ? ExpiredColor : (int)(id / 100 % 100) - 1;
             DrawFrame(renderer, Sprite(BuildupColor), color, x, y);
@@ -101,8 +126,6 @@ public sealed class ItemIcons(ItemTable items, Func<string, IReadOnlyList<ITextu
         {
             DrawFrame(renderer, icon, frame, x, y);
         }
-        if (PlusFrame(info.Name) is { } plus)
-            DrawFrame(renderer, Sprite(BuildupCount), plus, x, y);
     }
 
     private IReadOnlyList<ITexture> Sprite(int group) => Sprites.TryGetValue(group, out var name) ? load($"Sprite\\{name}.spr") : [];

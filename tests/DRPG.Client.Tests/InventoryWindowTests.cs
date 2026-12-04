@@ -18,6 +18,10 @@ public sealed class InventoryWindowTests : IDisposable
     private CharacterDataPacket? _character;
     private InventoryBags? _bags;
     private readonly InventoryWindow _window;
+    private readonly ItemCursor _cursor;
+    private readonly List<MoveItemRequest> _sent = [];
+    private readonly List<int> _played = [];
+    private readonly List<string> _said = [];
 
     internal static TextAttach Texts()
     {
@@ -57,8 +61,10 @@ public sealed class InventoryWindowTests : IDisposable
         var items = Items();
         var icons = new ItemIcons(items, _ui.Load);
         var texts = Texts();
+        _cursor = new ItemCursor(() => _bags, () => _character, _fixture.Windows, texts, () => false, () => 1_000, _played.Add,
+            (text, _, _, _) => _said.Add(text), _sent.Add, () => { });
         _window = new InventoryWindow(_fixture.Game, _ui, _fixture.Windows, tooltips, new ItemTooltip(_fixture.Game, _ui, items, icons, texts),
-            icons, Cards(), texts, () => _character, () => _bags, () => 1_000);
+            icons, Cards(), texts, () => _character, () => _bags, () => 1_000, _cursor);
         _fixture.Windows.Register(_window);
     }
 
@@ -285,6 +291,42 @@ public sealed class InventoryWindowTests : IDisposable
         Assert.Contains(Lines(), l => l.Text == "Coin : 0");
         Click(WX + 0xe + 2, WY + 0x1d + 2);
         Frame();
+    }
+
+    [Fact]
+    public void A_click_picks_an_item_up_and_a_press_on_another_slot_puts_it_down()
+    {
+        _bags = Bags(items => items[0] = ItemCursorTests.Item(5, 100));
+        Open();
+        int y = _window.Y + 0x3c + 5;
+        Click(_window.X + 24 + 5, y);
+        Assert.True(_cursor.Holding);
+        Assert.Same(ItemData.Empty, _bags.Items[0]);
+        Assert.Empty(_sent);
+
+        var mouse = _fixture.Game.Mouse;
+        int x = _window.X + 63 + 5;
+        Frame(x, y);
+        mouse.Press(x, y);
+        _fixture.Windows.Frame(_fixture.Renderer, mouse, 0);
+        mouse.EndFrame();
+        Assert.Equal(new ItemMoveRoute(3, 3, 0, 0, 0, 1), Assert.Single(_sent).Route);
+    }
+
+    [Fact]
+    public void The_right_button_sends_the_held_item_back()
+    {
+        _bags = Bags(items => items[2] = ItemCursorTests.Item(5, 100));
+        Open();
+        int x = _window.X + 102 + 5, y = _window.Y + 0x3c + 5;
+        Click(x, y);
+        Assert.True(_cursor.Holding);
+        var mouse = _fixture.Game.Mouse;
+        mouse.Handle(new DRPG.Engine.Platform.RightButtonEvent(true), 0);
+        Frame(x, y);
+        Assert.False(_cursor.Holding);
+        Assert.Equal(5u, _bags.Items[2].Uid);
+        Assert.False(mouse.RightDown);                                       // ✅ +0x251 used
     }
 
     public void Dispose() => _fixture.Dispose();

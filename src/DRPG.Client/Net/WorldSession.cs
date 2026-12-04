@@ -228,6 +228,13 @@ public sealed class WorldSession(ClientSettings settings, GameCommandLine comman
             Character = Character with { Level = level };
     }
 
+    /// <summary>✅ <c>0x00adfbad</c>: sends <c>C2S 0x91</c>, an item put down from the cursor.</summary>
+    public void SendItemMove(MoveItemRequest request)
+    {
+        if (Step == WorldStep.InWorld && _map is not null)
+            _map.Send(request);
+    }
+
     /// <summary>✅ <c>0x00ad7990</c> case 0: sends <c>C2S 0x21</c> normal chat message.</summary>
     public void SendChatNormal(string message)
     {

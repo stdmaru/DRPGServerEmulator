@@ -1,3 +1,4 @@
+using DRPG.Client.Features.Inventory;
 using DRPG.Client.Features.Tamer;
 using DRPG.Client.Scenes;
 using DRPG.Client.Startup;
@@ -18,6 +19,10 @@ public sealed class TamerInfoWindowTests : IDisposable
     private readonly List<int> _animations = [];
     private CharacterDataPacket? _character;
     private readonly TamerInfoWindow _window;
+    private readonly ItemCursor _cursor;
+    private readonly List<MoveItemRequest> _sent = [];
+    private readonly List<int> _played = [];
+    private readonly List<string> _said = [];
 
     /// <summary>Item 100: icon group 2 (ni_001) frame 1, 12 equipment points as a type 5 item; item 200 is "Ring +3", 7 points.</summary>
     internal static ItemTable Items() => ItemTable.From(new Dictionary<string, IReadOnlyList<string[]>>
@@ -50,8 +55,10 @@ public sealed class TamerInfoWindowTests : IDisposable
         var tooltips = new Tooltips(_ui.Load(Tooltips.PanelSprite), new MessageBox(_ui.Load("gui\\dr2_in_000_003.spr"), _fixture.Game.Text), _fixture.Game.Text);
         var items = Items();
         var icons = new ItemIcons(items, _ui.Load);
+        _cursor = new ItemCursor(() => null, () => _character, _fixture.Windows, Texts(), () => false, () => 1_000, _played.Add,
+            (text, _, _, _) => _said.Add(text), _sent.Add, () => _window!.RecountPoints());
         _window = new TamerInfoWindow(_fixture.Game, _ui, _fixture.Windows, tooltips, icons, new ItemTooltip(_fixture.Game, _ui, items, icons, Texts()), items, Texts(),
-            () => _character, () => 1_000, _animations.Add);
+            () => _character, () => 1_000, _animations.Add, _cursor);
         _fixture.Windows.Register(_window);
     }
 
@@ -356,6 +363,34 @@ public sealed class TamerInfoWindowTests : IDisposable
     [InlineData("", 0, "")]
     public void A_piece_past_the_list_is_empty(string list, int index, string piece) =>
         Assert.Equal(piece, TamerInfoWindow.Piece(list, index));
+
+    [Fact]
+    public void A_click_on_an_equipped_slot_picks_it_up_and_a_click_on_it_again_puts_it_back()
+    {
+        var cap = ItemCursorTests.Item(5, 100, type: 1);
+        var tamer = Tamer();
+        tamer.PrimaryEquipment[0] = cap;
+        Open(tamer);
+        Click(WX + 0x97 + 5, WY + 0xb5 + 5);
+        Assert.True(_cursor.Holding);
+        Assert.Same(ItemData.Empty, tamer.PrimaryEquipment[0]);
+        Click(WX + 0x97 + 5, WY + 0xb5 + 5);
+        Assert.False(_cursor.Holding);
+        Assert.Same(cap, tamer.PrimaryEquipment[0]);
+        Assert.Empty(_sent);
+    }
+
+    [Fact]
+    public void A_click_on_another_slot_with_an_item_held_equips_it()
+    {
+        var crest = ItemCursorTests.Item(5, 100, type: 1);
+        var tamer = Tamer();
+        tamer.PrimaryEquipment[0] = crest;
+        Open(tamer);
+        Click(WX + 0x97 + 5, WY + 0xb5 + 5);
+        Click(WX + 0xbb + 5, WY + 0xb5 + 5);
+        Assert.Equal(new ItemMoveRoute(4, 5, 0, 0, 0, 0), Assert.Single(_sent).Route);
+    }
 
     public void Dispose() => _fixture.Dispose();
 

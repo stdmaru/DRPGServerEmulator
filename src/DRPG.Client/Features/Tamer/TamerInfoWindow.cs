@@ -1,3 +1,4 @@
+using DRPG.Client.Features.Inventory;
 using DRPG.Client.Scenes;
 using DRPG.Client.Startup;
 using DRPG.Client.Text;
@@ -89,11 +90,13 @@ public sealed class TamerInfoWindow : GameWindow
     private readonly ITexture[] _background, _expBar, _petHpBar, _rankIcons;
     private readonly Button _close, _title, _exp, _pet, _petHp;
     private readonly Button[] _slots;
+    private readonly ItemCursor _cursor;
     private int _equipmentPoints, _petClicks;
 
     public TamerInfoWindow(GameContext game, UiSprites ui, WindowManager windows, Tooltips tooltips, ItemIcons icons, ItemTooltip itemTooltip, ItemTable items, TextAttach texts,
-        Func<CharacterDataPacket?> character, Func<long> serverNow, Action<int> playTamerAnimation) : base(WindowId)
+        Func<CharacterDataPacket?> character, Func<long> serverNow, Action<int> playTamerAnimation, ItemCursor cursor) : base(WindowId)
     {
+        _cursor = cursor;
         _game = game;
         _ui = ui;
         _windows = windows;
@@ -133,6 +136,9 @@ public sealed class TamerInfoWindow : GameWindow
     }
 
     protected override void OnMoved() => Place();
+
+    /// <summary>✅ <c>0x00b10fb0</c>: the equipment points summed again (after the server's <c>0x91</c> moved an equipped item).</summary>
+    public void RecountPoints() => _equipmentPoints = EquipmentPoints(_character(), _items);
 
     /// <summary>✅ <c>0x00b10fb0</c>: the <c>+0x90</c> points (<see cref="ItemInfo.EquipmentPoints"/>) of every equipped item.</summary>
     internal static int EquipmentPoints(CharacterDataPacket? character, ItemTable items)
@@ -267,7 +273,10 @@ public sealed class TamerInfoWindow : GameWindow
                 mouse.X + TipLeft, mouse.Y + TipTop, UiText.White, TooltipBackground);
     }
 
-    /// <summary>✅ <c>0x00b0e960</c> / <c>0x00b0e110</c>: each slot reads the mouse and draws its item's icon at its corner.</summary>
+    /// <summary>
+    /// ✅ <c>0x00b0e960</c> / <c>0x00b0e110</c>: each slot reads the mouse and draws its item's icon at its corner; a click picks the item up
+    /// when nothing is held (not while the exchange window 0x16 or window 0x1b is open) or puts the held item on the slot.
+    /// </summary>
     private void DrawSlots(IRenderer renderer, MouseState mouse, CharacterDataPacket tamer, SpriteOptions options)
     {
         long now = _serverNow();
@@ -276,6 +285,18 @@ public sealed class TamerInfoWindow : GameWindow
             _slots[i].Update(mouse);
             if (Slots[i].Slot.Of(tamer) is { } item)
                 _icons.Draw(renderer, item, _slots[i].X, _slots[i].Y, now, options);
+        }
+        bool picking = !_cursor.Holding;
+        bool locked = picking && (_windows.IsOpen(ItemCursor.ExchangeWindow) || _windows.IsOpen(ItemCursor.TamerSlotsLockWindow));
+        for (int i = 0; i < _slots.Length && !locked; i++)
+        {
+            if (!_slots[i].Clicked)
+                continue;
+            _slots[i].ClearClick();
+            if (picking)
+                _cursor.PickFromSlot(Slots[i].Slot);
+            else
+                _cursor.DropOnSlot(Slots[i].Slot);
         }
         // ✅ 0x00b0db10: the slot under the mouse shows its item's tooltip at the mouse (0x00b266b0(mouse, record, 0, 0))
         for (int i = 0; i < _slots.Length; i++)

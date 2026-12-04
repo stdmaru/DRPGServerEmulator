@@ -12,10 +12,10 @@ namespace DRPG.Client.Features.Inventory;
 /// <summary>
 /// Inventory, window 4 (✅ ctor <c>0x00b11ee0</c>, vtable <c>0x0102d1e8</c>: open <c>0x00b13640</c>, close <c>0x00b133e0</c>, load
 /// <c>0x00b13a30</c>, moved <c>0x00b13c80</c>, frame <c>0x00b12db0</c>; docs/cliente/janelas.md#inventário-janela-4). Two tabs, the card
-/// bag and the item bag (6 × 4 slots), the BITs, ladder points, medals and coins, and the tamer's six card slots. ❓ Picking up, moving,
-/// using and equipping (<c>0x00b29b60</c>, <c>0x00add290</c>, <c>0x91</c>), the auto-sort request (<c>0x148</c>, answered by <c>0xFC</c>),
-/// the card tooltips (<c>0x009b7bd0</c>), the medal and coin tooltips (<c>0x00b28830</c>, <c>0x00b25050</c>) and the companion window
-/// <c>0x6a</c> wait for the next step.
+/// bag and the item bag (6 × 4 slots), the BITs, ladder points, medals and coins, and the tamer's six card slots. Items are picked up
+/// and put down with the <see cref="ItemCursor"/>. ❓ Using an item (double click, <c>0x00b9a770</c>/<c>0x00b2a130</c>), the cards' cursor,
+/// the auto-sort request (<c>0x148</c>, answered by <c>0xFC</c>), the card tooltips (<c>0x009b7bd0</c>), the medal and coin tooltips
+/// (<c>0x00b28830</c>, <c>0x00b25050</c>) and the companion window <c>0x6a</c> wait for the next step.
 /// </summary>
 public sealed class InventoryWindow : GameWindow
 {
@@ -63,6 +63,7 @@ public sealed class InventoryWindow : GameWindow
     private readonly Func<CharacterDataPacket?> _character;
     private readonly Func<InventoryBags?> _bags;
     private readonly Func<long> _serverNow;
+    private readonly ItemCursor _cursor;
     private readonly ITexture[] _background, _cardIcons;
     private readonly Button _close, _cardTab, _itemTab, _sort, _medal, _coin;
     private readonly Button[] _bag, _cardSlots;
@@ -70,8 +71,9 @@ public sealed class InventoryWindow : GameWindow
     private bool _sorted;
 
     public InventoryWindow(GameContext game, UiSprites ui, WindowManager windows, Tooltips tooltips, ItemTooltip itemTooltip, ItemIcons icons, CardInfoTable cards,
-        TextAttach texts, Func<CharacterDataPacket?> character, Func<InventoryBags?> bags, Func<long> serverNow) : base(WindowId)
+        TextAttach texts, Func<CharacterDataPacket?> character, Func<InventoryBags?> bags, Func<long> serverNow, ItemCursor cursor) : base(WindowId)
     {
+        _cursor = cursor;
         _game = game;
         _windows = windows;
         _tooltips = tooltips;
@@ -282,8 +284,10 @@ public sealed class InventoryWindow : GameWindow
     }
 
     /// <summary>
-    /// ✅ <c>0x00b128c0</c>: the item bag with the counts ("T" for a timed item, stack above 1000), then the tooltip of the slot under
-    /// the mouse at its corner + (0x20, −4) unless a window above covers it (<c>0x00b13430</c>).
+    /// ✅ <c>0x00b128c0</c>: the item bag with the counts ("T" for a timed item, stack above 1000), then for each slot: under the mouse,
+    /// with an item and nothing held, the tooltip at its corner + (0x20, −4) unless a window above covers it (<c>0x00b13430</c>) and a
+    /// click picks the item up (<c>0x00b29b60</c>); with an item held, a press on the slot puts it down (<c>0x00add290</c>; not while the
+    /// exchange window 0x16 is open) and the right button sends it back (<c>0x00b3f430</c>).
     /// </summary>
     private void DrawItems(IRenderer renderer, MouseState mouse, ItemData[] items)
     {
@@ -299,10 +303,29 @@ public sealed class InventoryWindow : GameWindow
         }
         for (int i = 0; i < _bag.Length; i++)
         {
-            _bag[i].Update(mouse);
-            if (i < items.Length && items[i].Uid != 0 && _bag[i].IsHot(mouse)
-                && !_windows.CoveredAbove(this, _bag[i].X, _bag[i].Y, _bag[i].Width, _bag[i].Height))
-                _itemTooltip.Draw(renderer, items[i], _bag[i].X + 0x20, _bag[i].Y - 4, now);
+            var slot = _bag[i];
+            int row = i / Columns.Length, column = i % Columns.Length;
+            slot.Update(mouse);
+            if (slot.IsHot(mouse) && i < items.Length && items[i].Uid != 0 && !_cursor.Holding)
+            {
+                if (!_windows.CoveredAbove(this, slot.X, slot.Y, slot.Width, slot.Height))
+                    _itemTooltip.Draw(renderer, items[i], slot.X + 0x20, slot.Y - 4, now);
+                if (slot.Clicked)
+                {
+                    slot.ClearClick();
+                    _cursor.PickFromBag(row, column);
+                }
+            }
+            if (_cursor.Holding && slot.PressedOn && !_windows.IsOpen(ItemCursor.ExchangeWindow))
+            {
+                slot.ClearClick();
+                _cursor.DropOnBag(row, column);
+            }
+            if (_cursor.Holding && mouse.RightDown)
+            {
+                _cursor.Cancel();
+                mouse.UseRight();
+            }
         }
     }
 

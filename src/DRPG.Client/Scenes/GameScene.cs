@@ -53,6 +53,9 @@ public sealed class GameScene(GameContext game, Random random) : IScene
     private AnimatedSprites _sprites = null!;                  // set in Init
     private FieldHud _hud = null!;                             // set in Init
     private WindowManager _windows = null!;                    // set in Init
+    private ItemCursor _itemCursor = null!;                    // set in Init
+    private ItemIcons _itemIcons = null!;                      // set in Init
+    private InventoryHandlers _inventoryHandlers = null!;      // set in Init
     private UiSprites _ui = null!;                             // set in Init
     private Tooltips _tooltips = null!;                        // set in Init
     private MiniMapWindow? _miniMap;
@@ -98,7 +101,7 @@ public sealed class GameScene(GameContext game, Random random) : IScene
     internal WorldLoading Loading => _loading;
 
     /// <summary>✅ The loading thread does not draw the cursor (no <c>0x00b3e3d0</c>).</summary>
-    public bool ShowCursor => _aborted || !_loading.Showing;
+    public bool ShowCursor => _aborted || (!_loading.Showing && !(_itemCursor is { Holding: true, Item.Uid: not 0 }));
 
     /// <summary>✅ <c>0x00b4e550</c> + <c>0x00b3e3d0</c> case 10: <c>cursor_door.spr</c> over portal cells.</summary>
     public CursorKind Cursor => _cursor;
@@ -146,12 +149,22 @@ public sealed class GameScene(GameContext game, Random random) : IScene
         var icons = new ItemIcons(Data.Items, _ui.Load);
         long serverNow() => (DateTimeOffset.UtcNow + _clockOffset).ToUnixTimeSeconds();
         var itemTooltip = new ItemTooltip(game, _ui, Data.Items, icons, Data.Texts);
-        _windows.Register(new TamerInfoWindow(game, _ui, _windows, _tooltips, icons, itemTooltip, Data.Items, Data.Texts,
+        var actions = new InventoryActions(session);
+        TamerInfoWindow? tamerInfo = null;
+        _itemCursor = new ItemCursor(() => session.Inventory?.Bags, () => session.Character, _windows, Data.Texts, () => _battle.IsInBattle,
+            serverNow, game.Sounds.PlayEffect, _chat.AddSystem, actions.MoveItem, () => tamerInfo?.RecountPoints());
+        _itemIcons = icons;
+        _inventoryHandlers = new InventoryHandlers(_itemCursor);
+        tamerInfo = new TamerInfoWindow(game, _ui, _windows, _tooltips, icons, itemTooltip, Data.Items, Data.Texts,
             () => session.Character, serverNow,
-            animation => _state?.Party.TamerAnimation?.Switch(animation)));
+            animation => _state?.Party.TamerAnimation?.Switch(animation), _itemCursor);
+        _windows.Register(tamerInfo);
         _windows.Register(new InventoryWindow(game, _ui, _windows, _tooltips, itemTooltip, icons, Data.Cards, Data.Texts,
-            () => session.Character, () => session.Inventory?.Bags, serverNow));
+            () => session.Character, () => session.Inventory?.Bags, serverNow, _itemCursor));
     }
+
+    /// <summary>✅ <c>0x00b3e3d0</c>: the item held in the cursor is drawn at the mouse instead of the arrow, over everything.</summary>
+    private void DrawHeldItem(IRenderer renderer) => _itemCursor.Draw(renderer, _itemIcons, game.Mouse, game.SpriteOptions);
 
     /// <summary>
     /// ✅ <c>0x00b4c080</c>, the scene's key: nothing while the exit window counts down (<c>+0x3eb0</c>). Escape in the field closes the
@@ -363,7 +376,8 @@ public sealed class GameScene(GameContext game, Random random) : IScene
                 _exit.AllowExit();                                                 // ✅ 0xabe26d: window 6, 0x00b816e0(1)
             else if (!_handlers!.Handle(packet)
                 && !(_battleHandlers?.Handle(packet) ?? false)
-                && !(_chatHandlers?.Handle(packet) ?? false))
+                && !(_chatHandlers?.Handle(packet) ?? false)
+                && !_inventoryHandlers.Handle(packet))
                 game.Log($"map: {packet.GetType().Name} has no handler");
         }
 
@@ -597,6 +611,7 @@ public sealed class GameScene(GameContext game, Random random) : IScene
             tamer.X, tamer.Y, leader.IsEmpty ? null : leader, DateTime.UtcNow + _clockOffset, _miniMap is { ShowsMap: true, Collapsed: false },
             session.ExpEvent), game.Mouse, nowMs);
         _windows.Frame(renderer, game.Mouse, nowMs);
+        DrawHeldItem(renderer);
         if (_exit.LeaveRequested)
             LeaveWorld();
     }
@@ -624,6 +639,7 @@ public sealed class GameScene(GameContext game, Random random) : IScene
         _battleHud?.Frame(renderer, game.Mouse);
         _battleView.DrawResultEffect(renderer, _battle);
         _windows.Frame(renderer, game.Mouse, nowMs);
+        DrawHeldItem(renderer);
         if (_exit.LeaveRequested)
             LeaveWorld();
     }

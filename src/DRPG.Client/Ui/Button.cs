@@ -57,6 +57,22 @@ public sealed class Button
     /// <summary>The click was the second of a double click.</summary>
     public bool DoubleClicked { get; private set; }
 
+    /// <summary>
+    /// ✅ <c>+0x24</c>: the left button went down on this button and is still down (set by the press, <c>0x009b7460(0)</c>; cleared by the
+    /// release, <c>0x009b74f0(0)</c>, and by <see cref="ClearClick"/>). An item held in the cursor is put down on it (<c>0x00b128c0</c>).
+    /// </summary>
+    public bool PressedOn { get; private set; }
+
+    /// <summary>✅ <c>0x009b7550</c>: forgets the press and the click (<c>+0x18</c>, <c>+0x1c..+0x1f</c>, the state and <c>+0x24</c>).</summary>
+    public void ClearClick()
+    {
+        _pressedInside = false;
+        Clicked = false;
+        DoubleClicked = false;
+        PressedOn = false;
+        State = 0;
+    }
+
     /// <summary>✅ <c>0x009b7040</c>: the rectangle is [x, x + w) × [y, y + h).</summary>
     public bool Contains(int x, int y) => x >= X && x < X + Width && y >= Y && y < Y + Height;
 
@@ -87,6 +103,7 @@ public sealed class Button
         if (mouse.Pressed && inside)
         {
             _pressedInside = true;                                    // ✅ 0x009b7460, inside
+            PressedOn = true;
             State = 2;
         }
         // the second press of a double click is the event, as with WM_LBUTTONDBLCLK
@@ -104,6 +121,7 @@ public sealed class Button
             else
                 State = 1;
             _pressedInside = false;
+            PressedOn = false;
             return;
         }
         if (!inside)

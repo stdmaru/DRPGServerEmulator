@@ -309,3 +309,57 @@ public sealed class MapEntryPacketTests
         public void Write(PacketWriter w) => Status.Write(w);
     }
 }
+
+/// <summary>✅ <c>0x91</c> both ways (C2S 250 B, <c>0x00adfbad</c>; S2C 236 B, <c>0x00aefe40</c>).</summary>
+public sealed class ItemMovePacketTests
+{
+    private static ItemData Item(uint uid, uint id) => new(uid, id, 1, 0, 3, 99, 0, 0, 0, 5, [], 0, 0, 0, 0, 0, 0);
+
+    [Fact]
+    public void The_request_is_the_route_the_two_records_and_14_zeros()
+    {
+        var request = new MoveItemRequest(new ItemMoveRoute(3, 4, 1, 2, 0, 0), Item(7, 100), ItemData.Empty);
+        var payload = TwoWayPacket.EncodePayload(request);
+        Assert.Equal(250, payload.Length);
+        Assert.Equal(new byte[] { 3, 4, 0, 0, 1, 0, 0, 0, 2, 0, 0, 0 }, payload[..12]);
+        Assert.Equal(7u, BitConverter.ToUInt32(payload, 20));
+        Assert.Equal(100u, BitConverter.ToUInt32(payload, 24));
+        Assert.All(payload[^14..], b => Assert.Equal(0, b));
+        var back = ClientPacket.Parse<MoveItemRequest>(payload);
+        Assert.Equal(request.Route, back.Route);
+        Assert.Equal(payload, TwoWayPacket.EncodePayload(back));
+    }
+
+    [Fact]
+    public void The_answer_is_236_bytes_and_reads_back()
+    {
+        var moved = new ItemMovedPacket(new ItemMoveRoute(3, 3, 0, 0, 3, 5), Item(7, 100), Item(8, 101));
+        var payload = TwoWayPacket.EncodePayload(moved);
+        Assert.Equal(236, payload.Length);
+        var back = ClientPacket.Parse<ItemMovedPacket>(payload);
+        Assert.Equal((moved.Route, 7u, 8u), (back.Route, back.Item.Uid, back.Displaced.Uid));
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(235)]
+    [InlineData(237)]
+    [InlineData(250)]
+    public void An_answer_of_another_size_is_refused(int size) =>
+        Assert.Throws<PacketFormatException>(() => ClientPacket.Parse<ItemMovedPacket>(new byte[size]));
+
+    [Fact]
+    public void An_answer_whose_record_check_is_wrong_is_refused()
+    {
+        var payload = TwoWayPacket.EncodePayload(new ItemMovedPacket(new ItemMoveRoute(3, 3, 0, 0, 0, 1), Item(7, 100), ItemData.Empty));
+        payload[20 + 100] ^= 1;
+        Assert.Throws<PacketFormatException>(() => ClientPacket.Parse<ItemMovedPacket>(payload));
+    }
+
+    [Fact]
+    public void A_refusal_is_all_zeros_and_reads()
+    {
+        var back = ClientPacket.Parse<ItemMovedPacket>(new byte[236]);
+        Assert.Equal(0u, back.Item.Uid);
+    }
+}
