@@ -460,6 +460,6 @@ public sealed class NoFieldSprites : DRPG.Client.Data.IFieldSprites
 
     public DRPG.Client.Ui.SpriteAnimator? OpenDigimon(int species) => null;
     public DRPG.Client.Ui.SpriteAnimator? OpenNpc(string spriteName) => null;
-    public DRPG.Client.Data.TamerDoll? OpenTamer(int tamerId) => null;
+    public DRPG.Client.Data.TamerDoll? OpenTamer(int tamerId, DRPG.Client.Data.TamerOutfit outfit = default) => null;
     public IReadOnlyList<DRPG.Engine.Rendering.ITexture>? OpenEffect(string path) => null;
 }

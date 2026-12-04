@@ -32,6 +32,9 @@ public sealed class GameData(
         ? MonsterRegenTable.From(tables).WithLanguage(regenLang)
         : MonsterRegenTable.From(tables);
 
+    /// <summary>✅ How each wearable item dresses the tamer, from <c>avatar_us</c> (<c>0x0078ad20</c>).</summary>
+    public AvatarTable Avatars { get; } = AvatarTable.From(tables);
+
     /// <summary>✅ Enabled quest notice panels of <c>pop-upwindow_us</c> (<c>0x007b49f0</c>).</summary>
     public PopUpWindowTable PopUpWindows { get; } = PopUpWindowTable.From(tables);
 

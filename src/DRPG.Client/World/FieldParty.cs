@@ -42,7 +42,7 @@ public sealed class FieldParty
     /// </summary>
     public static FieldParty Of(CharacterDataPacket character, IFieldSprites sprites, Random random)
     {
-        var party = new FieldParty(character.Serial, new Cell(character.X, character.Y), sprites.OpenTamer(character.TamerId), random);
+        var party = new FieldParty(character.Serial, new Cell(character.X, character.Y), sprites.OpenTamer(character.TamerId, TamerOutfit.Of(character)), random);
         var leader = character.Party[0];
         if (character.TamerId is not (5 or 6 or 7) && !leader.IsEmpty)
         {

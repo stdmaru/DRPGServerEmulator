@@ -1,3 +1,4 @@
+using DRPG.Client.Startup;
 using DRPG.Client.Ui;
 using DRPG.Engine.Assets;
 using DRPG.Engine.Rendering;
@@ -7,7 +8,7 @@ using DRPG.Shared.Formats.Sprite;
 namespace DRPG.Client.Data;
 
 /// <summary>Opens the <c>.ani</c> + <c>.spr</c> pairs of the pack for the scenes. A missing or broken pair is null, never an error.</summary>
-public sealed class AnimatedSprites(PackArchive resource, SpriteStore sprites, Action<string> log) : IFieldSprites
+public sealed class AnimatedSprites(PackArchive resource, SpriteStore sprites, Action<string> log, AvatarTable? avatars = null) : IFieldSprites
 {
     /// <summary>✅ <c>0x00b46120</c>: the file used when a species has no animation of its own.</summary>
     public const string FallbackDigimon = "Sprite\\065_1.ani";
@@ -70,24 +71,15 @@ public sealed class AnimatedSprites(PackArchive resource, SpriteStore sprites, A
     public static readonly int[] TamerLayers = [15, 16, 17, 16, 18, 19, 20, 21];
 
     /// <summary>
-    /// ✅ The tamer body <c>Sprite\a_%02d.ani</c> of <c>tamerId − 1</c> (<c>0x00b21cd0</c>) and its default clothes
-    /// (<see cref="TamerLayers"/>, of <c>tamerId</c>). ❓ The 11 equipment ids of the list (always zero in the captures)
-    /// replace these through the item tables; not done yet.
+    /// ✅ The tamer body <c>Sprite\a_%02d.ani</c> of <c>tamerId − 1</c> (<c>0x00b21cd0</c>) dressed by <paramref name="outfit"/> through the
+    /// <c>Avatar</c> table (<see cref="TamerDresser"/>, <c>0x0099fb90</c>); the default outfit is <see cref="TamerLayers"/> of <c>tamerId</c>.
     /// </summary>
-    public TamerDoll? OpenTamer(int tamerId)
+    public TamerDoll? OpenTamer(int tamerId, TamerOutfit outfit = default)
     {
         if (tamerId < 1 || Open($"Sprite\\a_{tamerId - 1:00}.ani") is not { } body)
             return null;
-        var layers = new List<IReadOnlyList<ITexture>>();
-        var loaded = new Dictionary<int, IReadOnlyList<ITexture>?>();
-        foreach (int part in TamerLayers)
-        {
-            if (!loaded.TryGetValue(part, out var frames))
-                loaded[part] = frames = OpenSprite($"Sprite\\a_{part}_{tamerId:00}_00.spr");
-            if (frames is not null)
-                layers.Add(frames);
-        }
-        return new TamerDoll(body, layers);
+        var dressed = new TamerDresser(tamerId, avatars ?? AvatarTable.Empty, OpenSprite).Dress(outfit);
+        return new TamerDoll(body, dressed.Parts, dressed.Shadow, dressed.HasShadow);
     }
 
     public IReadOnlyList<ITexture>? OpenEffect(string path) => OpenSprite(path);
@@ -111,27 +103,38 @@ public sealed class AnimatedSprites(PackArchive resource, SpriteStore sprites, A
     }
 }
 
-/// <summary>A tamer as the character selection draws it: the animated body and the clothes over it, all by the body's frame.</summary>
-public sealed class TamerDoll(SpriteAnimator body, IReadOnlyList<IReadOnlyList<ITexture>> layers)
+/// <summary>
+/// A tamer as the field and the character selection draw it: the animated body (its timing drives every part) and the parts drawn
+/// by its frame, in order; a null part is the body's own frame (a costume may replace it or draw it between other parts).
+/// </summary>
+public sealed class TamerDoll(
+    SpriteAnimator body, IReadOnlyList<IReadOnlyList<ITexture>?> parts, IReadOnlyList<ITexture>? shadow = null, bool hasShadow = true)
 {
     public SpriteAnimator Body { get; } = body;
 
-    public IReadOnlyList<IReadOnlyList<ITexture>> Layers { get; } = layers;
+    public IReadOnlyList<IReadOnlyList<ITexture>?> Parts { get; } = parts;
+
+    /// <summary>The clothes and costume frames, without the body.</summary>
+    public IEnumerable<IReadOnlyList<ITexture>> Layers => Parts.OfType<IReadOnlyList<ITexture>>();
 
     /// <summary>
-    /// ✅ <c>0x0099fb90</c>: every layer by the top-left corner of the frame at the same point; a layer without that frame is skipped.
+    /// ✅ <c>0x0099fb90</c>: every part by the top-left corner of the frame at the same point; a part without that frame is skipped.
     /// With the <c>shadow</c> option, on a map that allows it (<paramref name="mapHasShadow"/>, <see cref="World.SpriteEffects.TamerHasShadow"/>),
-    /// <c>0x00b1d0f0</c> first draws the body's shadow layer at the same corner, blended at 14/32 (<see cref="SpriteOptions.DrawBlended"/>);
-    /// the clothes have none of their own.
+    /// <c>0x00b1d0f0</c> first draws the shadow layer at the same corner, blended at 14/32 (<see cref="SpriteOptions.DrawBlended"/>):
+    /// the costume's when its sprite has one, the body's otherwise; the clothes have none of their own.
     /// </summary>
     public void Draw(IRenderer renderer, int x, int y, SpriteOptions options, bool mapHasShadow)
     {
-        if (options.Shadow && mapHasShadow && Body.ShadowTexture is { } bodyShadow)
+        int frame = Body.Frame;
+        if (hasShadow && options.Shadow && mapHasShadow && (FrameOf(shadow, frame) ?? Body.ShadowTexture) is { } bodyShadow)
             options.DrawBlended(renderer, bodyShadow, x, y, World.SpriteEffects.NormalAlpha);
-        if (Body.Texture is { } frame)
-            renderer.Draw(frame, x, y);
-        foreach (var layer in Layers)
-            if (Body.Frame >= 0 && Body.Frame < layer.Count)
-                renderer.Draw(layer[Body.Frame], x, y);
+        foreach (var part in Parts)
+        {
+            if ((part is null ? Body.Texture : FrameOf(part, frame)) is { } texture)
+                renderer.Draw(texture, x, y);
+        }
     }
+
+    private static ITexture? FrameOf(IReadOnlyList<ITexture>? frames, int frame) =>
+        frames is not null && frame >= 0 && frame < frames.Count ? frames[frame] : null;
 }

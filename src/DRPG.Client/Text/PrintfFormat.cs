@@ -48,7 +48,12 @@ public static class PrintfFormat
             switch (format[i])
             {
                 case 'd':
-                    result.Append(Pad(ToNumber(arguments[argument++]).ToString("F0", CultureInfo.InvariantCulture), width, zeroPad));
+                    var digits = ToNumber(arguments[argument++]).ToString("F0", CultureInfo.InvariantCulture);
+                    // ✅ C: the precision of %d is the least number of digits ("a_22_%0.2d_19" of tamer 1 is "a_22_01_19"), and it
+                    // turns the 0 flag off
+                    if (precision > 0)
+                        digits = Pad(digits, precision + (digits.StartsWith('-') ? 1 : 0), true);
+                    result.Append(Pad(digits, width, zeroPad && precision < 0));
                     break;
                 case 'f':
                     var number = ToNumber(arguments[argument++]);

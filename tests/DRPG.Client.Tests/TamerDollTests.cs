@@ -43,7 +43,7 @@ public sealed class TamerDollTests
     {
         using var fixture = new SceneFixture();
         var doll = new AnimatedSprites(fixture.Resource, fixture.Sprites, fixture.Log.Add).OpenTamer(1)!;
-        var clothes = Assert.IsType<SpriteFrames>(doll.Layers[0]);
+        var clothes = Assert.IsType<SpriteFrames>(doll.Layers.First());
         Assert.Equal(0, clothes.Uploaded);       // opening the screen uploads nothing (it froze for 2 s uploading all)
 
         doll.Draw(fixture.Renderer, 0, 0, NoShadow, mapHasShadow: true);
