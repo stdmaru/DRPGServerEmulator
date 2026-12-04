@@ -69,11 +69,14 @@ Os botões da HUD já mostram o clique (`FieldHud`), mas não abrem nada. Para c
 - [ ] **Digimon:** status do digimon (atributos, pontos `0x71`, skills `0x72`), formas (`0x82`), título (`0x97`/`0x99`), troca de líder (`0xF1`) e de posição (`0x173`).
 - [ ] **Inventário:** duas bolsas (`0x03`/`0xFC`), mover/pegar (`0x91`), destruir (`0xBD`), organizar (`0x148`), usar (`0x41` → `0xC3` na falha), equipar; cards (`0x90`).
   - [x] Janela 4 desenhada: abas de cards e itens, ícones e contagens, BITs/ladder/medalhas/moedas, slots de card do tamer, botão de organizar com dica e espera de 1 s, dica de item (`Ui/ItemTooltip`, com `Language\Item_Info_US.bin`). Testes: `InventoryWindowTests`, `ItemTooltipTests`.
-  - [ ] Cursor de itens: pegar, mover, soltar, equipar (`0x91`), usar (duplo clique, `0x41`), organizar (`0x148` → `0xFC`), dicas de card/medalha/moeda.
+  - [x] Cursor de itens: pegar da bolsa e dos slots do tamer (`0x00b3ee30`), soltar/equipar com `C2S 0x91` e a resposta `S2C 0x91` (item deslocado vai para o cursor), devolver (mesmo slot, botão direito, recusa), conferência do slot (`0x00b10c90`), item desenhado no lugar da seta. Código: `Features/Inventory/ItemCursor.cs`, `ItemPlaces.cs`, `InventoryHandlers.cs`, `Shared/Packets/Map/ItemMovePackets.cs`. Testes: `ItemCursorTests`, `ItemPlacesTests`, `ItemMovePacketTests`. ❓ chão, depósito, troca, `0x00b2ee10`.
+  - [ ] Usar (duplo clique, `0x41`), organizar (`0x148` → `0xFC`), cursor de cards (`0x90`), dicas de card/medalha/moeda.
+  - [ ] Servidor: responder ao `0x91` recusado com o registro zerado (hoje não responde e o cliente fica esperando, `+0xcd4`).
 - [ ] **Tamer:** dados do tamer (`0x02`/`0x10`), equipamentos (F3), moedas (`0xCB`), vitórias/derrotas (F4).
   - [x] Janela 1 desenhada (`0307873`): retrato, nome, classe e título, nível, fama, recordes, rank com dica, barra e dica de EXP, pet (ícone, nome, HP, barra, cliques que animam o tamer), pontos de equipamento e ícones dos 29 slots. Código: `Features/Tamer/TamerInfoWindow.cs`, `Startup/ItemTable.cs`, `Ui/ItemIcons.cs`, `UiText.DrawOpaque`; pacote: pet e byte 105 do `0x02`. Testes: `TamerInfoWindowTests`, `ItemTableTests`, `MapEntryPacketTests`.
   - [x] Dica de item nos slots (`0x00b266b0` via `0x00b0db10`, no mouse).
-  - [ ] Pegar/equipar pelo cursor do inventário (`0x00b3ee30`, `0x00add290`, `0x91`), janela de títulos (`0x105`), tingimento `0x00b56f00`.
+  - [x] Pegar/equipar pelo cursor do inventário (`0x00b3ee30`, `0x00b10c90`, `0x00add290`, `0x91`), pontos recalculados na resposta (`0x00b10fb0`).
+  - [ ] Janela de títulos (`0x105`), tingimento `0x00b56f00`.
 
 ## Pacotes que o servidor implementa e o cliente não trata
 
