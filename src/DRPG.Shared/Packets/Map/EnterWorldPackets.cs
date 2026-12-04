@@ -3,6 +3,16 @@ using DRPG.Shared.Protocol;
 namespace DRPG.Shared.Packets.Map;
 
 /// <summary>
+/// ✅ One entry of the tamer's buff list (S2C <c>0x02</c> tail 1860, 35 × 8 B; <c>0x00b5bb50</c> copies it to
+/// <c>[DAT_011584f0]+0x4078</c>): code, level, 2 zero bytes and ❓ a unix time (the expiry, by its values in the captures).
+/// Code 0 = empty. Seen in the captures: <c>0xfa</c> levels 0x11..0x1b, <c>0x31</c>, <c>0x2b</c>.
+/// </summary>
+public readonly record struct TamerBuff(byte Code, byte Level, uint Time)
+{
+    public const int Length = 8;
+}
+
+/// <summary>
 /// ✅ 0x02 S2C (7600 B, v322): the full tamer and the five party digimon. Required to load the map. Layout in
 /// docs/protocolo/structs/tamer-resumo.md and status-digimon.md; offsets in the comments are from the payload start.
 /// </summary>
@@ -30,6 +40,13 @@ public sealed record CharacterDataPacket(
     /// <summary>✅ Medals (u16), Coins (u16), 4 zero bytes and the server clock (u32) sit 1844 bytes into the tail, after Spirit3.</summary>
     private const int CurrencyOffset = 1844;
     private const int CurrencyLength = 12;
+
+    /// <summary>✅ The buff list (<see cref="TamerBuff"/>) sits 1860 bytes into the tail, before the next record at 2144.</summary>
+    private const int BuffsOffset = 1860;
+    public const int BuffCount = 35;
+
+    /// <summary>✅ <c>+0x4078</c>: the tamer's buffs (at most <see cref="BuffCount"/>; the rest is sent empty).</summary>
+    public TamerBuff[] Buffs { get; init; } = [];
 
     public static ushort Opcode => (ushort)MapOpcode.CharacterData;
     public static PacketLength Length => PacketLength.Exact(7600);
@@ -70,6 +87,7 @@ public sealed record CharacterDataPacket(
         var tail = new ItemData[TailOffsets.Length];
         ushort medals = 0, coins = 0;
         uint time = 0;
+        var buffs = new TamerBuff[BuffCount];
         int cursor = 0;
         bool currencies = false;
         for (int i = 0; i < tail.Length; i++)
@@ -81,7 +99,15 @@ public sealed record CharacterDataPacket(
                 coins = r.ReadU16();
                 r.Skip(4);
                 time = r.ReadU32();
-                cursor = CurrencyOffset + CurrencyLength;
+                r.Skip(BuffsOffset - CurrencyOffset - CurrencyLength);
+                for (int b = 0; b < buffs.Length; b++)
+                {
+                    byte buffCode = r.ReadU8();
+                    byte buffLevel = r.ReadU8();
+                    r.Skip(2);
+                    buffs[b] = new TamerBuff(buffCode, buffLevel, r.ReadU32());
+                }
+                cursor = BuffsOffset + BuffCount * TamerBuff.Length;
                 currencies = true;
             }
             r.Skip(TailOffsets[i] - cursor);
@@ -90,7 +116,10 @@ public sealed record CharacterDataPacket(
         }
         r.Skip(TailLength - cursor);
         return new(uid, serial, name, tamerId, unknown42, level, fame, exp, toNext, bits, wins, battles,
-            rankedWins, rankedBattles, rankedPoints, rank, ladder, primary, cards, party, x, y, tail, medals, coins, time);
+            rankedWins, rankedBattles, rankedPoints, rank, ladder, primary, cards, party, x, y, tail, medals, coins, time)
+        {
+            Buffs = buffs,
+        };
     }
 
     public void Write(PacketWriter w)
@@ -99,6 +128,8 @@ public sealed record CharacterDataPacket(
         Require(CardSlots.Length, CardSlotCount, nameof(CardSlots));
         Require(Party.Length, PartySize, nameof(Party));
         Require(TailEquipment.Length, TailOffsets.Length, nameof(TailEquipment));
+        if (Buffs.Length > BuffCount)
+            throw new InvalidOperationException($"{nameof(Buffs)}: {Buffs.Length} entries, at most {BuffCount}");
 
         w.WriteU32(Uid);                        // 0
         Serial.Write(w);                        // 4
@@ -139,7 +170,16 @@ public sealed record CharacterDataPacket(
                 w.WriteU16(Coins);
                 w.WriteZeros(4);
                 w.WriteU32(ServerUnixTime);
-                cursor = CurrencyOffset + CurrencyLength;
+                w.WriteZeros(BuffsOffset - CurrencyOffset - CurrencyLength);
+                for (int b = 0; b < BuffCount; b++)
+                {
+                    var buff = b < Buffs.Length ? Buffs[b] : default;
+                    w.WriteU8(buff.Code);
+                    w.WriteU8(buff.Level);
+                    w.WriteZeros(2);
+                    w.WriteU32(buff.Time);
+                }
+                cursor = BuffsOffset + BuffCount * TamerBuff.Length;
                 currencies = true;
             }
             w.WriteZeros(TailOffsets[i] - cursor);

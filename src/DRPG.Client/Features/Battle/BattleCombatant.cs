@@ -78,6 +78,9 @@ public interface IBattleWorld
 
     /// <summary>✅ The A* of the battle map (<c>0x00b43200</c>), or null while it is not loaded (straight line then).</summary>
     DRPG.Client.World.FieldPathfinder? Route { get; }
+
+    /// <summary>✅ <c>0x0085dfd0</c>: on map <c>'k'</c> with buff 0x84 levels 0x15..0x18 the local gauge grows 4 times slower.</summary>
+    bool SlowLocalGauge { get; }
 }
 
 /// <summary>
@@ -323,7 +326,7 @@ public sealed class BattleCombatant
             Cell = Cell.AtPixel(WorldX, WorldY);
         if (Popup is { } popup)
             Popup = popup.Step < DamagePopup.LastStep ? popup with { Step = popup.Step + 1 } : null;
-        UpdateLocalGauge(nowMs, barsUnlocked, barsRunThrough);
+        UpdateLocalGauge(world, nowMs, barsUnlocked, barsRunThrough);
     }
 
     /// <summary>
@@ -969,10 +972,10 @@ public sealed class BattleCombatant
     /// ✅ <c>0x0085dfd0</c> (player digimon only, vtable <c>0x0100733c</c>): every 30 ms while standing and the bars run
     /// (after S2C <c>0x69</c>), the gauge grows by <see cref="LocalGaugeStepPer30Ms"/> while below the maximum, then holds it.
     /// Dead, it is 0. With <c>+0xd24</c> (<paramref name="barsRunThrough"/>, Haste) it fills while acting or moving and
-    /// ignores the lock. <see cref="GaugeHeld"/> (<c>+0xac4</c>) stops it, the clock still moving. ❓ Map <c>'k'</c> with buff
-    /// 0x84 (levels 0x15..0x18) divides the step by 4: not ported.
+    /// ignores the lock. <see cref="GaugeHeld"/> (<c>+0xac4</c>) stops it, the clock still moving. On map <c>'k'</c> with buff
+    /// 0x84 levels 0x15..0x18 (<see cref="IBattleWorld.SlowLocalGauge"/>) the step is divided by 4 (<c>&gt;&gt; 2</c>).
     /// </summary>
-    private void UpdateLocalGauge(ulong nowMs, bool barsUnlocked, bool barsRunThrough)
+    private void UpdateLocalGauge(IBattleWorld world, ulong nowMs, bool barsUnlocked, bool barsRunThrough)
     {
         if (Side != BattleTeamSide.Player)
             return;
@@ -997,6 +1000,8 @@ public sealed class BattleCombatant
         }
         ulong ticks = nowMs >= _lastGaugeTickMs ? (nowMs - _lastGaugeTickMs) / GaugeStepIntervalMs : 0;
         int step = LocalGaugeStepPer30Ms(Status.Level, Status.Agi);
+        if (world.SlowLocalGauge)
+            step >>= 2;
         for (ulong i = 0; i < ticks && !GaugeHeld; i++)
             Gauge = Gauge < MaxGauge ? Gauge + step : MaxGauge;
         _lastGaugeTickMs = nowMs;

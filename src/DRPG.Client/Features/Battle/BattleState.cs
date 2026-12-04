@@ -316,8 +316,11 @@ public sealed class BattleState(IBattleAnimations animations, DigimonSkillTable 
     public IReadOnlyList<int> EquippedCardSourceSlots => _equippedCardSourceSlots;
     public int RemainingCardSlashes { get; private set; } = DefaultCardSlashLimit;
 
-    /// <summary>✅ <c>+0x2ce8</c>: the Card Slash count the battle starts with (<see cref="CardSlashCount"/>).</summary>
+    /// <summary>✅ <c>+0x2ce8</c>: the Card Slash cap of the battle (<see cref="CardSlashCount"/>).</summary>
     public int CardSlashLimit { get; set; } = DefaultCardSlashLimit;
+
+    /// <summary>✅ <c>0x00afb2a0</c>: buffs 0x8c applied to the count after the cap was copied (<see cref="CardSlashCount.StartAdjustment"/>).</summary>
+    public int CardSlashStartAdjustment { get; set; }
 
     public IReadOnlyList<ushort> EvolutionOptions => _evolutionOptions;
 
@@ -469,7 +472,7 @@ public sealed class BattleState(IBattleAnimations animations, DigimonSkillTable 
         Combo.Reset();
         CaptureMode = false;
         CapturesUsed = 0;
-        RemainingCardSlashes = CardSlashLimit;
+        RemainingCardSlashes = CardSlashLimit + CardSlashStartAdjustment;
         SlashesSinceAid = 0;
         Outcome = null;
         ResultMark = null;
@@ -769,6 +772,26 @@ public sealed class BattleState(IBattleAnimations animations, DigimonSkillTable 
 
     /// <summary>✅ <c>[DAT_011584f8]+0x511c98</c>: the map the battle is on (the monster card texts and lines depend on it).</summary>
     public int MapId { get; set; }
+
+    /// <summary>✅ <c>[DAT_011584f0]+0x4078</c>: the tamer's buffs (S2C <c>0x02</c>, <c>0x00b5bb50</c>).</summary>
+    public IReadOnlyList<TamerBuff> Buffs { get; set; } = [];
+
+    /// <summary>✅ Map <c>'k'</c> (0x6b).</summary>
+    public const int SlowGaugeMap = 'k';
+
+    /// <summary>✅ <c>0x0085dfd0</c>: map <c>'k'</c> and a buff 0x84 of level 0x15..0x18.</summary>
+    public bool SlowLocalGauge
+    {
+        get
+        {
+            if (MapId != SlowGaugeMap)
+                return false;
+            foreach (var buff in Buffs)
+                if (buff.Code == 0x84 && buff.Level is > 0x14 and < 0x19)
+                    return true;
+            return false;
+        }
+    }
 
     /// <summary>
     /// ✅ <c>+0x3e78</c>: on map <c>'w'</c> (0x77) the Card Slashes the player spent since the last target without card 0x281;

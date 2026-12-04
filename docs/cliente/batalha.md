@@ -29,7 +29,7 @@ Cada digimon roda a própria lógica por passo de 30 Hz (`BattleCombatant.Tick`)
 5. **Entrega dos golpes** (`+0xad0`): do impacto em diante, um alvo por quadro novo recebe o comando 7 (dano, efeito do impacto, tipo).
 6. **Golpe no alvo** (`0x00859340` caso 7): dano 0 → popup `0`; MISS/HIT esquivam (1 célula para `(−1, +1)` do slot, som 4; espécie 0x313 não sai), outros tipos tocam o som 0x14; MISS com HP < 1 → Dead; dano > 0 → popup, efeito no alvo em `(x, y − altura + 0x23)`, som pelo efeito (`0x24..0x26` → 3, `0x2a/0x2b` → 0xf0, `0x34` → 0xf4, resto → 2), HP − dano e Hurt (7).
 7. **Movimento** (`0x0085e5b0`): velocidade-base por direção × 4 correndo, × 2 andando; ao chegar → estado 1. A célula só muda no centro (`0x0085e940`).
-8. **Barra local** (`0x0085dfd0`, só digimon do jogador): a cada 30 ms parado e com as barras liberadas (`S2C 0x69`), soma `⌊min(50, (4 − 2,5/L)·4 + AGI/25)⌋` enquanto abaixo do máximo (pode passar uma vez), senão trava no máximo; agindo ou andando não conta e não zera o relógio; morto = 0. Com `+0xd24` (Haste) as duas travas caem: enche agindo, andando e depois do `0x68`. Cada passo lógico recebe o próprio tempo nominal (`início + n·1000/30`), senão passos seguidos no mesmo quadro contam 0 (o resto de `/30` é descartado) e a barra local atrasa.
+8. **Barra local** (`0x0085dfd0`, só digimon do jogador): a cada 30 ms parado e com as barras liberadas (`S2C 0x69`), soma `⌊min(50, (4 − 2,5/L)·4 + AGI/25)⌋` enquanto abaixo do máximo (pode passar uma vez), senão trava no máximo; agindo ou andando não conta e não zera o relógio; morto = 0. Com `+0xd24` (Haste) as duas travas caem: enche agindo, andando e depois do `0x68`. Cada passo lógico recebe o próprio tempo nominal (`início + n·1000/30`), senão passos seguidos no mesmo quadro contam 0 (o resto de `/30` é descartado) e a barra local atrasa. No mapa `'k'` com o buff `0x84` de nível `0x15..0x18` (ver "Buffs do tamer"), o passo é dividido por 4.
 9. **Quadros** (`0x007f4cf0`): cada quadro dura o atraso do `.ani` + 1 passos (2 + 1 para as sprites 0x11b, 0x11c, 0x15d, 0x343, 0x360; estado 0x0f: 2).
 
 - **Célula de ataque** (`BattleAttackCells`): base = slot do alvo ± 1 (`0x00af4f60` linha 1974), depois a tabela da espécie: ataque `0x0085c1cc` → 73 casos (`0x0085c0a4`), skill 1 `0x0085c760` → `0x0085c584`, skill 2 `0x0085cd14` → `0x0085cb24` (deslocamentos por direção, células fixas como (8, 13), ou 3 células para o lado do ator). As tabelas saem de `tools/re/extract_battle_attack_cells.py` e `tools/re/extract_battle_skill_cells.py` (o segundo executa cada caso de skill para as direções 3 e 7). Depois da tabela: skill de alcance 2 fica 3 células antes, do lado do ator (empate vai para trás em direção 7); skill 1 das espécies 0x34, 200, 0x291 e skill 2 da 0xbd tocam no lugar; ajustes fixos de 0x12, 0x84, 0x365, 0x90, 0x36f, 0xae, 0xba, 0x94, 0x65, 0x83, 0x34c (skill 1) e 0xbb, 0xc6, 0x161, 0xd1 (skill 2).
@@ -70,6 +70,15 @@ Entradas de 136 B (0..4 time que age, 5..9 o outro), depois o trailer (`0x00af4f
 - **Tipo do golpe por Characteristic** (`+0x2d08`, linhas 2598-2614): com dano e sem MISS, a última Characteristic de ataque do ator vira especial (Double Attack `0x1d`) ou CRIT (Stroke 4, Sniping `0xc`, Sharpshooter `0x14`).
 - **Characteristics** (`CharacteristicTable`, nomes com os `Language\*_US.bin`): add_attribute (offset 96) e as de ataque do ator imprimem `text[0xdb8]` ("%s's characteristic %s is activated.") em `(0x7c, 0xff, 0)`; as de defesa de um alvo atingido em `(0x7c, 0xfc, 0)`. Efeito por `0x00ad05b0` no digimon (`0x174..0x195`, `0x1b8`, `0x1e4`, `0x1e5`; velocidade 2, aditivo, `x = X − W/2 ± 5`, `y = Y − H/2 − 0x32/0x2d`, variações em `0x195`/`0x1e4`/`0x1e5`); os de ataque seguram os digimons (`+0x2cff`) até o último quadro. ❓ O nome pela tabela `0x13` (`0x0071c5d0`, balão dos monstros) não foi portado.
 - **EC** (linhas 1333-1430 e 2864-2900): texto `0xdb8` na cor do lado e o banner (`0x00ad0aa0` → `0x00a1b480`): `Effect\` + coluna 6 da `ec_attribute`, velocidade 1, colour-key, em `(0, 0x96)` da tela (`(0, 0)` para os ids de `BattleEffectSprites.BannerAtTop`, `0x00a24680`), escuridão 7, som `0x312`; segura digimons e o contador de fim (`+0x2d14`/`+0x2d15`) até acabar. Greed devolve os Card Slash da ação; Sloth zera a barra local do alvo quando o servidor manda 0; 100 aparece como `0x14` (Alpha inForce). ❓ No alvo, `0x34`/`0x3b` somam um valor não identificado; `0xc5` liga `+0x3f58` (uso desconhecido).
+
+## ✅ Buffs do tamer (`+0x4078`)
+
+- **Origem:** cauda do `S2C 0x02` em 1860 (offset `0x19b8` do pacote), 35 entradas de 8 bytes, copiadas por `0x00b5bb50` (chamado de `0x00abbd50`) para `[DAT_011584f0]+0x4078`. Nenhuma outra função escreve na lista. Medalhas/moedas (1844 → `+0x4070`/`+0x4072`) e o relógio (1852) vêm logo antes.
+- **Entrada:** código (u8), nível (u8), 2 bytes zerados, u32 (❓ hora de expiração, pelos valores: `0x6b02f560`…). Código 0 = vazia. Nas 104 capturas do `0x02` aparecem `0xfa` (níveis `0x11`, `0x15..0x18`, `0x1b`), `0x31` (nível `0x0c`) e `0x2b`; nenhum `0x84`, `0x82`, `0x8c` ou `0x90`.
+- **Uso em batalha:**
+  - barra local (`0x0085dfd0`): no mapa `'k'` (`0x6b`) com um buff `0x84` de nível `0x15..0x18`, o passo de 30 ms é dividido por 4 (`>> 2`);
+  - limite de Card Slash (`0x00afb2a0`): ver acima.
+- ❓ O emulador não tem sistema de buffs: o servidor manda a lista vazia. O significado dos códigos (e os ícones W/E do HUD, `docs/cliente/cena-jogo.md`) segue sem dados.
 
 ## ✅ Sincronia das barras (cliente × servidor)
 
@@ -189,11 +198,13 @@ Servidor (capturas, 3 evoluções escolhidas): a forma nova chega com HP e VP ch
     - sem Digivice, 20;
     - com o 1º efeito de código `0x26c`, 33;
     - senão, o valor do 1º efeito (`+0x3740` = registro +44).
-  - Somam os efeitos de código `0x31` dos Spirits 1..3 (`+0x3c98`/`+0x3d04`/`+0x3d70`, cauda em 1520/1628/1736) e o primeiro do Dark Card (`+0x3c2c`, cauda 1412).
+  - Somam os efeitos de código `0x31` dos Spirits 1..3 (`+0x3c98`/`+0x3d04`/`+0x3d70`, cauda em 1520/1628/1736).
+  - Buffs (`+0x4078`, ver "Buffs do tamer"): `0x82` nível 1 → o limite passa a 10; cada `0x90` → −7.
+  - Soma o primeiro efeito `0x31` do Dark Card (`+0x3c2c`, cauda 1412). Esse é o teto `+0x2ce8`.
+  - Depois da cópia para o teto, os buffs `0x8c` (nível `0x0f` → −7, `0x11` → −5) só baixam o contador inicial (`CardSlashCount.StartAdjustment`).
   - O servidor grava o `CardSlashLimit` dos D-arks como 1º efeito do registro (código `0x31` ❓, ausente das capturas; o cliente só lê o valor) e o `ExtraCardSlashes` com código `0x31`. Um D-ark sem limite leva (0x31, 20).
   - ❓ Não portado:
     - os modos Battle Zone/ladder (`[DAT_0135a2fc]+0x6d5`/`+4` → 20 ou 40);
-    - os buffs `+0x4078` (0x82 nível 1 → 10, 0x90 → −7, 0x8c nível 0x0f → −7 / 0x11 → −5), de pacote desconhecido.
 - ✅ **Fonte de dano no servidor:** o byte 1371 do `0x67` é a coluna 14 do item `[FONT]` equipado (tipo 43) + 1; sem item, 0.
   - Exemplos: Sweet Candy 0 → `df_candy` 1; Old DR 1 → `df_old` 2; Halloween 6 → `df_2020Halloween` 7.
   - Nenhuma captura tem fonte equipada (o byte é sempre 0).

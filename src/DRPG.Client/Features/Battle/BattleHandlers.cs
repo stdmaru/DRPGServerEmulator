@@ -147,6 +147,8 @@ public sealed class BattleHandlers(
     {
         var leader = session.Character is { Party.Length: > 0 } character ? character.Party[0].Serial : default;
         state.CardSlashLimit = CardSlashCount.Of(session.Character);
+        state.CardSlashStartAdjustment = CardSlashCount.StartAdjustment(session.Character);
+        state.Buffs = session.Character?.Buffs ?? [];
         state.StartBattle(packet, leader);
         state.ActionResultsHandler = OnActionResults;
         AddOfficialText(TextBattleStart, 0xff, 0xff, 0x00);

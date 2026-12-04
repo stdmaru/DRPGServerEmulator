@@ -564,6 +564,51 @@ public sealed class BattleTests
         Assert.Equal(12, state.TeamA[0].FrameOffset);
     }
 
+    [Theory]
+    [InlineData('k', 0x84, 0x15, true)]
+    [InlineData('k', 0x84, 0x18, true)]
+    [InlineData('k', 0x84, 0x14, false)]
+    [InlineData('k', 0x84, 0x19, false)]
+    [InlineData('k', 0xfa, 0x15, false)]
+    [InlineData('w', 0x84, 0x15, false)]
+    public void Local_gauge_is_four_times_slower_on_map_k_with_buff_0x84(int map, int code, int level, bool slow)
+    {
+        // ✅ 0x0085dfd0: [DAT_011584f8]+0x511c98 == 'k' and a +0x4078 entry 0x84 with level 0x15..0x18 → step >> 2
+        var player = MakeDigimon(PlayerSer, "Agumon", 10, 10, 2, 100, 100, agi: 25) with { MaxActionGauge = 400 };
+        var enemy = MakeDigimon(EnemySer, "Koromon", 2, 3, 1, 100, 100);
+        var (state, handlers) = StartPve(player, enemy);
+        state.MapId = map;
+        state.Buffs = [new TamerBuff(0xfa, 0x11, 0), new TamerBuff((byte)code, (byte)level, 0)];
+        Assert.Equal(slow, state.SlowLocalGauge);
+        var actor = state.TeamA[0];
+        int step = BattleCombatant.LocalGaugeStepPer30Ms(10, 25);
+        handlers.Handle(new BattleBeginS2CPacket());
+        state.Step(1000);
+        state.Step(1030);
+        Assert.Equal(slow ? step >> 2 : step, actor.Gauge);
+    }
+
+    [Fact]
+    public void Card_slash_count_follows_the_buffs()
+    {
+        // ✅ 0x00afb2a0: after the Spirits, 0x82 level 1 sets 10 and each 0x90 takes 7, then the Dark Card adds; the 0x8c
+        //    (level 0x0f −7, 0x11 −5) only lower the starting count, after the cap +0x2ce8 was copied
+        CharacterDataPacket With(params TamerBuff[] buffs) => WithTail(t =>
+        {
+            t[1] = Item(442, new ItemEffect(23, 0x31, 23));
+            t[13] = Item(900, new ItemEffect(3, 0x31, 3));
+            return t;
+        }) with { Buffs = buffs };
+        Assert.Equal(26, CardSlashCount.Of(With()));
+        Assert.Equal(13, CardSlashCount.Of(With(new TamerBuff(0x82, 1, 0))));
+        Assert.Equal(26, CardSlashCount.Of(With(new TamerBuff(0x82, 2, 0))));
+        Assert.Equal(12, CardSlashCount.Of(With(new TamerBuff(0x90, 0, 0), new TamerBuff(0x90, 5, 0))));
+        Assert.Equal(26, CardSlashCount.Of(With(new TamerBuff(0x8c, 0x0f, 0))));
+        Assert.Equal(-12, CardSlashCount.StartAdjustment(With(new TamerBuff(0x8c, 0x0f, 0), new TamerBuff(0x8c, 0x11, 0),
+            new TamerBuff(0x8c, 0x10, 0))));
+        Assert.Equal(0, CardSlashCount.StartAdjustment(null));
+    }
+
     [Fact]
     public void Local_gauge_fills_while_standing_after_0x69_and_overshoots_once_before_holding()
     {
