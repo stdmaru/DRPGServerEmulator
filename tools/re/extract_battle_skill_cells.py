@@ -1,0 +1,164 @@
+#!/usr/bin/env python3
+"""Extracts the per-species skill-cell tables of the v322 client (0x00859340 cases 9 and 10).
+
+Each skill command looks the species up in a byte table and jumps to a small case that moves the target
+cell (X in esi, Y in ecx for skill 1 / in [ebp-0x18] for skill 2) before a common tail. The cases are
+tiny (cmp the direction, add/sub/mov/lea/inc/dec, jmp), so this script runs each one symbolically for
+direction 3 and direction 7 and prints the result as a C# table: each axis is either the base value plus
+a shift or a fixed cell. A case with any other instruction stops the script.
+
+Usage:
+    tools/re/extract_battle_skill_cells.py <DigimonRPG.bin.orig> > src/DRPG.Client/Features/Battle/BattleSkillCells.g.cs
+"""
+import re
+import struct
+import subprocess
+import sys
+
+SKILLS = [
+    # name, species byte table, jump table, first species, count, tail, Y location
+    ("Skill1", 0x0085C760, 0x0085C584, 0x3A, 0x3C2, 0x0085AB82, "ecx"),
+    ("Skill2", 0x0085CD14, 0x0085CB24, 0x3A, 0x3C2, 0x0085AE20, "m18"),
+]
+X, Y = "x", "y"
+
+
+def load(path):
+    data = open(path, "rb").read()
+    pe = struct.unpack_from("<I", data, 0x3C)[0]
+    count = struct.unpack_from("<H", data, pe + 6)[0]
+    opt = struct.unpack_from("<H", data, pe + 20)[0]
+    image_base = struct.unpack_from("<I", data, pe + 52)[0]
+    table = pe + 24 + opt
+    secs = [struct.unpack_from("<8sIIII", data, table + i * 40) for i in range(count)]
+
+    def offset(va):
+        for _, _, vaddr, rsize, rptr in secs:
+            if vaddr <= va - image_base < vaddr + rsize:
+                return rptr + va - image_base - vaddr
+        raise ValueError(hex(va))
+
+    return data, offset
+
+
+def disassemble(path, start, stop):
+    out = subprocess.run(["objdump", "-d", "-M", "intel", "--no-show-raw-insn",
+                          f"--start-address={start:#x}", f"--stop-address={stop:#x}", path],
+                         check=True, capture_output=True, text=True).stdout
+    code = {}
+    for line in out.splitlines():
+        m = re.match(r"\s*([0-9a-f]+):\s+(\S+)\s*(.*)$", line)
+        if m:
+            code[int(m.group(1), 16)] = (m.group(2), m.group(3).strip())
+    return code
+
+
+def run(code, start, tail, direction):
+    regs = {"esi": None, "ecx": None, "eax": None, "edx": None, "ebx": None, "m1c": (X, 0), "m18": (Y, 0)}
+    flag = None
+    addr = start
+    order = sorted(code)
+    for _ in range(200):
+        if addr == tail:
+            return regs
+        if addr not in code:
+            raise ValueError(f"{start:#x}: jumped to {addr:#x}")
+        op, args = code[addr]
+        nxt = order[order.index(addr) + 1]
+
+        def operand(text):
+            text = text.strip()
+            if text == "DWORD PTR [ebp-0x1c]":
+                return "m1c"
+            if text == "DWORD PTR [ebp-0x18]":
+                return "m18"
+            return text
+
+        def value(text):
+            text = operand(text)
+            if text in regs:
+                return regs[text]
+            return (None, int(text, 16))
+
+        parts = [p.strip() for p in args.split(",")] if args else []
+        if op == "cmp" and parts[0] == "WORD PTR [edi+0x164]":
+            flag = direction == int(parts[1], 16)
+        elif op in ("jne", "je"):
+            taken = (not flag) if op == "jne" else flag
+            if taken:
+                addr = int(parts[0], 16)
+                continue
+        elif op == "jmp":
+            addr = int(parts[0], 16)
+            continue
+        elif op == "movzx" or (op == "mov" and parts[0].startswith("BYTE PTR [edi+")):
+            # 0x0085ba04: some cases also keep the base cell at +0xac8/+0xac9 for their choreography; not a cell change
+            if op == "movzx":
+                regs[parts[0]] = None
+        elif op == "mov":
+            regs[operand(parts[0])] = value(parts[1])
+        elif op == "lea":
+            m = re.match(r"\[(\w+)([+-]0x[0-9a-f]+)?\]", parts[1])
+            base = regs[m.group(1)]
+            k = int(m.group(2), 16) if m.group(2) else 0
+            regs[operand(parts[0])] = (base[0], base[1] + k)
+        elif op in ("add", "sub"):
+            dst = operand(parts[0])
+            k = value(parts[1])
+            if k[0] is not None:
+                raise ValueError(f"{addr:#x}: {op} {args}")
+            sign = 1 if op == "add" else -1
+            regs[dst] = (regs[dst][0], regs[dst][1] + sign * k[1])
+        elif op in ("inc", "dec"):
+            dst = operand(parts[0])
+            regs[dst] = (regs[dst][0], regs[dst][1] + (1 if op == "inc" else -1))
+        else:
+            raise ValueError(f"{addr:#x}: {op} {args}")
+        addr = nxt
+    raise ValueError(f"{start:#x}: too long")
+
+
+def axis(value):
+    base, k = value
+    return ("false", k) if base is not None else ("true", k)
+
+
+def main():
+    path = sys.argv[1]
+    data, offset = load(path)
+    print("// <auto-generated> tools/re/extract_battle_skill_cells.py from DigimonRPG.bin.orig (v322), 0x00859340 cases 9 and 10. </auto-generated>")
+    print("namespace DRPG.Client.Features.Battle;")
+    print()
+    print("public static partial class BattleAttackCells")
+    print("{")
+    for name, species_table, jump_table, first, count, tail, y_loc in SKILLS:
+        cases = data[offset(species_table):offset(species_table) + count]
+        targets = struct.unpack_from(f"<{max(cases) + 1}I", data, offset(jump_table))
+        code = disassemble(path, min(min(targets), tail), max(max(targets), tail) + 0x80)
+        print(f"    /// <summary>✅ Species <c>0x{first:x}</c> + index → case (<c>0x{species_table:08x}</c>).</summary>")
+        print(f"    private static ReadOnlySpan<byte> {name}CaseBySpecies =>")
+        print("    [")
+        for row in range(0, count, 16):
+            print("        " + ", ".join(f"0x{b:02x}" for b in cases[row:row + 16]) + ",")
+        print("    ];")
+        print()
+        print(f"    /// <summary>✅ Cases of <c>0x{jump_table:08x}</c>: facing 3, then facing 7 (fixed axis, value).</summary>")
+        print(f"    private static readonly SkillCase[] {name}Cases =")
+        print("    [")
+        for index, target in enumerate(targets):
+            row = []
+            for direction in (3, 7):
+                regs = run(code, target, tail, direction)
+                for value in (regs["esi"], regs[y_loc]):
+                    fixed, k = axis(value)
+                    row.append(f"{fixed}, {k}")
+            print(f"        new({', '.join(row)}), // 0x{index:02x}")
+        print("    ];")
+        print()
+        print(f"    private const int First{name}Species = 0x{first:x};")
+        print()
+    print("}")
+
+
+if __name__ == "__main__":
+    main()

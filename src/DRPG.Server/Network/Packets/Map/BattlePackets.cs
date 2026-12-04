@@ -137,12 +137,16 @@ public sealed class LockActionBarPacket : ServerPacket
 
 /// <summary>
 /// 0x67: resultado de uma ação. ✅ Time de quem age nas posições 0..4, o outro em 5..9, 136 bytes por posição;
-/// depois u32 lado (1 inimigo, 2 jogador), u32 skill (0 = ataque básico), u32 0. Layout em docs/mecanicas/batalha.md.
+/// depois u32 lado (1 inimigo, 2 jogador), u32 skill (0 = ataque básico), 3 bytes de Card Slash (✅ 1 no slot cujo card
+/// ativou; o cliente escolhe a animação pelo maior, <c>0x00af4f60</c>) e 1 byte da fonte de dano (<c>+0x3735</c>).
+/// Layout em docs/mecanicas/batalha.md.
 /// </summary>
 public sealed class ActionResultsPacket(
     IReadOnlyList<Combatant> actingTeam, IReadOnlyList<Combatant> otherTeam, Combatant actor,
-    IReadOnlyDictionary<Combatant, bool> targetHits, byte attackType = Data.GameData.SkillInfo.TypeMelee,
-    ushort skillId = 0, IReadOnlyDictionary<Combatant, ActivatedCards>? activatedCards = null)
+    IReadOnlyDictionary<Combatant, byte> targetHits, byte attackType = Data.GameData.SkillInfo.TypeMelee,
+    ushort skillId = 0, IReadOnlyDictionary<Combatant, ActivatedCards>? activatedCards = null,
+    IReadOnlyList<ushort>? attackCharacteristics = null, IReadOnlyDictionary<Combatant, IReadOnlyList<ushort>>? defenseCharacteristics = null,
+    IReadOnlyList<uint>? actorExclusive = null, byte damageFont = 0)
     : ServerPacket
 {
     public const int EntryLength = 136;
@@ -155,7 +159,9 @@ public sealed class ActionResultsPacket(
         WriteTeam(w, otherTeam);
         w.WriteI32(actor.Side == BattleSide.B ? 1 : 2);
         w.WriteI32(skillId);                    // ✅ skill (0 = ataque básico)
-        w.WriteI32(0);
+        for (int slot = 0; slot < 3; slot++)    // ✅ 1368..1370: 1 por slot de card ativado (ataque ou defesa)
+            w.WriteU8(activatedCards?.Values.Any(cards => cards[slot] is not null) == true ? (byte)1 : (byte)0);
+        w.WriteU8(damageFont);                  // 1371 ✅ fonte de dano (+0x3735): item [FONT] equipado, coluna 14 + 1; 0 sem item
     }
 
     private void WriteTeam(PacketWriter w, IReadOnlyList<Combatant> team)
@@ -176,7 +182,7 @@ public sealed class ActionResultsPacket(
             w.WriteI32(c.Gauge);                // 28 barra de ação
             w.WriteI32(0);                      // 32
             w.WriteU8(c == actor ? attackType : (byte)0); // 36 ✅ quem age: 1 corpo-a-corpo/básico, 2 distância
-            w.WriteU8(targetHits.TryGetValue(c, out bool landed) ? (byte)(landed ? 1 : 3) : (byte)0); // 37 ✅ alvo: 1 acertou, 3 errou
+            w.WriteU8(targetHits.TryGetValue(c, out byte result) ? result : (byte)0); // 37 ✅ alvo: 1 acertou, 3 errou, 4 crítico, 5 combo
             w.WriteZeros(2);                    // 38..39
             if (activatedCards is not null && activatedCards.TryGetValue(c, out var cards))
             {
@@ -192,7 +198,16 @@ public sealed class ActionResultsPacket(
             {
                 w.WriteZeros(24);
             }
-            w.WriteZeros(70);                   // 64..133 ❓ triggers de passivas/efeitos (DigimonRPG.bin @ 0xAF6350)
+            var attack = c == actor ? attackCharacteristics : null;
+            var defense = defenseCharacteristics?.GetValueOrDefault(c);
+            w.WriteU32(attack is { Count: > 0 } ? attack[0] : 0u);      // 64 ✅ Characteristics de ataque que ativaram
+            w.WriteU32(attack is { Count: > 1 } ? attack[1] : 0u);      // 68
+            w.WriteU32(defense is { Count: > 0 } ? defense[0] : 0u);    // 72 ✅ ... e de defesa
+            w.WriteU32(defense is { Count: > 1 } ? defense[1] : 0u);    // 76
+            var exclusive = c == actor ? actorExclusive : null;
+            for (int e = 0; e < 4; e++)         // 80..95 ✅ Characteristics exclusivas (EC) que ativaram
+                w.WriteU32(exclusive is not null && e < exclusive.Count ? exclusive[e] : 0u);
+            w.WriteZeros(38);                   // 96..133 ❓ 96 add_attribute (0x00af4f60)
             w.WriteU16((ushort)c.Actions);      // 134 ações feitas na batalha
         }
     }

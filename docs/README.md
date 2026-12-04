@@ -69,6 +69,7 @@ Documentação do emulador e da preservação do jogo. Ela está dividida em pá
 - [Tela de login do launcher](cliente/tela-login-launcher.md): sprites antigos, medidas do painel e layout escolhido.
 - [Cenas do cliente](cliente/cenas.md): sequência até a seleção de personagens (marco 2): carga, seleção de mundo, seleção de personagens, GUI, texto e som. Inclui o que a fase C implementou e o que ficou ❓.
 - [Campo](cliente/campo.md): andar, selvagens (`0x11`, fila de comandos), entidades e UI do campo (marco 3, passo 2; RE em andamento).
+- [Batalha no cliente](cliente/batalha.md): ciclo de vida 1:1 v322 (`0x61`..`0x6D`, `0x35`, `0xA0`/`0xA1`, `0xB1`..`0xB4`), posições dos 10 slots (`0x00abc1f0`), barra de ação (`0x0085e0b8`), UI (`0x00b67b10`/`0x00b68320`) e atalhos.
 - [Janelas do campo](cliente/janelas.md): botões, dicas, gerenciador de janelas, saída (ESC), opções, minimapa e chat (PR #51).
 - [Cena de jogo](cliente/cena-jogo.md): entrada no mapa (marco 3): "Game Start", conexão no servidor de mapa, sequência de pacotes, `CSceneGame` (init, quadro, campo), UI básica e a [implementação no cliente novo](cliente/cena-jogo.md#implementação-no-cliente-novo-marco-3-fase-c).
 - [Carga inicial](cliente/carga-inicial.md): passos da tela de carga e alvo da barra (39/70/90/99/101), as 39 tabelas, listas de pré-carga.

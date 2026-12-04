@@ -167,7 +167,7 @@ Só fora dos canais BATTLE ZONE (`0x00b39760`) e com `[DAT_01158504]+0x80` = 1 (
   - mouse em cima → dica com o texto `+0xe394` (fora do marco).
 - ✅ Esses campos vêm do **S2C `0xE6`** (caso `0xac0093` → `0x00aef8b0`; ignorado se o u32 em +4 = `0x7F6`): byte +0 = nível (0 desliga: `+0xe390 = 0`), u32 +4/+8/+0xc = números do texto `0xE63`, byte +0x10 = "hot", byte +0x11 = tipo (1 → só o texto `0xE62`, sem mudar o nível; 0 → grava nível e "hot"). Na captura o nível é 80.
 - ✅ **Sino** = `GUI\RemainingTime_Notification_Icon.spr` (controle `+0x774f8`) em (1, 123): quadro 1 se algum dos 6 itens com prazo tem menos de 1 dia (`< 0x15180` s e ≠ −1, `0x00b28f70`), senão quadro 0 (`0x00b8bdd6`).
-- ✅ **W** e **E** = `Interface\icon_buff.spr` quadros `0x75` e `0x76` (controles `+0x77538`/`+0x7758c`) em (17, 123) e (33, 123), só com a barra visível e quando as listas `+0x77578`/`+0x775cc` têm algo (montadas dos efeitos do jogador a partir de `+0x4078`; ❓ quais efeitos e quais pacotes). Fora do marco além do desenho.
+- ✅ **W** e **E** = `Interface\icon_buff.spr` quadros `0x75` e `0x76` (controles `+0x77538`/`+0x7758c`) em (17, 123) e (33, 123), só com a barra visível e quando as listas `+0x77578`/`+0x775cc` têm algo (montadas dos efeitos do jogador a partir de `+0x4078`, que vem da cauda do `S2C 0x02` em 1860: ver `docs/cliente/batalha.md`, "Buffs do tamer"; ❓ quais efeitos). Fora do marco além do desenho.
 
 ### Minimapa (`WindowMiniMap`, janela 5)
 - ✅ Classe vtable `0x01033008` (ctor `0x00b9ae90`, carga `+0x20` = `0x00b9d310`, desenho `+0x28` = `0x00b9c600`). Janela em **(641, 0)**; na captura ela já está **aberta na entrada**.

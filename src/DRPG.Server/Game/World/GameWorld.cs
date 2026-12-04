@@ -24,7 +24,8 @@ public sealed class GameWorld(ILogger<GameWorld> log) : IHostedService
     /// <summary>Tempo de jogo desde a partida (monotônico).</summary>
     public TimeSpan Now => _clock.Elapsed;
 
-    public Random Random { get; } = new();
+    /// <summary>Sorteios do jogo (os testes trocam por um fixo).</summary>
+    public Random Random { get; init; } = new();
 
     public bool IsWorldThread => Thread.CurrentThread == _thread;
 

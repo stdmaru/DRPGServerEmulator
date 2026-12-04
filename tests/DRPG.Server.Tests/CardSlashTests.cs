@@ -25,6 +25,8 @@ public class CardSlashTests
     {
         [41] = new(41, "Slot Return") { Trigger = CardTrigger.Attack },
         [81] = new(81, "Haste") { Trigger = CardTrigger.Attack },
+        [133] = new(133, "Emotion Explosion") { Trigger = CardTrigger.Attack },
+        [722] = new(722, "Super Power Charger") { Trigger = CardTrigger.Attack },
         [5] = new(5, "Defense Plug-In C")
         {
             Type = 1, SubType = 2, BuyPrice = 500, SellPrice = 250, UnknownCol19 = 1,
@@ -243,6 +245,59 @@ public class CardSlashTests
     }
 
     [Fact]
+    public void Emotion_explosion_with_a_guaranteed_hit_knocks_the_target_out()
+    {
+        InventoryItem? kill = null, charger = null;
+        var (battle, player, _, _) = StartBattleWithCards(inv => () =>
+        {
+            kill = inv.CardSlots.Add(133, 1)[0];
+            charger = inv.CardSlots.Add(722, 1)[0];
+        });
+        Assert.True(battle.EquipCard(player, 0, kill!.Uid, 133));
+        Assert.True(battle.EquipCard(player, 1, charger!.Uid, 722));
+        var me = battle.TeamA[0];
+        var enemy = battle.TeamB[0];
+        enemy.Digimon.Heal(100000, 0, 0);
+        foreach (var e in battle.TeamB) e.Gauge = int.MinValue / 2;
+        me.Gauge = BattleFormulas.MaxGauge;
+        battle.RequestAction(player, BattleIcon.Attack, me.Digimon.Serial, enemy.Digimon.Serial);
+        for (int i = 0; i < 10 && battle.IsRunning; i++)
+            battle.Update(Battle.TickInterval);
+        Assert.True(enemy.Digimon.IsKnockedOut);
+    }
+
+    [Fact]
+    public void Haste_empties_the_actor_gauge_and_keeps_player_bars_running_through_the_animation()
+    {
+        InventoryItem? haste = null;
+        var (battle, player, _, _) = StartBattleWithCards(inv => () => haste = inv.CardSlots.Add(81, 5)[0]);
+        Assert.True(battle.EquipCard(player, 0, haste!.Uid, 81));
+
+        var me = battle.TeamA[0];
+        var enemy = battle.TeamB[0];
+        enemy.Gauge = 0;
+        me.Gauge = BattleFormulas.MaxGauge;
+        battle.RequestAction(player, BattleIcon.Attack, me.Digimon.Serial, enemy.Digimon.Serial);
+        for (int i = 0; i < 10 && battle.IsRunning; i++)
+            battle.Update(Battle.TickInterval);
+        Assert.False(battle.IsRunning);
+        Assert.Equal(4u, haste.Amount);
+        Assert.Equal(0, me.Gauge);                           // ✅ cliente: +0xac0 = 0 com +0xd24 ligado
+
+        // ✅ +0xd24: durante a animação a barra do jogador segue enchendo; a do selvagem não
+        int enemyGauge = enemy.Gauge;
+        battle.Update(Battle.TickInterval);
+        Assert.Equal(BattleFormulas.GaugeGain(me.Digimon, wild: false), me.Gauge);
+        Assert.Equal(enemyGauge, enemy.Gauge);
+
+        // na retomada a barra do jogador não espera o ResumeDelay
+        battle.ClientReady(player);
+        int before = me.Gauge;
+        battle.Update(TimeSpan.FromMilliseconds(100));
+        Assert.True(me.Gauge > before);
+    }
+
+    [Fact]
     public void BattleCardHandlers_equip_and_unequip_slots_and_reject_unequipped_bag_cards()
     {
         InventoryItem? equippedDrill = null;
@@ -309,7 +364,7 @@ public class CardSlashTests
         for (int i = 0; i < 10 && battle.IsRunning; i++)
             battle.Update(Battle.TickInterval);
 
-        Assert.Equal(19, battle.CardSlashesRemaining(player));
+        Assert.Equal(18, battle.CardSlashesRemaining(player));   // ✅ 1 por card ativado (2 cards)
         Assert.Equal(3u, defCard.Amount);               // defesa NÃO foi consumida no ataque
         Assert.Equal(49u, drillCard.Amount);            // 50 → 49
         Assert.Equal(0u, healCard.Amount);              // 1 → 0 (esvaziado)
@@ -323,6 +378,8 @@ public class CardSlashTests
         Assert.Equal(0u, BitConverter.ToUInt32(atkEntry[40..]));
         Assert.Equal(74u, BitConverter.ToUInt32(atkEntry[44..]));
         Assert.Equal(19u, BitConverter.ToUInt32(atkEntry[48..]));
+        // ✅ 1368..1370: 1 por slot ativado (sessões 56/58: 74 no slot 0 → 01 00 00), 1371 fonte de dano
+        Assert.Equal(new byte[] { 0, 1, 1, 0 }, atk0x67.AsSpan(PacketHeader.Length + 1368, 4).ToArray());
         Assert.Equal(0u, BitConverter.ToUInt32(atkEntry[52..]));
         Assert.Equal(49u, BitConverter.ToUInt32(atkEntry[56..]));
         Assert.Equal(0u, BitConverter.ToUInt32(atkEntry[60..]));
@@ -336,7 +393,7 @@ public class CardSlashTests
         for (int i = 0; i < 10 && battle.IsRunning; i++)
             battle.Update(Battle.TickInterval);
 
-        Assert.Equal(18, battle.CardSlashesRemaining(player));
+        Assert.Equal(17, battle.CardSlashesRemaining(player));
         Assert.Equal(2u, defCard.Amount);           // 3 → 2
         Assert.Equal(49u, drillCard.Amount);        // ataque NÃO foi consumido na defesa
 
@@ -345,6 +402,7 @@ public class CardSlashTests
         // Na entrada do defensor (posição 5 do 0x67 = 5 × 136 = 680)
         var defEntry = def0x67.AsSpan(PacketHeader.Length + 5 * ActionResultsPacket.EntryLength, ActionResultsPacket.EntryLength);
         Assert.Equal(5u, BitConverter.ToUInt32(defEntry[40..]));
+        Assert.Equal(new byte[] { 1, 0, 0, 0 }, def0x67.AsSpan(PacketHeader.Length + 1368, 4).ToArray());
         Assert.Equal(0u, BitConverter.ToUInt32(defEntry[44..]));
         Assert.Equal(0u, BitConverter.ToUInt32(defEntry[48..]));
         Assert.Equal(2u, BitConverter.ToUInt32(defEntry[52..]));
@@ -438,6 +496,20 @@ public class CardSlashTests
         Assert.Equal([new DamageReductionEffect(35)], RealEffects[10000]);                                        // Silver Robe
         Assert.Equal([new HasteEffect()], RealEffects[119]);
         Assert.Equal([new SlotReturnEffect()], RealEffects[41]);
+        // Revisão contra a card_info (texto das col. 4..10 e 25): os que faltavam e o Data Explosion (+100%, não +110%)
+        Assert.Equal([new TargetEvpLossEffect(2000)], RealEffects[35]);                                          // Chaotic Wave
+        Assert.Equal([new InstantKillEffect()], RealEffects[133]);                                               // Emotion Explosion
+        Assert.Equal([new GuaranteedHitEffect(), new DamageEffect(100)], RealEffects[722]);                      // Super Power Charger
+        Assert.All(Enumerable.Range(5000, 31), id => Assert.Equal([new DamageEffect(5)], RealEffects[(uint)id])); // selos
+        Assert.Equal([new SelfHpCostEffect(50), new DamageEffect(100)], RealEffects[136]);
+        Assert.Equal([new SelfHpCostEffect(50), new DamageEffect(110)], RealEffects[31]);
+
+        var ctx = new ActivatedCards();
+        ctx[0] = Activated(35, 1);
+        ctx[1] = Activated(133, 1);
+        var attack = CardEffectEvaluator.EvaluateAttack(ctx);
+        Assert.Equal(2000, attack.TargetEvpLoss);
+        Assert.True(attack.InstantKill);
     }
 
     [Theory]

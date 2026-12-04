@@ -33,6 +33,9 @@ public enum CursorKind
 
     /// <summary>✅ <c>0x00b4e550</c> + <c>0x00b3e3d0</c> case 10: hovering a portal cell (<c>1 &lt;= type &lt;= 8999</c>), <c>Interface\cursor_door.spr</c>.</summary>
     Portal = 10,
+
+    /// <summary>✅ <c>0x00b4e550</c> line 755 + <c>0x00b3e3d0</c> case 0xb: hovering an enemy in Capture mode, <c>Interface\cursor_capture.spr</c> (centered, additive).</summary>
+    Capture = 11,
 }
 
 /// <summary>
@@ -51,10 +54,14 @@ public sealed class CursorView(SpriteStore sprites)
     /// <summary>✅ <c>0x00b3e3d0</c> case 10: <c>cursor_door</c> advances every 8 frames at 30 FPS (~267 ms).</summary>
     private const ulong DoorFrameMs = 267;
 
+    /// <summary>✅ <c>0x00b3e3d0</c> case 0xb: <c>cursor_capture</c> advances every 4 frames at 30 FPS (~133 ms).</summary>
+    private const ulong CaptureFrameMs = 133;
+
     private readonly ITexture[] _normal = sprites.Load("interface\\cursor_normal.spr");
     private readonly ITexture _click = sprites.Load("interface\\cursor_click.spr")[0];
     private ITexture[]? _select;                                // loaded on first use: the launcher never shows it
     private ITexture[]? _door;                                  // loaded on first use: the launcher never shows it
+    private ITexture[]? _capture;                               // loaded on first use: battle capture mode only
     private int _x = -1, _y = -1;
     private bool _down;
 
@@ -81,7 +88,16 @@ public sealed class CursorView(SpriteStore sprites)
         if (_x < 0 || _y < 0 || _x >= presentation.AreaWidth || _y >= presentation.AreaHeight)
             return;
         ITexture texture;
-        if (kind == CursorKind.Portal && (_door ??= sprites.Load("interface\\cursor_door.spr")) is { Length: > 0 } door)
+        bool additive = false;
+        int drawX = _x, drawY = _y;
+        if (kind == CursorKind.Capture && (_capture ??= sprites.Load("interface\\cursor_capture.spr")) is { Length: > 0 } capture)
+        {
+            texture = capture[(int)(nowMs / CaptureFrameMs % (ulong)capture.Length)];
+            drawX = _x - texture.Width / 2;
+            drawY = _y - texture.Height / 2;
+            additive = true;
+        }
+        else if (kind == CursorKind.Portal && (_door ??= sprites.Load("interface\\cursor_door.spr")) is { Length: > 0 } door)
         {
             texture = door[(int)(nowMs / DoorFrameMs % (ulong)door.Length)];
         }
@@ -96,7 +112,10 @@ public sealed class CursorView(SpriteStore sprites)
             texture = _down ? _click : _normal[(int)(nowMs / NormalFrameMs % (ulong)_normal.Length)];
         }
         r.BeginNative();
-        r.Draw(texture, _x, _y);
+        if (additive)
+            r.DrawAdditive(texture, drawX, drawY);
+        else
+            r.Draw(texture, drawX, drawY);
         r.BeginUi();
     }
 }

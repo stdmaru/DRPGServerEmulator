@@ -1,3 +1,4 @@
+using DRPG.Shared.Packets.Map;
 using System.Buffers.Binary;
 using System.Collections.Frozen;
 using DRPG.Server.Configuration;
@@ -197,6 +198,9 @@ public class EquipmentTests
         Assert.Equal(442u, BinaryPrimitives.ReadUInt32LittleEndian(p02.AsSpan(0x12E4)));
         Assert.Equal(watch.Uid, BinaryPrimitives.ReadUInt32LittleEndian(p02.AsSpan(0x1CF0)));
         Assert.Equal(23552u, BinaryPrimitives.ReadUInt32LittleEndian(p02.AsSpan(0x1CF4)));
+        // ✅ 0x00afb2a0: the client reads the Card Slash count from the Digivice's first effect (+0x3740 = record +44)
+        Assert.Equal((ushort)ItemRecord.CardSlashCode, BinaryPrimitives.ReadUInt16LittleEndian(p02.AsSpan(0x12E0 + 40)));
+        Assert.Equal(23, BinaryPrimitives.ReadInt32LittleEndian(p02.AsSpan(0x12E0 + 44)));   // Rookie's D-ark: "Card Slash 23 times"
 
         // S2C 0xB1 (1252 B)
         var pb1 = new TamerExpPacket(player.Character).EncodePayload();
@@ -204,6 +208,18 @@ public class EquipmentTests
         Assert.Equal(c1.Uid, BinaryPrimitives.ReadUInt32LittleEndian(pb1.AsSpan(0x018)));
         Assert.Equal(e1.Uid, BinaryPrimitives.ReadUInt32LittleEndian(pb1.AsSpan(0x15C)));
         Assert.Equal(dark.Uid, BinaryPrimitives.ReadUInt32LittleEndian(pb1.AsSpan(0x2A0)));
+    }
+
+    [Fact]
+    public void Spirit_with_extra_card_slashes_writes_an_effect_of_code_0x31()
+    {
+        // Imperfect Spirit of Darkness (H): +6 Card Slashes (EquipmentEffects.xml)
+        var info = new ItemInfo(24507, "Imperfect Spirit of Darkness (H)")
+        {
+            Modifiers = StatModifiers.Of([new StatModifier(StatModifierKind.ExtraCardSlashes, 6)]),
+        };
+        var record = ItemRecord.Of(1, 24507, info, 1);
+        Assert.Contains(new ItemEffect(6, ItemRecord.CardSlashCode, 6), record.Effects);
     }
 
     [Fact]

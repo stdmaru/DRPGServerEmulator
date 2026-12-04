@@ -52,9 +52,19 @@ public static class ClientTables
             // ✅ a dex usa o mesmo id da espécie quase sempre; se o nome não bate, procura pelo nome
             var row = byId is not null && byId[1] == name ? byId : dexByName.GetValueOrDefault(name) ?? byId;
             species.TryAdd(id, new DigimonSpecies(id, name, Byte(f, 2), Byte(f, 3), row is null ? null : Growth(row),
-                UShort(f, 5), UShort(f, 9), Byte(f, 22)));
+                UShort(f, 5), UShort(f, 9), Byte(f, 22), Characteristics(f)));
         }
         return species.ToFrozenDictionary();
+    }
+
+    /// <summary>✅ Colunas 13..20 do <c>digimon_us</c>: até 8 Characteristics (0 = vazio).</summary>
+    private static ushort[] Characteristics(string[] f)
+    {
+        var list = new List<ushort>(8);
+        for (int i = 13; i <= 20 && i < f.Length; i++)
+            if (ushort.TryParse(f[i], CultureInfo.InvariantCulture, out var id) && id != 0)
+                list.Add(id);
+        return list.ToArray();
     }
 
     /// <summary>
@@ -77,6 +87,7 @@ public static class ClientTables
                     MaxStack = col26 is >= 1 and <= 999 ? col26 : 1u,
                     DurationSeconds = col26 > 999 ? col26 : 0u,
                     UnknownCol32 = Byte(f, 32),
+                    FontColumn = Byte(f, 14),
                 });
             }
         return items.ToFrozenDictionary();

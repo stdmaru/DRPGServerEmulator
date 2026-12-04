@@ -127,6 +127,11 @@ public sealed class GameOptionsValidator : IValidateOptions<GameOptions>
         e.Range(o.ExpRate, 0, 1000, $"{s}:ExpRate");
         e.Range(o.BitRate, 0, 1000, $"{s}:BitRate");
         e.Range(o.CaptureChance, 0, 1, $"{s}:CaptureChance");
+        e.Range(o.CharacteristicChance, 0, 1, $"{s}:CharacteristicChance");
+        e.Range(o.CriticalMultiplier, 1, 10, $"{s}:CriticalMultiplier");
+        e.Range(o.ComboMultiplier, 1, 10, $"{s}:ComboMultiplier");
+        e.Range(o.AmplificationBonus, 0, 1, $"{s}:AmplificationBonus");
+        e.Range(o.TendernessReduction, 0, 1, $"{s}:TendernessReduction");
         e.Check(Enum.IsDefined(o.SecondaryPasswordMode), $"{s}:SecondaryPasswordMode inválido");
         e.Range(o.FourthStarterDigimon, 0, 3, $"{s}:FourthStarterDigimon");
         e.Range(o.StartPosX, 0, short.MaxValue, $"{s}:StartPosX");

@@ -12,8 +12,14 @@ namespace DRPG.Server.Data.GameData;
 /// Espécie de digimon, lida das tabelas do cliente (<c>digimon_us</c> e <c>dex_us</c>, ver docs/cliente/arquivos-de-dados.md).
 /// <paramref name="Growth"/>: atributos ganhos por nível (✅ in-training e rookie nas capturas); null se a dex não tem a espécie.
 /// </summary>
+/// <param name="Characteristics">✅ Characteristics da espécie (<c>digimon_us</c> colunas 13..20, ids de <c>attribute_us</c>;
+/// o Huanglongmon tem 30 "Recovery", como diz a <c>resonance_us</c>).</param>
 public sealed record DigimonSpecies(
-    ushort Id, string Name, byte Stage, byte Attribute, Game.Stats.Attributes? Growth, ushort Skill1, ushort Skill2, byte Element = 0);
+    ushort Id, string Name, byte Stage, byte Attribute, Game.Stats.Attributes? Growth, ushort Skill1, ushort Skill2, byte Element = 0,
+    IReadOnlyList<ushort>? Characteristics = null)
+{
+    public IReadOnlyList<ushort> CharacteristicIds => Characteristics ?? [];
+}
 
 /// <summary>Item de <c>item_info_us</c> com as colunas que o registro de 108 bytes repete (ver <see cref="ClientTables.Items"/>).</summary>
 public sealed record ItemInfo(uint Id, string Name)
@@ -40,6 +46,11 @@ public sealed record ItemInfo(uint Id, string Name)
     public bool IsTimed => DurationSeconds > 0;
     /// <summary>❓ Coluna 32 (0 ou 1), repetida em <c>ItemRecord +99</c>.</summary>
     public byte UnknownCol32 { get; init; }
+    /// <summary>
+    /// ✅ Coluna 14 dos itens <c>[FONT]</c> (tipo 43): o conjunto de fonte de dano menos 1 (Sweet Candy 0 → <c>df_candy</c> 1, Old DR 1 →
+    /// <c>df_old</c> 2, Halloween 6 → <c>df_2020Halloween</c> 7; tabela de <c>0x00a151b0</c>).
+    /// </summary>
+    public byte FontColumn { get; init; }
     public string Description { get; init; } = "";
     /// <summary>Bônus do item equipado (<c>Resources/Item/EquipmentEffects.xml</c>).</summary>
     public StatModifiers Modifiers { get; init; } = StatModifiers.None;

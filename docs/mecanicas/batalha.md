@@ -11,7 +11,7 @@ Dados: 67 batalhas v322 em `captures.db` (sessões 53, 54, 56 e 58; 362 golpes, 
    - C2S `0x69` (serial da batalha);
    - S2C `0x10` do tamer com estado 11;
    - S2C `0x69` vazio.
-2. **Barras:** a cada **200 ms** o servidor manda um `0x6B` (serial, i32 barra, i32 0) para cada combatente vivo com barra `< 500` (após ~540 ms na abertura e ~200 ms pós-animação). A barra cheia vale **500** (`0x6B` 500 enviado uma única vez).
+2. **Barras:** a cada **200 ms** o servidor manda um `0x6B` (serial, i32 barra, i32 0) para cada combatente vivo com barra `< 500`. A barra cheia vale **500** (`0x6B` 500 enviado uma única vez). Tempos em [barra de ação](#barra-de-ação-por-passo-de-200-ms).
 3. **Escolha (jogador):**
    - O cliente manda C2S `0x35` (50 B): u8 2, u16 ícone (`0x0A` ataque, `0x04` fuga), u8 0, quem age, alvo.
    - O servidor responde com S2C `0x35` (36 B), com o mesmo ícone e o mesmo alvo:
@@ -43,7 +43,7 @@ Dados: 67 batalhas v322 em `captures.db` (sessões 53, 54, 56 e 58; 362 golpes, 
 
 ## ✅ `0x67` (1372 bytes)
 - Posições 0..4 são o time de quem age e 5..9 o outro time, com 136 bytes por posição.
-- O fim do pacote tem três u32: lado (1 inimigo, 2 jogador), id da skill (0 = ataque básico) e 0.
+- O fim do pacote: u32 lado (1 inimigo, 2 jogador), u32 id da skill (0 = ataque básico), 3 bytes de Card Slash por slot (1 = ativou) e 1 byte da fonte de dano. Layout completo do lado do cliente em [cliente](../cliente/batalha.md#-layout-do-0x67).
 
 | Off | Tipo | Campo |
 |---|---|---|
@@ -51,8 +51,11 @@ Dados: 67 batalhas v322 em `captures.db` (sessões 53, 54, 56 e 58; 362 golpes, 
 | 16 | i32 ×3 | HP, VP, EVP depois do golpe |
 | 28 | i32 | barra de ação |
 | 36 | u8 | quem age: **1** ataque básico/skill corpo-a-corpo (`Type = 1`), **2** skill à distância (`Type = 2`, `DigimonRPG.bin @ 0x00AF552B`) |
-| 37 | u8 | alvo: **1 acertou, 3 errou** (dano 0); em skills multi-alvo, preenchido independentemente para cada alvo vivo atingido |
-| 64, 68, 80 | i32 | triggers de efeitos/passivas (`DigimonRPG.bin @ 0x00AF6350`) |
+| 37 | u8 | alvo: **1 acertou, 3 errou** (dano 0), 4 crítico, 5 combo; em skills multi-alvo, preenchido independentemente para cada alvo vivo atingido |
+| 64, 68 | u32 | Characteristics de ataque que ativaram (ator; `attribute_us`) |
+| 72, 76 | u32 | Characteristics de defesa que ativaram (alvo) |
+| 80..95 | u32 ×4 | Characteristics exclusivas (EC) que ativaram (✅ capturas: EC 300 em 12 de 12 usos da skill 1078) |
+| 96 | u32 | Characteristic adicionada (`add_attribute_us`, ids ×10 000) |
 | 134 | u16 | ações feitas na batalha |
 
 ## ✅ Dano do ataque básico
@@ -77,9 +80,11 @@ Dados: 67 batalhas v322 em `captures.db` (sessões 53, 54, 56 e 58; 362 golpes, 
 
 ## Barra de ação (por passo de 200 ms)
 - ✅ **Jogador (fórmula exata do cliente, `DigimonRPG.bin @ 0x0085E0B8`):**
-  - O cliente só começa a encher a barra após a animação de entrada/retorno (`[digimon + 0x149]` sair dos estados `2..16`): **~540 ms** na abertura da batalha (mediana de 536 ms em 76 batalhas) e **~200 ms** na retomada pós-animação (mediana de 196 ms em 272 turnos).
+  - Início da barra no oficial, extrapolado do 1º `0x6B` (`tools/proxy/captures.db`, 199 batalhas): na abertura o `S2C 0x69` sai **~330 ms** depois do `C2S 0x69` (mediana 327 ms) e a barra do jogador começa **~520 ms** depois dele (mediana 522 ms); a dos selvagens ~80 ms depois. Na retomada, todas voltam **~190 ms** depois do `S2C 0x69` (mediana 190 ms em 1160 amostras).
+  - O oficial enche em contínuo e amostra a cada 200 ms: o 1º `0x6B` tem valor parcial (ex.: 103 com step 19, 1 logo depois da retomada) e os seguintes somam `6·step`.
   - Depois disso, anima localmente a cada `30 ms` somando o inteiro `step = ⌊min(50, (4 − 2,5/L)·4 + AGI/25)⌋`. Como descarta o resto de `timeGetTime()`, a 60 FPS cada passo leva **~33,3 ms** (`6` passos a cada `200 ms`).
-  - No emulador, cada passo de `200 ms` soma `6 × step` (após `OpeningDelay = 540 ms` / `ResumeDelay = 200 ms`), mantendo L1 a L160 dentro de `0..+100 ms` da barra visual do cliente.
+  - No emulador, a barra enche em contínuo (`6 × step` por 200 ms) a partir de `OpeningDelay = 850 ms` (jogador) / `WildOpeningDelay = 410 ms` (selvagens), contados do `C2S 0x69`, ou de `ResumeDelay = 190 ms`, e é amostrada a cada 200 ms. O cliente só conta depois da corrida de entrada (~600 ms), então o servidor nunca enche antes da barra visual. O `S2C 0x69` da abertura sai `OpeningReply = 330 ms` depois do `C2S 0x69`, como o oficial (o cliente só destrava as barras ao recebê-lo).
+  - Haste: a barra do ator zera e as barras do jogador seguem enchendo durante a animação até a próxima ação (o cliente faz o mesmo com `+0xd24`, ver [cliente](../cliente/batalha.md#-sincronia-das-barras-cliente--servidor)).
   - O campo `off296` do bloco de status usa a versão contínua `⌊min(50, (4 − 2,5/L)·4 + AGI/25) · (200/30)⌋` (**26/26 amostras de L1 a L160 com 0 erros**): L1 (AGI 10) → 42, L2 (AGI 12) → 76, L3 (AGI 14) → 88, L10 (AGI 32) → 108, L11 (AGI 60) → 116, L20 (AGI 76) → 123, L160 (AGI 95) → 131.
   - Ao atingir `500`, o servidor envia `0x6B(..., 500)` **uma única vez** e para de enviar para aquele combatente até a ação ocorrer.
 - ✅ **Selvagem:**
@@ -103,9 +108,10 @@ Dados: 67 batalhas v322 em `captures.db` (sessões 53, 54, 56 e 58; 362 golpes, 
 - Skill (`digimon_skill_us.dat`): ícones `0x0B`/`0x0C` no `0x35`, só aprendida e com VP para o custo (`20 + nível exigido`); o id vai no fim do `0x67`.
   - **Coluna 4 (`Type`):** `1` corpo-a-corpo (offset 36 = `1`), `2` à distância (offset 36 = `2`, ex.: `701` *Lullaby Bubble*, `1078` *Sun of Sorrows*).
   - **Coluna 5 (`TargetCount`):** `1` alvo único (695 skills), `2` dois alvos (13 skills, ex.: `9` *Double Fire*), `5` área / todos os inimigos vivos (353 skills, ex.: `1078` *Sun of Sorrows*). Em skills multi-alvo, cada alvo vivo rola acerto/dano independentemente e cada inimigo derrubado gera seu próprio `0x6E` antes do `0x67`; inimigos já nocauteados ficam com `offset 37 = 0`.
-  - **Selvagens:** usam skills aprendidas em ~31 % dos turnos (22 de 70 ações capturadas, ex.: Otamamon com `701`/`702`) quando têm VP.
+  - **Selvagens:** ✅ o grau do grupo decide (153 ações capturadas). Sempre o ataque básico sem skill aprendida (nível 0 no bloco do `0x63`, ex.: espécie 54 só com `90` nível 0); Veteran com skill aprendida e VP usa skill em toda ação (79 de 79: Dracumon `631`/`632`, espécie 641 `701`/`702`); Beginner quase nunca (2 de 26, ❓ `WildBeginnerSkillChance` 8 %). Com as duas, a 1ª saiu em 50 de 78 (❓ `WildFirstSkillShare` 2/3). O alvo segue sorteado (só 3 amostras com mais de um candidato).
   - ❓ Multiplicador ajustado `1 + 0,0075·(nível exigido + 4) + 0,01·(nível − 1)` em 4 medidas.
 - Captura comum: `0x35` ícone 1 (alvo = selvagem) → `0x68` → `0xB3` → `0x35` 3, até 3 por batalha. Ver [captura](captura.md).
+- ✅ Itens: o v322 não usa item em batalha. O inventário recusa com o texto `0xabd`, o `0x35` não tem ícone de item e nenhum `0x41` aparece nas 167 batalhas capturadas. O servidor responde `0xC3` a um `0x41` em batalha. Ver [cliente](../cliente/batalha.md#-itens-em-batalha-não-existem-no-v322).
 - Invocação: `0x35` ícone 2 (alvo = serial do digimon do time) → `0x35` 1; com a barra cheia `0x68` → `0x64` (720: `u8 2`, `u8 posição`, `u16 0`, `u32 0`, bloco, 16 zeros) → `0x35` 3. Entra com a barra zerada.
 - Inimigo derrubado: cada digimon do jogador que está de pé ganha a **EXP inteira** (um `0x6E` por digimon, quem derrubou primeiro); os **bits vêm uma vez**, no `0x6E` de quem derrubou.
 - Fim com vários: `0xB1`, `0x84` e `0x6D` um por digimon; o `0xB4` de cada um na saída do resultado.
@@ -113,18 +119,47 @@ Dados: 67 batalhas v322 em `captures.db` (sessões 53, 54, 56 e 58; 362 golpes, 
 ## ✅ Card Slash (`0xA0` / `0xA1` / `0x67`, sessões 64+)
 - Os cards precisam estar equipados em um dos **6 Card Slots** do inventário (`0x02` offsets `784..1239`, movidos via `0x90`).
 - Em batalha, o jogador equipa até **3 cards** (`slot = 0, 1, 2`) via **`C2S 0xA0`** (98 B: `u32 slot` + `76 B CardRecord` + `18 zeros`) e desequipa via **`C2S 0xA1`** (98 B), ambos sem resposta S2C.
-- **Limite de 20 Card Slash por batalha:** cada turno com ao menos 1 card ativado decrementa o contador (`20 → 0`).
+- **Limite de 20 Card Slash por batalha:** ✅ cada card ativado gasta 1 (o cliente desconta por card, `0x00af4f60` linhas 1095-1164; ao chegar a 0 desequipa os 3 slots). Greed (EC `0x34`/`0x3b`/`0x70`) devolve os da ação.
 - **Momento de ativação (`card_info_us.dat` col. 23):**
   - `1` (**Ataque**): ativa no turno de ataque do jogador (`side = 2`), gravando `+40/+44/+48` (`CardId` dos slots `0..2`) e `+52/+56/+60` (quantidade restante após consumir 1) na entrada do **atacante** (`0x67`, `s0..s4`).
   - `2` (**Defesa**, `conn=446`): ativa quando o inimigo ataca (`side = 1`), gravando nos mesmos offsets `+40..63` na entrada do **defensor** (`0x67`, `s5..s9`), mesmo se o golpe inimigo errar.
 - **Sincronização:** o cliente toca a animação do Card Slash (+0,5–1,0 s) antes de enviar `C2S 0x69`, logo o servidor não precisa de delay artificial extra.
 - **Efeitos (`Resources/Card/CardEffects.xml`, tipos em `Game/Battle/Cards/CardEffectTypes.cs`, ver [dados](../emulador/dados.md#efeitos-pr-41-e3-e4)):** cobre os cards padrão de PvE/loja (`+X%` dano, recuperação de HP/VP/EVP individual e em grupo, AoE 100%, mudança de atributo, sacrifício, roubo de vida, `Slot Return`, `Haste`, `+X%` DEF, `−X%` dano recebido e reflexão `Reverse Sevens`).
+- **Revisão do `CardEffects.xml` (2026-12-03):**
+  - **Fonte:** o binário não tem valor de efeito de card. A `card_info` só traz o texto (colunas 4..10 e 25), o gatilho (coluna 23) e a coluna 29 (0 = card de monstro). Então a revisão foi contra o texto e as capturas.
+  - **Capturas:** só 3 cards aparecem nelas, e as amostras batem com o XML:
+    - Golden Drill X (74): 29 usos, acertou todos os alvos vivos, nenhum MISS;
+    - Recovery Floppy L (19): +50 HP nas 2 amostras;
+    - Defense Plug-In C (5): a única amostra é MISS, então não mede nada.
+  - **Corrigido:** Data Explosion (136) passa de +110 % para +100 %, que é o da descrição. A coluna 25 dele repete a do Data Explosion_V2 (31, +110 %).
+  - **Adicionados, todos de ataque:**
+    - Chaotic Wave (35): o alvo perde 2000 de EVP ao ser atingido (`TargetEvpLoss`);
+    - Emotion Explosion (133, card de GM): derruba o alvo (`InstantKill`);
+    - Super Power Charger (722): acerto garantido e +100 %;
+    - os 31 selos (5000..5030): +5 %.
+  - ❓ **Sem efeito por falta de regra ou de sistema:**
+    - Data Copy (14): atacar com o ATK do oponente; só Battle Zone;
+    - Evolution Cancel (32): desevoluir o alvo; falta saber o pacote que avisa o cliente;
+    - Bandaid of Love (36) e No Items Allowed (40): não há sistema de bloqueio de cards;
+    - Royal Knights Force (75/76/130), Avalon's Gate (85/131), Emperor's Fang (86/132), Magnum Kick (123), Urgent Fear (127): golpe de outra espécie, com dano desconhecido;
+    - Red/Green Energy (300/301): evento do Xuanwumon;
+    - Haste (for Ladder) (10001): marcado como indisponível.
+  - **Outras divergências:**
+    - Death-X Evolution (114) é card de monstro e diz 80 % na descrição e 60 % na coluna 25 (o XML usa 60);
+    - CSAT Mirror (80) diz "Defense-only" mas tem gatilho 1 (ataque); o XML segue o gatilho.
+
+## Characteristics (`Game/Battle/Characteristics.cs`)
+- ✅ Cada espécie tem até 8 Characteristics nas colunas 13..20 do `digimon_us` (ids de `attribute_us`; o Huanglongmon tem 30 *Recovery*, como diz a `resonance_us`).
+- ✅ `attribute_us`: coluna 2 tipo (1 ataque, 2 defesa), 3 alcance (1 corpo a corpo, 2 distância, 0 todos), 4 alvos (1 único, 5 vários, 0 todos); o texto dá o efeito: dano +10/15/20/25 %, defesa +10/15/20 %, crítico, esquiva 100 %, combo (Double Attack), Recovery (15 % HP/VP), Aiming/Detailed (anulam as de defesa), Amplification (crítico/combo mais forte), Tenderness (crítico/combo recebido mais fraco).
+- No emulador, as de ataque sorteiam por ação e as de defesa por alvo, quando o golpe combina (alcance pela skill, vários alvos pela lista); no máximo 2 por lado vão no `0x67`.
+- ❓ A chance de ativação ("com certa probabilidade") e os multiplicadores de crítico/combo não estão nos dados: `GameOptions.CharacteristicChance` (10 %), `CriticalMultiplier` (1,5), `ComboMultiplier` (2), `AmplificationBonus` e `TendernessReduction` (25 %). As capturas têm 12 ativações de um único digimon (Madness 5×, Amplification 2×), sem CRIT.
+- ❓ Characteristics adicionadas a um digimon (NPC da Time Village, ressonância, itens, D-ark "+5 % de chance") e os EC não têm fonte de dados: o emulador não sorteia EC nem add_attribute.
 
 ## Golpe no emulador (`Game/Battle/Battle.cs`)
 `Battle.Attack` roda as etapas nesta ordem (a ordem dos sorteios no `Random` faz parte do comportamento):
 1. `ChooseSkill`: skill do slot se aprendida e o VP paga; senão ataque básico.
 2. `ResolveModifiers` → `AttackPlan`: cards de ataque e os efeitos que valem antes do golpe (custo de HP, cura, evolução), alvos (AoE pelo card ou pela skill), cards de defesa e bônus de dano do equipamento.
-3. `Strike` por alvo: fórmula, `CardBonusDamage` (dano por HP atual, Digimon Graveyard com `HalveEnemyHpProbability` ❓ 20 %), reflexão, `LeaveOneHp`, dano e `AfterHit` (roubo de vida, cura por acerto do equipamento).
+3. `Strike` por alvo: Characteristics (`ApplyCharacteristics`: as de defesa do alvo, esquiva, dano/defesa a mais, crítico/combo), fórmula, `CardBonusDamage` (dano por HP atual, Digimon Graveyard com `HalveEnemyHpProbability` ❓ 20 %), reflexão, `LeaveOneHp`, dano e `AfterHit` (roubo de vida, cura por acerto do equipamento).
 4. `GaugeAfterAttack`, `GrantKnockoutRewards` (`0x6E` antes do `0x67`) e o `0x67`; depois vitória, derrota ou animação.
 
 ## ❓ Em aberto

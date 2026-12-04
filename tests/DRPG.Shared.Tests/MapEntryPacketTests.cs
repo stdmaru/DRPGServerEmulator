@@ -81,6 +81,15 @@ public sealed class MapEntryPacketTests
         Assert.Equal(character.TailEquipment[1].Uid, read.TailEquipment[1].Uid);
         Assert.Equal(CharacterDataPacket.TailOffsets.Length, read.TailEquipment.Length);
 
+        // ✅ captures.db 0x02 (session 56): buff entry 24 = fa 15 0000 60f5026b at tail 1860 + 24·8
+        var buffed = character with { Buffs = [.. new TamerBuff[24], new TamerBuff(0xfa, 0x15, 0x6b02f560)] };
+        var bytes = Payload(buffed);
+        Assert.Equal(Convert.FromHexString("fa15000060f5026b"), bytes.AsSpan(4724 + 1860 + 24 * 8, 8).ToArray());
+        var buffs = RoundTrip(buffed).Buffs;
+        Assert.Equal(CharacterDataPacket.BuffCount, buffs.Length);
+        Assert.Equal(new TamerBuff(0xfa, 0x15, 0x6b02f560), buffs[24]);
+        Assert.Equal(default, buffs[0]);
+
         var bags = RoundTrip(new InventoryDataPacket(Bags())).Bags;
         Assert.Equal(Card(1), bags.Cards[0]);
         Assert.True(bags.Cards[1].IsEmpty);

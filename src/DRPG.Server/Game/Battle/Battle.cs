@@ -26,7 +26,18 @@ public sealed class Combatant(Digimon digimon, BattleSide side, Player? owner, W
     public Player? Owner { get; } = owner;
     public WildMember? Wild { get; } = wild;
     public bool IsWild => Owner is null;
-    public int Gauge { get; set; }
+    /// <summary>Barra de ação inteira (o que vai no <c>0x6B</c>/<c>0x67</c>); por dentro enche em contínuo (<see cref="Fill"/>).</summary>
+    public int Gauge
+    {
+        get => (int)Math.Min(BattleFormulas.MaxGauge, Fill);
+        set => Fill = value;
+    }
+    /// <summary>✅ O oficial enche a barra em função do tempo e amostra a cada 200 ms (o 1º <c>0x6B</c> vem com valor parcial).</summary>
+    internal double Fill { get; set; }
+    /// <summary>Instante (relógio da batalha) a partir do qual a barra volta a encher.</summary>
+    internal TimeSpan FillFrom { get; set; } = TimeSpan.MaxValue;
+    /// <summary>Último valor mandado no <c>0x6B</c> (o 500 vai uma vez só).</summary>
+    internal int LastSentGauge { get; set; } = -1;
     /// <summary>✅ Ações feitas na batalha (u16 no offset 134 da entrada do 0x67).</summary>
     public int Actions { get; set; }
     /// <summary>Ação marcada pelo jogador (0x35); acontece quando a barra enche.</summary>
@@ -57,14 +68,27 @@ public sealed class Combatant(Digimon digimon, BattleSide side, Player? owner, W
 /// </summary>
 public sealed class Battle
 {
-    /// <summary>✅ Passo das barras: 200 ms (6 passos visuais de ~33,3 ms do cliente a 60 FPS).</summary>
+    /// <summary>✅ Amostragem das barras: um <c>0x6B</c> a cada 200 ms (6 passos de ~33,3 ms do cliente).</summary>
     public static readonly TimeSpan TickInterval = TimeSpan.FromMilliseconds(200);
-    /// <summary>✅ Atraso após S2C 0x69 na abertura da batalha enquanto a animação de entrada bloqueia a barra no cliente (mediana 536 ms em 76 batalhas).</summary>
-    public static readonly TimeSpan OpeningDelay = TimeSpan.FromMilliseconds(540);
-    /// <summary>✅ Atraso após S2C 0x69 na retomada pós-animação antes da barra voltar a subir (mediana 196 ms em 272 turnos).</summary>
-    public static readonly TimeSpan ResumeDelay = TimeSpan.FromMilliseconds(200);
-    /// <summary>✅ Selvagens usam skills em ~31 % dos turnos nas capturas v322 (22 de 70 ações) quando têm VP.</summary>
-    public const double WildSkillChance = 0.30;
+    /// <summary>
+    /// ✅ Abertura, contada do <c>C2S 0x69</c>: o oficial responde o <c>0x69</c> em ~330 ms (mediana 327 ms, 167 batalhas) e a
+    /// barra do jogador começa ~520 ms depois disso (mediana 522 ms, 146 amostras extrapoladas do 1º <c>0x6B</c>). O cliente
+    /// só conta depois da caminhada de entrada (~16 passos de 33 ms + 1 de relógio), então fica sempre à frente do servidor.
+    /// </summary>
+    public static readonly TimeSpan OpeningDelay = TimeSpan.FromMilliseconds(850);
+    /// <summary>✅ O oficial responde o <c>C2S 0x69</c> da abertura com o <c>S2C 0x69</c> ~330 ms depois (mediana 327 ms, 167 batalhas).</summary>
+    public static readonly TimeSpan OpeningReply = TimeSpan.FromMilliseconds(330);
+    /// <summary>✅ Abertura dos selvagens: ~80 ms depois do <c>S2C 0x69</c> oficial (mediana 80 ms, 331 amostras) = 410 ms do <c>C2S 0x69</c>.</summary>
+    public static readonly TimeSpan WildOpeningDelay = TimeSpan.FromMilliseconds(410);
+    /// <summary>✅ Retomada pós-animação: as barras voltam ~190 ms depois do <c>S2C 0x69</c> (mediana 190 ms, 1160 amostras).</summary>
+    public static readonly TimeSpan ResumeDelay = TimeSpan.FromMilliseconds(190);
+    /// <summary>
+    /// ✅ Capturas v322 (153 ações de selvagens): o grau do grupo decide. Veteran com skill aprendida (nível ≥ 1 no <c>0x63</c>)
+    /// usou skill em 79 de 79 ações; Beginner em 2 de 26 (❓ ~8 %, amostra pequena). Sem skill aprendida, sempre o básico.
+    /// </summary>
+    public const double WildBeginnerSkillChance = 0.08;
+    /// <summary>❓ Com as duas skills disponíveis, a 1ª saiu em 50 de 78 (~64 %); valor de projeto 2/3.</summary>
+    public const double WildFirstSkillShare = 2.0 / 3;
     public const int MaxPerSide = 5;
     /// <summary>❓ Chance do Digimon Graveyard levar o HP do alvo à metade (sem amostra; valor de projeto).</summary>
     public const double HalveEnemyHpProbability = 0.20;
@@ -78,7 +102,14 @@ public sealed class Battle
     private readonly Dictionary<Player, int> _captureAttempts = [];
     private readonly Dictionary<Player, CardBattleState> _cardStates = [];
     private Phase _phase = Phase.Opening;
+    /// <summary>Relógio da batalha (só anda enquanto alguma barra pode encher).</summary>
+    private TimeSpan _now;
+    /// <summary>Tempo desde a última amostra de 200 ms.</summary>
     private TimeSpan _timer;
+    /// <summary>✅ <c>+0xd24</c> do cliente (Haste): as barras do jogador não param até a próxima ação.</summary>
+    private bool _barsRunThrough;
+    /// <summary>Quem espera o <c>S2C 0x69</c> da abertura, e quando ele sai (<see cref="OpeningReply"/>).</summary>
+    private readonly List<(Player Player, TimeSpan At)> _pendingBegin = [];
 
     internal Battle(BattleSystem system, Player player, WildDigimon wild, Func<WildMember, Digimon> enemyOf, Random random)
     {
@@ -139,51 +170,100 @@ public sealed class Battle
     /// <summary>0x69: o cliente terminou de carregar (abertura) ou de animar (depois de cada ação).</summary>
     public void ClientReady(Player player)
     {
-        TimeSpan delay;
         switch (_phase)
         {
             case Phase.Opening:
                 player.Zone?.Broadcast(new RefreshCharacterInfoPacket(player.Character, TamerState.InBattle));
-                delay = OpeningDelay;
-                break;
+                foreach (var c in All)
+                    c.FillFrom = _now + (c.IsWild ? WildOpeningDelay : OpeningDelay);
+                _pendingBegin.Add((player, _now + OpeningReply));
+                _phase = Phase.Running;
+                _timer = TimeSpan.Zero;
+                return;
             case Phase.Animating:
                 ClearDeadChoices();
-                delay = ResumeDelay;
+                foreach (var c in All)
+                    if (!RunsThrough(c))
+                        c.FillFrom = _now + ResumeDelay;
                 break;
             default:
                 return;
         }
         player.Send(new BattleBeginPacket());
         _phase = Phase.Running;
-        _timer = -delay;
+        _timer = TimeSpan.Zero;
     }
 
+    private void SendPendingBegin()
+    {
+        for (int i = _pendingBegin.Count - 1; i >= 0; i--)
+        {
+            if (_pendingBegin[i].At > _now) continue;
+            _pendingBegin[i].Player.Send(new BattleBeginPacket());
+            _pendingBegin.RemoveAt(i);
+        }
+    }
+
+    /// <summary>Com Haste, as barras do jogador seguem durante a animação (o cliente ignora o <c>0x68</c>).</summary>
+    private bool RunsThrough(Combatant c) => _barsRunThrough && !c.IsWild;
+
+    /// <summary>
+    /// ✅ As barras enchem em contínuo (<see cref="BattleFormulas.GaugeGain"/> por 200 ms) a partir de <see cref="Combatant.FillFrom"/>
+    /// e são amostradas a cada <see cref="TickInterval"/>: <c>0x6B</c> de quem mudou e, com a barra cheia, a ação.
+    /// </summary>
     internal void Update(TimeSpan dt)
     {
-        if (_phase != Phase.Running) return;
-        _timer += dt;
-        if (_timer < TickInterval) return;
-        _timer -= TickInterval;
-        Step();
+        while (dt > TimeSpan.Zero && (_phase == Phase.Running || (_phase == Phase.Animating && _barsRunThrough)))
+        {
+            var chunk = TickInterval - _timer;
+            if (chunk > dt) chunk = dt;
+            foreach (var (_, at) in _pendingBegin)
+                if (at > _now && at - _now < chunk) chunk = at - _now;
+            FillGauges(chunk);
+            dt -= chunk;
+            _timer += chunk;
+            SendPendingBegin();
+            if (_timer < TickInterval) continue;
+            _timer = TimeSpan.Zero;
+            Sample();
+        }
     }
 
-    private void Step()
+    private void FillGauges(TimeSpan dt)
+    {
+        var from = _now;
+        _now += dt;
+        foreach (var c in All)
+        {
+            if (c.Digimon.IsKnockedOut || c.GaugeFull) continue;
+            if (_phase != Phase.Running && !RunsThrough(c)) continue;
+            var start = c.FillFrom > from ? c.FillFrom : from;
+            if (start >= _now) continue;
+            double perMs = BattleFormulas.GaugeGain(c.Digimon, c.IsWild) / TickInterval.TotalMilliseconds;
+            c.Fill = Math.Min(BattleFormulas.MaxGauge, c.Fill + perMs * (_now - start).TotalMilliseconds);
+        }
+    }
+
+    private void Sample()
     {
         var alive = All.Where(c => !c.Digimon.IsKnockedOut).ToList();
         foreach (var c in alive)
         {
-            if (c.GaugeFull) continue;
-            c.Gauge = Math.Min(BattleFormulas.MaxGauge, c.Gauge + BattleFormulas.GaugeGain(c.Digimon, c.IsWild));
+            if (c.FillFrom >= _now || c.Gauge == c.LastSentGauge) continue;
+            if (_phase != Phase.Running && !RunsThrough(c)) continue;
+            c.LastSentGauge = c.Gauge;
             Broadcast(new ActionCooldownPacket(c.Digimon.Serial, c.Gauge));
         }
 
         // ✅ quem tem a barra cheia e uma ação age; o selvagem age sozinho, o jogador espera a escolha
-        if (alive.FirstOrDefault(c => c.GaugeFull && (c.IsWild || c.Choice != BattleIcon.None)) is { } actor)
+        if (_phase == Phase.Running
+            && alive.FirstOrDefault(c => c.GaugeFull && (c.IsWild || c.Choice != BattleIcon.None)) is { } actor)
             Act(actor);
     }
 
     private void Act(Combatant actor)
     {
+        _barsRunThrough = false;                // ✅ todo 0x67 começa limpando o +0xd24 do cliente
         if (actor.IsWild)
         {
             var targets = _teamA.Where(c => !c.Digimon.IsKnockedOut).ToList();
@@ -249,7 +329,11 @@ public sealed class Battle
         double DamageMultiplier,
         double DefenseMultiplier,
         double AttackerBrMultiplier,
-        double TargetBrMultiplier);
+        double TargetBrMultiplier,
+        List<Characteristic> AttackCharacteristics);
+
+    /// <summary>✅ Resultado de um alvo no <c>0x67</c> (offset 37): 1 acertou, 3 errou, 4 crítico, 5 combo.</summary>
+    public const byte HitLanded = 1, HitMissed = 3, HitCritical = 4, HitCombo = 5;
 
     /// <summary>
     /// Golpe: resolve skill e modificadores, aplica em cada alvo, ajusta a barra, dá recompensas de nocaute e avisa
@@ -259,25 +343,62 @@ public sealed class Battle
     private void Attack(Combatant actor, Combatant target, int? skillSlot)
     {
         Broadcast(new LockActionBarPacket());
-        var (acting, other) = actor.Side == BattleSide.A ? (_teamA, _teamB) : (_teamB, _teamA);
         var (skill, skillLevel) = ChooseSkill(actor.Digimon, skillSlot);
-        var plan = ResolveModifiers(actor, target, skill, skillLevel, acting, other);
+        bool alphaInForce = RollAlphaInForce(actor, skill);
+        if (HitOnce(actor, target, skill, skillLevel, cards: true, alphaInForce ? [AlphaInForceSecondHit] : null)) return;
+        // ✅ o cliente guarda este 0x67 e o toca no passo 9 do Alphamon, sem voltar ao slot (0x007f4080)
+        if (alphaInForce && !target.Digimon.IsKnockedOut && HitOnce(actor, target, skill, skillLevel, cards: false, null)) return;
+        _phase = Phase.Animating;
+    }
 
-        var hits = new Dictionary<Combatant, bool>(plan.Targets.Count);
+    /// <summary>
+    /// ✅ EC 100 no <c>0x67</c>: o cliente mostra "Alpha inForce" (0x14) e guarda o <c>0x67</c> seguinte (<c>+0x33b8</c>), que o
+    /// Alphamon Ouryuken (0xe2, 0x3f3) toca no fim do golpe.
+    /// </summary>
+    public const uint AlphaInForceSecondHit = 100;
+
+    /// <summary>
+    /// Alpha inForce (EC 20: "15 % de chance de atacar de novo o mesmo alvo com a mesma skill", 30 % em skill). ❓ O EC por
+    /// digimon não está nos dados: aqui é do Alphamon Ouryuken, que o cliente sabe repetir.
+    /// </summary>
+    private bool RollAlphaInForce(Combatant actor, Data.GameData.SkillInfo? skill) =>
+        actor.Digimon.Species.Id is 0xe2 or 0x3f3 && _system.Random.NextDouble() < (skill is null ? 0.15 : 0.30);
+
+    /// <summary>Um golpe com o seu <c>0x67</c>. True se a batalha acabou.</summary>
+    private bool HitOnce(Combatant actor, Combatant target, Data.GameData.SkillInfo? skill, int skillLevel, bool cards,
+        IReadOnlyList<uint>? exclusive)
+    {
+        var (acting, other) = actor.Side == BattleSide.A ? (_teamA, _teamB) : (_teamB, _teamA);
+        var plan = ResolveModifiers(actor, target, skill, skillLevel, acting, other, cards);
+
+        var hits = new Dictionary<Combatant, byte>(plan.Targets.Count);
+        var defenses = new Dictionary<Combatant, IReadOnlyList<ushort>>();
         foreach (var victim in plan.Targets)
-            hits[victim] = Strike(actor, victim, plan);
+        {
+            var (result, defense) = Strike(actor, victim, plan);
+            hits[victim] = result;
+            if (defense.Count > 0) defenses[victim] = defense;
+        }
+        if (plan.AttackCharacteristics.Any(c => c.Kind == CharacteristicKind.Recovery))
+            Recover(actor.Digimon, plan.AttackCharacteristics.First(c => c.Kind == CharacteristicKind.Recovery).Percent);
 
         actor.Actions++;
         actor.Gauge = GaugeAfterAttack(plan.Attack);
+        _barsRunThrough = plan.Attack?.BarsRunThrough == true;
+        foreach (var c in All)
+            if (RunsThrough(c))
+                c.FillFrom = _now;
         GrantKnockoutRewards(actor, target, plan);
 
         byte attackType = skill?.Type ?? Data.GameData.SkillInfo.TypeMelee;
         Broadcast(new ActionResultsPacket(acting, other, actor, hits, attackType, skill?.Id ?? 0,
-            plan.ActivatedCards.Count > 0 ? plan.ActivatedCards : null));
+            plan.ActivatedCards.Count > 0 ? plan.ActivatedCards : null,
+            plan.AttackCharacteristics.Select(c => c.Id).ToList(), defenses, exclusive, DamageFont()));
 
         if (_teamB.All(c => c.Digimon.IsKnockedOut)) End(BattleResult.Win);
         else if (_teamA.All(c => c.Digimon.IsKnockedOut)) End(BattleResult.Lose);
-        else _phase = Phase.Animating;
+        else return false;
+        return true;
     }
 
     /// <summary>A skill do slot, se está aprendida e o VP paga; senão ataque básico (null).</summary>
@@ -296,14 +417,14 @@ public sealed class Battle
     /// nessa ordem.
     /// </summary>
     private AttackPlan ResolveModifiers(Combatant actor, Combatant target, Data.GameData.SkillInfo? skill, int skillLevel,
-        IReadOnlyList<Combatant> acting, IReadOnlyList<Combatant> other)
+        IReadOnlyList<Combatant> acting, IReadOnlyList<Combatant> other, bool cards = true)
     {
         var activatedCards = new Dictionary<Combatant, ActivatedCards>();
         CardAttackContext? atkCtx = null;
         CardDefenseContext? defCtx = null;
 
         // ✅ Card Slash de Ataque (col 23 == 1): ativa quando o jogador ataca
-        if (actor.Owner is { } attackerOwner
+        if (cards && actor.Owner is { } attackerOwner
             && CardStateOf(attackerOwner).TryActivate(attackerOwner, CardTrigger.Attack, out var atkActivated))
         {
             activatedCards[actor] = atkActivated;
@@ -315,7 +436,7 @@ public sealed class Battle
         var targets = SelectTargets(target, other, maxTargets);
 
         // ✅ Card Slash de Defesa (col 23 == 2, conn=446): ativa quando o selvagem ataca o jogador
-        if (actor.IsWild && target.Owner is { } defenderOwner
+        if (cards && actor.IsWild && target.Owner is { } defenderOwner
             && CardStateOf(defenderOwner).TryActivate(defenderOwner, CardTrigger.Defense, out var defActivated))
         {
             activatedCards[target] = defActivated;
@@ -324,42 +445,104 @@ public sealed class Battle
 
         var equipment = actor.Owner?.Character.EquipmentModifiers ?? StatModifiers.None;
         double equipDamageMult = 1.0 + EquipmentDamageBonusPercent(equipment, skill) / 100.0;
+        // Characteristics de ataque (por ação, offsets 64/68 do ator): alcance pela skill, vários alvos pela lista
+        bool ranged = skill?.Type == Data.GameData.SkillInfo.TypeRanged;
+        var attackCharacteristics = Characteristics.Roll(actor.Digimon.Species.CharacteristicIds, defensive: false, ranged,
+            multi: targets.Count > 1, _system.Options.CharacteristicChance, _system.Random);
         return new AttackPlan(
             skill, skillLevel, targets, atkCtx, defCtx, activatedCards, equipment,
             DamageMultiplier: (atkCtx?.DamageMultiplier ?? 1.0) * (defCtx?.IncomingDamageMultiplier ?? 1.0) * equipDamageMult,
             DefenseMultiplier: defCtx?.DefenseMultiplier ?? 1.0,
             AttackerBrMultiplier: atkCtx?.BrMultiplier ?? 1.0,
-            TargetBrMultiplier: defCtx?.BrMultiplier ?? 1.0);
+            TargetBrMultiplier: defCtx?.BrMultiplier ?? 1.0,
+            attackCharacteristics);
     }
 
-    /// <summary>Um alvo: fórmula, dano extra dos cards, reflexão, dano e efeitos depois do acerto. True se acertou.</summary>
-    private bool Strike(Combatant actor, Combatant victim, AttackPlan plan)
+    /// <summary>
+    /// Characteristics num alvo: as de defesa dele (a não ser que Aiming/Detailed do atacante ativou), o dano e a defesa a
+    /// mais, crítico/combo com Amplification/Tenderness. ❓ Multiplicadores de <see cref="Configuration.GameOptions"/>.
+    /// </summary>
+    private (double Damage, double Defense, bool Evaded, byte Kind, List<Characteristic> Defenses) ApplyCharacteristics(
+        Combatant victim, AttackPlan plan)
+    {
+        var attack = plan.AttackCharacteristics;
+        var options = _system.Options;
+        var defenses = attack.Any(c => c.Kind == CharacteristicKind.IgnoreDefense)
+            ? []
+            : Characteristics.Roll(victim.Digimon.Species.CharacteristicIds, defensive: true,
+                ranged: plan.Skill?.Type == Data.GameData.SkillInfo.TypeRanged, multi: plan.Targets.Count > 1,
+                options.CharacteristicChance, _system.Random);
+        if (defenses.Any(c => c.Kind == CharacteristicKind.Evasion))
+            return (1.0, 1.0, true, HitMissed, defenses);
+
+        double damage = 1.0 + attack.Where(c => c.Kind == CharacteristicKind.Damage).Sum(c => c.Percent) / 100.0;
+        double defense = 1.0 + defenses.Where(c => c.Kind == CharacteristicKind.Defense).Sum(c => c.Percent) / 100.0;
+        byte kind = HitLanded;
+        double strong = 1.0;
+        if (attack.Any(c => c.Kind == CharacteristicKind.Combo))
+        {
+            kind = HitCombo;
+            strong = options.ComboMultiplier;
+        }
+        else if (attack.Any(c => c.Kind == CharacteristicKind.Critical))
+        {
+            kind = HitCritical;
+            strong = options.CriticalMultiplier;
+        }
+        if (kind != HitLanded)
+        {
+            double bonus = strong - 1.0;
+            if (attack.Any(c => c.Kind == CharacteristicKind.Amplification)) bonus *= 1.0 + options.AmplificationBonus;
+            if (defenses.Any(c => c.Kind == CharacteristicKind.Tenderness)) bonus *= 1.0 - options.TendernessReduction;
+            damage *= 1.0 + bonus;
+        }
+        return (damage, defense, false, kind, defenses);
+    }
+
+    /// <summary>Recovery: o atacante recupera a porcentagem do HP e do VP máximos.</summary>
+    private static void Recover(Digimon digimon, int percent) =>
+        digimon.Heal(digimon.Stats.MaxHp * percent / 100, digimon.Stats.MaxVp * percent / 100, 0);
+
+    /// <summary>
+    /// Um alvo: Characteristics, fórmula, dano extra dos cards, reflexão, dano e efeitos depois do acerto. Devolve o resultado
+    /// do offset 37 e as Characteristics de defesa que ativaram (offsets 72/76).
+    /// </summary>
+    private (byte Result, IReadOnlyList<ushort> Defenses) Strike(Combatant actor, Combatant victim, AttackPlan plan)
     {
         var attacker = actor.Digimon;
         var atkCtx = plan.Attack;
+        var characteristics = ApplyCharacteristics(victim, plan);
+        var defenseIds = characteristics.Defenses.Select(c => c.Id).ToList();
+        if (characteristics.Evaded) return (HitMissed, defenseIds);
+        double damageMultiplier = plan.DamageMultiplier * characteristics.Damage;
+        double defenseMultiplier = plan.DefenseMultiplier * characteristics.Defense;
         Hit hit = plan.Skill is { } skill
             ? BattleFormulas.Skill(attacker, victim.Digimon, skill, plan.SkillLevel, _system.Random,
-                plan.DamageMultiplier, plan.DefenseMultiplier, atkCtx?.OverrideAttackerAttribute, atkCtx?.OverrideTargetAttribute,
+                damageMultiplier, defenseMultiplier, atkCtx?.OverrideAttackerAttribute, atkCtx?.OverrideTargetAttribute,
                 plan.AttackerBrMultiplier, plan.TargetBrMultiplier, atkCtx?.GuaranteedHit == true)
             : BattleFormulas.Attack(attacker, victim.Digimon, _system.Random,
-                plan.DamageMultiplier, plan.DefenseMultiplier, atkCtx?.OverrideAttackerAttribute, atkCtx?.OverrideTargetAttribute,
+                damageMultiplier, defenseMultiplier, atkCtx?.OverrideAttackerAttribute, atkCtx?.OverrideTargetAttribute,
                 plan.AttackerBrMultiplier, plan.TargetBrMultiplier, atkCtx?.GuaranteedHit == true);
-        if (!hit.Landed) return false;
+        if (!hit.Landed) return (HitMissed, defenseIds);
 
         int damage = CardBonusDamage(hit.Damage, victim.Digimon, atkCtx);
 
         if (plan.Defense?.ReflectAttack == true)
         {
             attacker.TakeDamage(damage);
-            return true;
+            return (characteristics.Kind, defenseIds);
         }
 
+        if (atkCtx?.InstantKill == true)
+            damage = Math.Max(damage, victim.Digimon.Hp);
         if (atkCtx?.LeaveOneHp == true && damage >= victim.Digimon.Hp)
             damage = Math.Max(0, victim.Digimon.Hp - 1);
 
         victim.Digimon.TakeDamage(damage);
+        if (atkCtx?.TargetEvpLoss > 0)
+            victim.Digimon.Heal(0, 0, -atkCtx.TargetEvpLoss);
         AfterHit(attacker, damage, atkCtx, plan.AttackerEquipment);
-        return true;
+        return (characteristics.Kind, defenseIds);
     }
 
     /// <summary>Dano por HP atual do alvo e a chance de levar o HP do alvo à metade.</summary>
@@ -508,9 +691,11 @@ public sealed class Battle
         return list;
     }
 
-    private int? ChooseWildSkillSlot(Digimon digimon)
+    private int? ChooseWildSkillSlot(Digimon digimon) => ChooseWildSkillSlot(digimon, _system.Random);
+
+    internal static int? ChooseWildSkillSlot(Digimon digimon, Random random)
     {
-        if (_system.Random.NextDouble() >= WildSkillChance) return null;
+        if (digimon.WildGrade != WildFormulas.GradeVeteran && random.NextDouble() >= WildBeginnerSkillChance) return null;
         int? first = null;
         int? second = null;
         for (int slot = 0; slot < DigimonForm.SkillSlots; slot++)
@@ -522,8 +707,19 @@ public sealed class Battle
         }
         if (first is null) return null;
         if (second is null) return first;
-        return _system.Random.Next(2) == 0 ? first : second;
+        return random.NextDouble() < WildFirstSkillShare ? first : second;
     }
+
+    /// <summary>
+    /// ✅ Byte 1371 do <c>0x67</c> (<c>+0x3735</c>, <c>0x00a151b0</c>): o item <c>[FONT]</c> equipado, coluna 14 + 1; 0 sem item.
+    /// ❓ Com vários jogadores, de quem é a fonte não é conhecido (nenhuma captura tem fonte); usa-se a do 1º participante.
+    /// </summary>
+    private byte DamageFont() =>
+        _participants.FirstOrDefault()?.Character.Inventory.EquippedAt(ItemPlace.Font)?.Info is { Type: FontItemType } font
+            ? (byte)(font.FontColumn + 1) : (byte)0;
+
+    /// <summary>Tipo (coluna 2) dos itens <c>[FONT]</c>.</summary>
+    public const byte FontItemType = 43;
 
     public int CaptureAttempts(Player player) => _captureAttempts.GetValueOrDefault(player);
 

@@ -1,3 +1,5 @@
+using DRPG.Server.Data.GameData;
+using DRPG.Server.Game.Stats;
 using System.Collections.Frozen;
 using DRPG.Server.Game;
 using DRPG.Server.Game.Battle;
@@ -43,7 +45,11 @@ public class BattleTests
         Assert.Equal([(ushort)0x62], _session.SentOpcodes());
         battle.SendTeams(_player);
         battle.ClientReady(_player);
-        Assert.Equal([(ushort)0x63, (ushort)0x10, (ushort)0x69], _session.SentOpcodes());
+        Assert.Equal([(ushort)0x63, (ushort)0x10], _session.SentOpcodes());
+        Advance(Battle.OpeningReply - TimeSpan.FromMilliseconds(1));
+        Assert.Empty(_session.SentOpcodes());
+        Advance(TimeSpan.FromMilliseconds(1));
+        Assert.Equal([(ushort)0x69], _session.SentOpcodes());   // ✅ ~330 ms depois do C2S 0x69, como o oficial
         Assert.True(battle.IsRunning);
         return battle;
     }
@@ -65,13 +71,16 @@ public class BattleTests
         var battle = Open();
         var me = battle.TeamA[0];
         var enemy = battle.TeamB[0];
-        // ✅ na abertura o servidor aguarda OpeningDelay antes do primeiro passo
-        Tick();
+        // ✅ abertura (Open já andou OpeningReply = 330 ms): selvagens começam em WildOpeningDelay, o jogador em OpeningDelay;
+        // amostras a cada 200 ms desde o C2S 0x69
+        Advance(TimeSpan.FromMilliseconds(400) - Battle.OpeningReply);   // 400 ms: amostras em 200 e 400, selvagens só em 410
         Assert.DoesNotContain((ushort)0x6B, _session.SentOpcodes());
+        Advance(Battle.OpeningDelay - TimeSpan.FromMilliseconds(400));   // 850 ms: amostras em 600 e 800
         Assert.Equal(0, me.Gauge);
-        Advance(Battle.OpeningDelay);
+        Assert.Equal(2 * battle.TeamB.Count, _session.SentOpcodes().Count(o => o == 0x6B));
+        Advance(TimeSpan.FromMilliseconds(150));                      // amostra em 1000: 150 ms de barra (valor parcial)
+        Assert.Equal((int)(BattleFormulas.GaugeGain(me.Digimon, wild: false) / 200.0 * 150), me.Gauge);
         Assert.Equal(1 + battle.TeamB.Count, _session.SentOpcodes().Count(o => o == 0x6B));
-        Assert.Equal(BattleFormulas.GaugeGain(me.Digimon, wild: false), me.Gauge);
 
         // ✅ clicar alterna: marca (1), desmarca (4)
         battle.RequestAction(_player, BattleIcon.Attack, me.Digimon.Serial, enemy.Digimon.Serial);
@@ -101,9 +110,10 @@ public class BattleTests
         Assert.DoesNotContain((ushort)0x6B, _session.SentOpcodes());
         battle.ClientReady(_player);
         Assert.Contains((ushort)0x69, _session.SentOpcodes());
-        Tick();
-        Assert.DoesNotContain((ushort)0x6B, _session.SentOpcodes());
-        Tick();
+        Advance(Battle.ResumeDelay);
+        Assert.Equal(0, me.Gauge);
+        Advance(Battle.TickInterval - Battle.ResumeDelay);            // ✅ 1ª amostra com só 10 ms de barra (oficial: 0x6B 1)
+        Assert.Equal((int)(BattleFormulas.GaugeGain(me.Digimon, wild: false) / 200.0 * 10), me.Gauge);
         Assert.Contains((ushort)0x6B, _session.SentOpcodes());
     }
 
@@ -131,6 +141,24 @@ public class BattleTests
         var sent = _session.SentOpcodes();
         Assert.Equal([(ushort)0x68, (ushort)0x67], sent.Where(o => o is 0x68 or 0x67 or 0x35).ToList());
         Assert.False(battle.IsRunning);
+    }
+
+    [Theory]
+    [InlineData(WildFormulas.GradeVeteran, 200, 200)]   // ✅ capturas: Veteran com skill aprendida sempre usa skill (79 de 79)
+    [InlineData(WildFormulas.GradeBeginner, 0, 30)]     // ✅ Beginner quase nunca (2 de 26)
+    public void Wild_skill_use_follows_the_group_grade(byte grade, int min, int max)
+    {
+        // Dracumon (633) Lv.18, Veteran nas capturas: as duas skills aprendidas (0x63: 631 nível 8, 632 nível 3)
+        var option = new SpawnOption(633, 18, 1, 1, 100, 0);
+        var random = new Random(7);
+        int skills = 0;
+        for (int i = 0; i < 200; i++)
+        {
+            var wild = WildDigimon.CreateMember(TestSupport.Data, option, grade);
+            Assert.True(wild.Current.SkillLevels[0] >= 1);
+            if (Battle.ChooseWildSkillSlot(wild, random) is not null) skills++;
+        }
+        Assert.InRange(skills, min, max);
     }
 
     [Fact]

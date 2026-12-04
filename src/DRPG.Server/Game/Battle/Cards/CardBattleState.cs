@@ -86,7 +86,8 @@ public sealed class CardBattleState(int maxCardSlashes = CardBattleState.MaxCard
     /// <summary>
     /// Ativa e consome (1 unidade) todos os cards equipados cujo <see cref="CardTrigger"/> corresponde ao momento
     /// atual (<see cref="CardTrigger.Attack"/> no ataque do jogador; <see cref="CardTrigger.Defense"/> quando o
-    /// jogador é atacado). Decrementa <see cref="SlashesRemaining"/> em 1 por turno com ao menos 1 card ativado.
+    /// jogador é atacado). ✅ Cada card ativado gasta 1 de <see cref="SlashesRemaining"/> (o cliente desconta por card,
+    /// <c>0x00af4f60</c> linhas 1095-1164); sem saldo, os cards seguintes não ativam.
     /// </summary>
     public bool TryActivate(Player player, CardTrigger trigger, out ActivatedCards activated)
     {
@@ -116,6 +117,7 @@ public sealed class CardBattleState(int maxCardSlashes = CardBattleState.MaxCard
 
             var cardTrigger = card.CardInfo?.Trigger ?? CardTrigger.Attack;
             if (cardTrigger != trigger) continue;
+            if (SlashesRemaining <= 0) break;
 
             // Haste: não ativa em ataques seguidos
             bool isHaste = card.CardInfo?.Has<HasteEffect>() == true;
@@ -129,6 +131,7 @@ public sealed class CardBattleState(int maxCardSlashes = CardBattleState.MaxCard
 
             activated[i] = new ActivatedCard(card.ItemId, card.Amount, card.CardInfo?.Effects ?? []);
             anyActivated = true;
+            SlashesRemaining--;
 
             if (card.CardInfo?.Has<SlotReturnEffect>() == true)
                 slotReturnActive = true;
@@ -144,7 +147,6 @@ public sealed class CardBattleState(int maxCardSlashes = CardBattleState.MaxCard
 
         if (!anyActivated) return false;
 
-        SlashesRemaining--;
         player.MarkDirty();
         return true;
     }

@@ -59,7 +59,6 @@ public sealed class MapDecoderTests
     [InlineData(0x7F, 2708)]
     [InlineData(0x74, 60)]
     [InlineData(0x152, 7048)]
-    [InlineData(0xB4, 696)]
     [InlineData(0x73, 280)]
     [InlineData(0x10, 204)]
     [InlineData(0xF0, 28)]
@@ -81,6 +80,38 @@ public sealed class MapDecoderTests
     {
         Assert.Throws<PacketFormatException>(() => MapDecoder.Map(Frame((ushort)opcode, 0)));
         Assert.Throws<PacketFormatException>(() => MapDecoder.Map(Frame((ushort)opcode, 100)));
+    }
+
+    [Theory]
+    [InlineData(0x35, 36)]
+    [InlineData(0x62, 20)]
+    [InlineData(0x63, 6960)]
+    [InlineData(0x64, 720)]
+    [InlineData(0x65, 16)]
+    [InlineData(0x67, 1372)]
+    [InlineData(0x68, 0)]
+    [InlineData(0x69, 0)]
+    [InlineData(0x6A, 16)]
+    [InlineData(0x6B, 24)]
+    [InlineData(0x6D, 1)]
+    [InlineData(0x6E, 32)]
+    [InlineData(0x70, 696)]
+    [InlineData(0x80, 696)]
+    [InlineData(0x81, 720)]
+    [InlineData(0x84, 696)]
+    [InlineData(0x9E, 8)]
+    [InlineData(0xB1, 1252)]
+    [InlineData(0xB2, 696)]
+    [InlineData(0xB3, 744)]
+    [InlineData(0xB4, 696)]
+    public void Battle_packets_are_decoded_with_exact_v322_sizes_and_reject_wrong_lengths(int opcode, int size)
+    {
+        var decoded = MapDecoder.Map(Frame((ushort)opcode, size));
+        Assert.IsNotType<IgnoredPacket>(decoded);
+        Assert.IsNotType<UnknownPacket>(decoded);
+        Assert.Throws<PacketFormatException>(() => MapDecoder.Map(Frame((ushort)opcode, size + 1)));
+        if (size > 0)
+            Assert.Throws<PacketFormatException>(() => MapDecoder.Map(Frame((ushort)opcode, size - 1)));
     }
 
     [Theory]

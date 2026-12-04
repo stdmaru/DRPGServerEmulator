@@ -130,6 +130,104 @@ public sealed class WorldSession(ClientSettings settings, GameCommandLine comman
             _map.Send(new StartBattleRequest(wild));
     }
 
+    /// <summary>✅ <c>0x00afaea0</c>: echoes <c>C2S 0x62</c> with the battle serial.</summary>
+    public void SendBattleConfirm(Serial battle)
+    {
+        if (Step == WorldStep.InWorld && _map is not null)
+            _map.Send(new BattleConfirmC2SPacket(battle));
+    }
+
+    /// <summary>✅ <c>0x00ae9140</c>: sends <c>C2S 0x69</c> ready signal (battle start and after each action animation).</summary>
+    public void SendBattleReady(Serial battle)
+    {
+        if (Step == WorldStep.InWorld && _map is not null)
+            _map.Send(new BattleReadyC2SPacket(battle));
+    }
+
+    /// <summary>✅ <c>0x00ae89b0</c>/<c>0x00ae8e40</c>/<c>0x00ae9a00</c>: sends <c>C2S 0x35</c> battle action selection.</summary>
+    public void SendBattleAction(BattleActionIcon icon, Serial requester, Serial target)
+    {
+        if (Step == WorldStep.InWorld && _map is not null)
+            _map.Send(new BattleActionSelectC2SPacket(BattleActionKind.Choose, icon, requester, target));
+    }
+
+    /// <summary>✅ <c>0x00b598c0</c>: sends <c>C2S 0xA0</c> to equip a card into battle Card Slash slot 0..2.</summary>
+    public void SendBattleCardEquip(uint slot, CardData card)
+    {
+        if (Step == WorldStep.InWorld && _map is not null)
+            _map.Send(new BattleCardEquipC2SPacket(slot, card));
+    }
+
+    /// <summary>✅ <c>0x00b59ef0</c>: sends <c>C2S 0xA1</c> to unequip battle Card Slash slot 0..2.</summary>
+    public void SendBattleCardUnequip(uint slot)
+    {
+        if (Step == WorldStep.InWorld && _map is not null)
+            _map.Send(new BattleCardUnequipC2SPacket(slot));
+    }
+
+    /// <summary>✅ <c>0x9E</c>: requests unlocked evolution forms for a digimon.</summary>
+    public void SendBattleEvolutionList(uint digimonUid)
+    {
+        if (Step == WorldStep.InWorld && _map is not null)
+            _map.Send(new BattleEvolutionListC2SPacket(digimonUid));
+    }
+
+    /// <summary>✅ <c>0x00ada540</c>: sends <c>C2S 0xB4</c> with a digimon's status block when leaving the battle result screen.</summary>
+    public void SendSingleDigimonInfo(DigimonStatus digimon)
+    {
+        if (Step == WorldStep.InWorld && _map is not null)
+            _map.Send(new BattleSingleDigimonC2SPacket(digimon));
+    }
+
+    /// <summary>Updates one party digimon in the mirrored <see cref="Character"/> snapshot when a status block arrives.</summary>
+    public void UpdatePartyDigimon(DigimonStatus status)
+    {
+        if (Character is null || status.IsEmpty)
+            return;
+        for (int i = 0; i < Character.Party.Length; i++)
+        {
+            if (Character.Party[i].Serial == status.Serial)
+            {
+                Character.Party[i] = status;
+                return;
+            }
+        }
+        // Newly captured digimon: fill the first empty party slot (✅ 0x00af9a30 → 0x00b5a7d0)
+        for (int i = 0; i < Character.Party.Length; i++)
+        {
+            if (Character.Party[i].IsEmpty)
+            {
+                Character.Party[i] = status;
+                return;
+            }
+        }
+    }
+
+    /// <summary>Updates a card stack's remaining count in <see cref="Character"/>'s card slots after Card Slash consumption.</summary>
+    public void UpdateCardSlotAmount(uint cardUid, uint remaining)
+    {
+        if (Character is null || cardUid == 0)
+            return;
+        for (int i = 0; i < Character.CardSlots.Length; i++)
+        {
+            var card = Character.CardSlots[i];
+            if (!card.IsEmpty && card.Uid == cardUid)
+            {
+                Character.CardSlots[i] = remaining == 0
+                    ? CardData.Empty
+                    : card with { Amount = (ushort)Math.Min(ushort.MaxValue, remaining) };
+                return;
+            }
+        }
+    }
+
+    /// <summary>Updates tamer level in the mirrored <see cref="Character"/> snapshot after <c>0xB1</c>.</summary>
+    public void UpdateTamerLevel(ushort level)
+    {
+        if (Character is not null && level > 0)
+            Character = Character with { Level = level };
+    }
+
     /// <summary>✅ <c>0x00ad7990</c> case 0: sends <c>C2S 0x21</c> normal chat message.</summary>
     public void SendChatNormal(string message)
     {
