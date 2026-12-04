@@ -120,6 +120,18 @@ UI interativa do campo no cliente novo (PR #51, marco 3, passo 2): botões da ba
 - ✅ A soma `+0xa1c` (`0x00b10fb0`) soma o campo `+0x90` do item (`0x00739b40`) de todos os slots (e dos registros `+0x3c9c`, `+0x1348`, `+0x148c` em passos de 0x6c, 3 cada); `0x0088f770` a compara com 1800.
 - ❓ Falta: o layout da `Item_Info` (`0x00739b40`, campos `+0x10` quadro do ícone, `+0x90`), `0x00b258c0` (ícone, com casos de prazo e cards), `0x00b266b0` (dica), `0x00b10c90` (tipo), o id da janela de títulos e o fechar (`0x00b10c80`).
 
+## Itens: tabela, ícone e dica (compartilhado por tamer e inventário)
+- ✅ **`Item_Info`** (`0x00739320` → linha `0x00739f90`, mapa id → registro, busca `0x00739b40`): 33 colunas. Registro: `+0` id (col 0), `+4` nome (1, string), `+0x1c` tipo (2), `+0x20` col 3, `+0x24` descrição (cols 4..12 juntas, cada linha não vazia seguida de `DAT_010d33e8`), `+0x3c` grupo do ícone (13), `+0x40` quadro do ícone (14), `+0x44..+0x60` cols 15..22 (16: 1 000 000; 17 compra; 18 venda), `+0x64/+0x65/+0x66` bytes (23..25), `+0x68` col 26 (duração em segundos nos itens de prazo, ex. 87 400), `+0x6c` col 27, `+0x70` texto do efeito (28, ex. "ATK +24"), `+0x88` col 29, `+0x8c/+0x8d/+0x8e` bytes (30..32). `+0x90` vem de outra tabela (❓ `Item_Equipment_Point`, `0x0073b370`). Na mesma carga: `Make_Item`, `Digimon_Title`, `Item_Equipment_Point`, `MakeItem`, `MakeItem_Material_Item`.
+- ✅ **Sprites de ícone** (`0x00b29090`, mapa grupo → sprite, busca `0x00b28f20`): 2 `ni_001`, 3 `ni_002`, 5 `ni_005`, 6 `ni_006`, 7 `ni_007`, 9 `ni_009`, 15..23 `ni_15_1`..`ni_23_1`, 24 `ni_24_1`, 25 `ni_24_2`, 26 `ni_24_3`, 27 `ni_25_1`, 31 `ni_31_1`, 32 `ni_31_2`, 0x62 `BuildupColor`, 0x63 `BuildupCount` (todos `Sprite\*.spr`). Todo grupo usado na `Item_Info` (0, 2..32) tem sprite, menos o 0.
+- ✅ **Ícone** (`0x00b258c0(x, y, registro do item, preso, …, recorte 0, 0, 800, 600)`, item id 0 não desenha; linha que a tabela não tem também não): quadro = `+0x40`, sprite do grupo `+0x3c`, por `0x00b57240` no canto (x, y). Casos:
+  - byte `+0x69` do registro (byte 105 do `ItemData`, ❓ significado) ≠ 0: o ícone sai misturado (`0x00b569f0`, modo −1);
+  - ids `30 010 101..89 999 999` (roupa codificada): `BuildupColor` quadro `(id/100)%100 − 1` (6 se o prazo `+0xc` − agora ≤ 0), o ícone, `BuildupCount` quadro `id%100 − 1`;
+  - ids `300 000 000..802 000 000` (❓ `0x11e32dec + 0x1df9b0d8`): `0x00b56f00(…, 0x11)` e `BuildupColor` 7 + `BuildupCount` 9;
+  - ids `0x62a..0x62c`: o quadro muda com o tempo que falta (`+0xc` − agora, em faixas de 3600 s);
+  - depois, o nome do item cortado por `DAT_0102d8a0` (❓ provavelmente "+"): com 2 partes e número ≠ 0, `BuildupCount` quadro número − 1 por cima.
+  - "agora" = `time() − DAT_01158528 + DAT_01158524` (o relógio do servidor guardado no `0x02`).
+- ❓ Dica `0x00b266b0` e o caminho do item preso ao cursor (`param_5` ≠ 0, centrado) ainda não lidos.
+
 ## Minimapa, janela 5
 Desenho e tabelas em [cena de jogo](cena-jogo.md#minimapa-windowminimap-janela-5). Conferido no assembly neste PR:
 - ✅ Imagens: além da tabela da página, os mapas 0x33..0x35 usam `w_minimap_2` quadro `mapa − 46` (escondidos por `0x00b9cfe0` de qualquer forma); 37..39 → `mapa − 32`.
