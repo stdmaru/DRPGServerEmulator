@@ -9,8 +9,8 @@ base (spawn point or owner) - camera + halves * W/2 (H) + k. A pair is left out 
 owner's frame delay changes more than the pacing, when draw makes more than one call, or when it does not end within 600 steps.
 
 Output: battle-effect-timelines.bin (zlib) for DRPG.Client:
-    u32 count; per entry: u16 id, u8 direction, u8 mode (0 one row per step, 1 one row per frame advance, paced by the
-    owner's frame delay), u16 runs; per run: u8 repeat, i16 frame (-1 = not drawn), u8 blend
+    "DRPGETL1", u32 count; per entry: u16 id, u8 direction, u8 mode (0 one row per step, 1 one row per frame advance, paced by the
+    owner's frame delay), u8 first (mode 1: the first row lasts one step more when 1), u16 runs; per run: u8 repeat, i16 frame (-1 = not drawn), u8 blend
     (0 additive, 1 colour key, 2 alpha), u8 alpha, u8 x base (0 spawn point, 1 owner), i8 x halves, i16 x k, u8 y base,
     i8 y halves, i16 y k.
 
@@ -30,6 +30,10 @@ import extract_battle_effect_motion as M  # noqa: E402
 from x86sym import Lin, Unsupported  # noqa: E402
 
 MAX_STEPS = 600
+# ✅ 0x00a9f6c2 is not an exit here: for ids >= 0x28a, 0xfe..0x102, 0xe5..0xe7 and 0x244 it advances the frame by the owner's
+#    delay (speed +0x28 re-synced to the owner's +0x186, which also sets the step counter +0x26 to it) and erases on the end
+#    frame; the other ids go to 0x00a9f7d1 (next effect).
+UPDATE_EXITS = {0x00A49B46, 0x00A9F7DE, 0x00A9F7D1}
 SPRITES_CS = os.path.join(HERE, "..", "..", "src", "DRPG.Client", "Features", "Battle", "BattleEffectSprites.g.cs")
 
 
@@ -81,7 +85,7 @@ def axis(value, world, owner, size, cam):
     halves = terms.pop(size, 0) * 2
     if terms or halves.denominator != 1 or value.k.denominator != 1:
         raise Skip("terms")
-    return base, int(halves), int(value.k)
+    return base, int(halves), M.signed(int(value.k) & 0xFFFFFFFF, 32)  # 32-bit arithmetic wraps
 
 
 def row_of(draws):
@@ -104,10 +108,16 @@ def row_of(draws):
         alpha = args[5] if isinstance(args[5], int) else None
         if alpha is None:
             raise Skip("alpha")
-    return (M.signed(frame, 32), blend, alpha & 0xff, xb, xh, xk, yb, yh, yk)
+    row = (M.signed(frame, 32), blend, alpha & 0xff, xb, xh, xk, yb, yh, yk)
+    if not (-0x8000 <= row[0] < 0x8000 and all(-0x80 <= h < 0x80 for h in (xh, yh))
+            and all(-0x8000 <= k < 0x8000 for k in (xk, yk))):
+        raise Skip("out of range")
+    return row
 
 
-MODE_STEPS, MODE_ADVANCES = 0, 1
+MODE_STEPS, MODE_ADVANCES, MODE_PER_DELAY = 0, 1, 2
+# ✅ owner frame delays (+0x186, the .ani frame's first word) recorded: 0..5 hold 99.7 % of the v322 .ani frames
+DELAYS = range(6)
 
 
 def collapse(rows):
@@ -120,17 +130,32 @@ def collapse(rows):
     return out
 
 
-def by_advance(a, b):
-    """✅ The owner's frame delay d (+0x186) only paces the frames: each state lasts d + 1 steps, the first d. The timeline is
-    then kept per frame advance and the client paces it with the owner's current delay."""
-    ra, rb = collapse(a), collapse(b)
-    if [r for _, r in ra] != [r for _, r in rb]:
-        raise Skip("owner delay changes the states")
-    for runs, d in ((ra, 1), (rb, 2)):
-        lengths = [n for n, _ in runs]
-        if lengths[0] != d or any(n != d + 1 for n in lengths[1:]):
-            raise Skip("owner delay pacing")
-    return [r for _, r in ra]
+def paced(states, first, d):
+    """The steps BattleEffect.Step draws for one row per advance (the update's rule): the step counter starts at -first; every
+    step, below the owner's delay d it counts, else the row advances and it restarts at 0; then the row is drawn."""
+    rows, tick, i = [], -first, 0
+    while True:
+        if tick < d:
+            tick += 1
+        else:
+            i, tick = i + 1, 0
+        if i >= len(states):
+            return rows
+        rows.append(states[i])
+
+
+def by_advance(runs):
+    """✅ When the owner's frame delay d only paces the states (each lasts d + 1 steps, the first d + c; with d + c = 0 the
+    first is skipped), the timeline is kept per frame advance with c and the client paces it with the owner's current delay;
+    checked against paced() for every recorded d."""
+    states = [r for _, r in collapse(runs[1])]   # d = 1 draws every state
+    first = collapse(runs[1])[0][0] - 1
+    if first not in (0, 1):
+        return None
+    for d, rows in runs.items():
+        if paced(states, first, d) != rows:
+            return None
+    return first, states
 
 
 def run(code, nxt, image, eid, tables, frames, direction, delay):
@@ -155,7 +180,7 @@ def run(code, nxt, image, eid, tables, frames, direction, delay):
         u = M.EffectMachine(code, nxt, record, h, this_reg="ecx", image=image, arg_counts=M.ARGS)
         u.locals[-0x14] = M.Sym("THIS", opaque=True)
         u.locals[-0x8] = M.Sym("MANAGER", opaque=True)
-        u.run(updates[eid - 1], lambda a: a in M.UPDATE_EXITS)
+        u.run(updates[eid - 1], lambda a: a in UPDATE_EXITS)
         if any(k == "erase" for k, _ in log):
             return rows
         log.clear()
@@ -188,24 +213,31 @@ def main():
             continue
         for direction in (3, 7):
             try:
-                a = run(code, nxt, image, eid, tables, frames, direction, 1)
-                b = run(code, nxt, image, eid, tables, frames, direction, 2)
-                if a == b:
-                    entries.append((eid, direction, MODE_STEPS, a))
+                runs = {d: run(code, nxt, image, eid, tables, frames, direction, d) for d in DELAYS}
+                if all(rows == runs[0] for rows in runs.values()):
+                    entries.append((eid, direction, MODE_STEPS, 0, runs[0]))
+                    reasons["= mode 0 (per step)"] = reasons.get("= mode 0 (per step)", 0) + 1
+                elif (advance := by_advance(runs)) is not None:
+                    entries.append((eid, direction, MODE_ADVANCES) + advance)
+                    reasons["= mode 1 (per advance)"] = reasons.get("= mode 1 (per advance)", 0) + 1
                 else:
-                    entries.append((eid, direction, MODE_ADVANCES, by_advance(a, b)))
+                    # ✅ 0x00a9f6c2 re-syncs the speed to the owner's delay (and some cases rewrite the speed each step), so
+                    #    the steps depend on d in other ways: one per-step timeline per recorded delay
+                    for d in DELAYS:
+                        entries.append((eid, direction, MODE_PER_DELAY, d, runs[d]))
+                    reasons["= mode 2 (per delay)"] = reasons.get("= mode 2 (per delay)", 0) + 1
             except (Skip, Unsupported, KeyError, TypeError, ZeroDivisionError) as e:
                 key = type(e).__name__ + f": {str(e)[:60]}"
                 reasons[key] = reasons.get(key, 0) + 1
-    blob = bytearray(struct.pack("<I", len(entries)))
-    for eid, direction, mode, rows in entries:
+    blob = bytearray(b"DRPGETL1" + struct.pack("<I", len(entries)))
+    for eid, direction, mode, first, rows in entries:
         runs = []
         for row in rows:
             if runs and runs[-1][1] == row and runs[-1][0] < 255:
                 runs[-1][0] += 1
             else:
                 runs.append([1, row])
-        blob += struct.pack("<HBBH", eid, direction, mode, len(runs))
+        blob += struct.pack("<HBBBH", eid, direction, mode, first, len(runs))
         for repeat, (frame, blend, alpha, xb, xh, xk, yb, yh, yk) in runs:
             blob += struct.pack("<BhBBBbhBbh", repeat, frame, blend, alpha, xb, xh, xk, yb, yh, yk)
     with open(out, "wb") as f:

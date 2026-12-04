@@ -64,9 +64,12 @@ public enum BattleEffectBlend : byte
 public sealed class BattleEffect
 {
     private readonly int _fixedSpeed;
+    private readonly EffectTimeline? _timeline;
+    private int _row;
+    private bool _stepped;
 
     public BattleEffect(int id, string spritePath, BattleEffectSpace space, int worldX, int worldY, Direction direction,
-        BattleCombatant? owner, EffectMotion motion, int frameCount, IBattleAnimations animations)
+        BattleCombatant? owner, EffectMotion motion, int frameCount, IBattleAnimations animations, EffectTimeline? timeline = null)
     {
         Id = id;
         SpritePath = spritePath;
@@ -80,6 +83,13 @@ public sealed class BattleEffect
         FrameIndex = motion.StartHalves * frameCount / 2 + motion.StartK;
         EndFrame = motion.EndHalves * frameCount / 2 + motion.EndK;
         _fixedSpeed = motion.Speed;
+        if (timeline is { Rows.Length: > 0 })
+        {
+            _timeline = timeline;
+            FrameIndex = -1;    // ✅ nothing is drawn before the first update
+            _row = timeline.Pacing == EffectTimelinePacing.Advances ? 0 : -1;
+            Tick = -timeline.FirstExtra;
+        }
     }
 
     public int Id { get; }
@@ -92,7 +102,10 @@ public sealed class BattleEffect
     public EffectMotion Motion { get; }
     private IBattleAnimations Animations { get; }
 
-    /// <summary>✅ <c>+0x20</c>.</summary>
+    /// <summary>✅ The step-by-step drawing recorded from the binary, when the extractor has it.</summary>
+    public bool HasTimeline => _timeline is not null;
+
+    /// <summary>✅ <c>+0x20</c> (with a timeline: the frame drawn this step, −1 = none).</summary>
     public int FrameIndex { get; private set; }
 
     /// <summary>✅ <c>+0x24</c>.</summary>
@@ -100,25 +113,40 @@ public sealed class BattleEffect
 
     /// <summary>✅ <c>+0x26</c>.</summary>
     public int Tick { get; private set; }
-    public bool Finished => FrameIndex >= EndFrame;
-    public BattleEffectBlend Blend => (BattleEffectBlend)Motion.Blend;
-    public int Alpha => Motion.Alpha;
+
+    public bool Finished => _timeline is { } t ? _row >= t.Rows.Length : FrameIndex >= EndFrame;
+
+    private EffectTimelineRow? Row => _timeline is { } t && _stepped && _row >= 0 && _row < t.Rows.Length ? t.Rows[_row] : null;
+
+    public BattleEffectBlend Blend => Row is { } r ? r.Blend : (BattleEffectBlend)Motion.Blend;
+    public int Alpha => Row is { } r ? r.Alpha : Motion.Alpha;
 
     /// <summary>The world anchor before the frame-size part: the owner's live position when the effect follows it.</summary>
-    public int AnchorX => (Motion.FollowsOwner != 0 && Owner is not null ? Owner.WorldX : WorldX) + Motion.XK;
-    public int AnchorY => (Motion.FollowsOwner != 0 && Owner is not null ? Owner.WorldY : WorldY) + Motion.YK;
+    public int AnchorX => Row is { } r
+        ? (r.XFollowsOwner && Owner is not null ? Owner.WorldX : WorldX) + r.XK
+        : (Motion.FollowsOwner != 0 && Owner is not null ? Owner.WorldX : WorldX) + Motion.XK;
 
-    /// <summary>✅ One update: the frame advances when the step counter reaches the speed.</summary>
+    public int AnchorY => Row is { } r
+        ? (r.YFollowsOwner && Owner is not null ? Owner.WorldY : WorldY) + r.YK
+        : (Motion.FollowsOwner != 0 && Owner is not null ? Owner.WorldY : WorldY) + Motion.YK;
+
+    /// <summary>Halves of the frame width / height added to the anchor (draw <c>0x00a47e80</c>).</summary>
+    public int XHalves => Row is { } r ? r.XHalves : Motion.XHalves;
+    public int YHalves => Row is { } r ? r.YHalves : Motion.YHalves;
+
+    /// <summary>
+    /// ✅ One update. With a timeline: the next row each step, or (paced by the owner's current frame delay d) the next row when
+    /// the step counter, started at −<see cref="EffectTimeline.FirstExtra"/>, reaches d — each row lasts d + 1 steps, the first
+    /// d + FirstExtra (skipped when that is 0). Without one: the frame advances when the step counter reaches the speed.
+    /// </summary>
     public void Step()
     {
-        int speed = _fixedSpeed;
-        if (speed < 0)
+        if (_timeline is { } timeline)
         {
-            speed = Owner is null
-                ? 2
-                : Animations.FrameDelay(Owner.Status.SpeciesId, Owner.Animation, Owner.Direction, Owner.FrameOffset);
+            StepTimeline(timeline);
+            return;
         }
-        if (Tick >= speed)
+        if (Tick >= Speed())
         {
             FrameIndex++;
             Tick = 0;
@@ -128,6 +156,31 @@ public sealed class BattleEffect
             Tick++;
         }
     }
+
+    private void StepTimeline(EffectTimeline timeline)
+    {
+        _stepped = true;
+        if (timeline.Pacing != EffectTimelinePacing.Advances)
+        {
+            _row++;
+        }
+        else if (Tick < OwnerDelay())
+        {
+            Tick++;
+        }
+        else
+        {
+            _row++;
+            Tick = 0;
+        }
+        FrameIndex = Row is { } r ? r.Frame : -1;
+    }
+
+    private int Speed() => _fixedSpeed >= 0 ? _fixedSpeed : OwnerDelay();
+
+    private int OwnerDelay() => Owner is null
+        ? 2
+        : Animations.FrameDelay(Owner.Status.SpeciesId, Owner.Animation, Owner.Direction, Owner.FrameOffset);
 }
 
 /// <summary>
@@ -631,8 +684,14 @@ public sealed class BattleState(IBattleAnimations animations, DigimonSkillTable 
         if (BattleEffectSprites.Path(effectId) is not { } path)
             return null;
         var space = BattleEffectSprites.IsCardSlash(effectId) ? BattleEffectSpace.ScreenCenter : BattleEffectSpace.World;
+        int ownerDelay = owner is null
+            ? 2
+            : animations.FrameDelay(owner.Status.SpeciesId, owner.Animation, owner.Direction, owner.FrameOffset);
+        var timeline = space == BattleEffectSpace.World
+            ? BattleEffectTimelineTable.Instance.Find(effectId, direction, ownerDelay)
+            : null;
         var effect = new BattleEffect(effectId, path, space, worldX, worldY, direction, owner,
-            BattleEffectSprites.MotionOf(effectId, direction), animations.EffectFrameCount(path), animations);
+            BattleEffectSprites.MotionOf(effectId, direction), animations.EffectFrameCount(path), animations, timeline);
         _effects.Add(effect);
         return effect;
     }

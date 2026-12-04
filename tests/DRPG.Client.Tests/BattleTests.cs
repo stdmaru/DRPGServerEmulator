@@ -397,6 +397,55 @@ public sealed class BattleTests
     }
 
     [Fact]
+    public void Effect_timelines_are_paced_by_the_owner_frame_delay()
+    {
+        // ✅ 0x02 facing 7: frames 6..11, the first lasts d steps and the others d + 1; 0x80: every frame d + 1 (first extra 1)
+        var two = BattleEffectTimelineTable.Instance.Find(0x02, Direction.SouthEast);
+        Assert.NotNull(two);
+        Assert.Equal((EffectTimelinePacing.Advances, 0), (two.Pacing, two.FirstExtra));
+        Assert.Equal([6, 7, 8, 9, 10, 11], two.Rows.Select(r => (int)r.Frame));
+        var eighty = BattleEffectTimelineTable.Instance.Find(0x80, Direction.NorthWest);
+        Assert.NotNull(eighty);
+        Assert.Equal((EffectTimelinePacing.Advances, 1, 12), (eighty.Pacing, eighty.FirstExtra, eighty.Rows.Length));
+        // ✅ 0x100 goes through 0x00a9f6c2 and rewrites its speed every step: with delay 1 the frames alternate 2 and 1 steps,
+        //    with delay 2 every frame lasts 1 step; delays past 5 use 5
+        var slow = BattleEffectTimelineTable.Instance.Find(0x100, Direction.SouthEast, 1);
+        var fast = BattleEffectTimelineTable.Instance.Find(0x100, Direction.SouthEast, 2);
+        Assert.NotNull(slow);
+        Assert.NotNull(fast);
+        Assert.Equal(EffectTimelinePacing.PerDelay, slow.Pacing);
+        Assert.Equal([24, 24, 25, 26, 26, 27], slow.Rows.Take(6).Select(r => (int)r.Frame));
+        Assert.Equal([24, 25, 26, 27], fast.Rows.Take(4).Select(r => (int)r.Frame));
+        Assert.Same(BattleEffectTimelineTable.Instance.Find(0x100, Direction.SouthEast, 5),
+            BattleEffectTimelineTable.Instance.Find(0x100, Direction.SouthEast, 9));
+
+        var owner = new BattleCombatant(MakeDigimon(PlayerSer, "Agumon", 10, 12, 2, 300, 300), BattleTeamSide.Player, 0, false,
+            new FakeAnimations(delay: 1));
+        int Steps(int id, Direction direction, List<int> frames)
+        {
+            var effect = new BattleEffect(id, "x.spr", BattleEffectSpace.World, 0, 0, direction, owner,
+                BattleEffectSprites.MotionOf(id, direction), 12, new FakeAnimations(delay: 1),
+                BattleEffectTimelineTable.Instance.Find(id, direction));
+            Assert.True(effect.HasTimeline);
+            Assert.Equal(-1, effect.FrameIndex);
+            int steps = 0;
+            for (; !effect.Finished; steps++)
+            {
+                effect.Step();
+                if (!effect.Finished)
+                    frames.Add(effect.FrameIndex);
+            }
+            return steps - 1;
+        }
+        var drawn = new List<int>();
+        Assert.Equal(11, Steps(0x02, Direction.SouthEast, drawn));
+        Assert.Equal([6, 7, 7, 8, 8, 9, 9, 10, 10, 11, 11], drawn);
+        drawn.Clear();
+        Assert.Equal(24, Steps(0x80, Direction.NorthWest, drawn));
+        Assert.Equal([0, 0, 1, 1], drawn.Take(4));
+    }
+
+    [Fact]
     public void Miss_steps_aside_and_walks_back_and_damage_zero_shows_miss()
     {
         var player = MakeDigimon(PlayerSer, "Agumon", 10, 12, 2, 300, 300);

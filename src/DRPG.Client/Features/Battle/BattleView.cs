@@ -214,8 +214,8 @@ public sealed class BattleView(IFieldSprites sprites, UiSprites ui, EntityPlates
             if (eff.FrameIndex < 0 || eff.FrameIndex >= frames.Length)
                 continue;
             var frame = frames[eff.FrameIndex];
-            int dx = eff.AnchorX - cameraX + eff.Motion.XHalves * frame.Width / 2;
-            int dy = eff.AnchorY - cameraY + eff.Motion.YHalves * frame.Height / 2;
+            int dx = eff.AnchorX - cameraX + eff.XHalves * frame.Width / 2;
+            int dy = eff.AnchorY - cameraY + eff.YHalves * frame.Height / 2;
             DrawEffectFrame(renderer, frame, dx, dy, eff.Blend, eff.Alpha);
         }
     }
