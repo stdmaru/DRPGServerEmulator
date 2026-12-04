@@ -5,67 +5,107 @@ using DRPG.Engine.Rendering;
 
 namespace DRPG.Client.Data;
 
-/// <summary>The parts of a dressed tamer in draw order (a null part is the body's own frame) and the shadow to draw under them.</summary>
+/// <summary>What a part of the paper doll draws.</summary>
+public enum TamerPartKind
+{
+    /// <summary>The shadow layer (the costume's, or the body's), with the <c>shadow</c> option on a map that has it.</summary>
+    Shadow,
+    /// <summary>The body's own frame.</summary>
+    Body,
+    /// <summary>A piece of clothing or a costume, by the body's frame.</summary>
+    Frames,
+    /// <summary>✅ <c>0x009a6b00</c>: the glove effect drawn behind.</summary>
+    GlovesBack,
+    /// <summary>✅ <c>0x009a6d00</c>: the glove effect drawn in front.</summary>
+    GlovesFront,
+}
+
+public readonly record struct TamerPart(TamerPartKind Kind, IReadOnlyList<ITexture>? Frames = null)
+{
+    public static TamerPart Shadow { get; } = new(TamerPartKind.Shadow);
+    public static TamerPart Body { get; } = new(TamerPartKind.Body);
+    public static TamerPart GlovesBack { get; } = new(TamerPartKind.GlovesBack);
+    public static TamerPart GlovesFront { get; } = new(TamerPartKind.GlovesFront);
+
+    public static TamerPart Of(IReadOnlyList<ITexture> frames) => new(TamerPartKind.Frames, frames);
+}
+
+/// <summary>The parts of a dressed tamer in draw order and the shadow frames to draw for <see cref="TamerPartKind.Shadow"/>.</summary>
 /// <param name="Shadow">The costume's shadow frames; null draws the body's.</param>
-/// <param name="HasShadow">False when nothing is drawn at all (a costume the table does not know).</param>
-public sealed record DressedTamer(IReadOnlyList<IReadOnlyList<ITexture>?> Parts, IReadOnlyList<ITexture>? Shadow, bool HasShadow);
+/// <param name="Gloves">✅ The row of the raw glove id (<c>0x00b1ec30</c>), for the glove effects; null without one.</param>
+public sealed record DressedTamer(IReadOnlyList<TamerPart> Parts, IReadOnlyList<ITexture>? Shadow, AvatarRow? Gloves);
 
 /// <summary>
 /// ✅ <c>0x0099fb90</c> with the map drawn plainly (mode 0): which sprites dress a tamer, in order. Each piece is the tamer's default
 /// <c>Sprite\a_NN_%02d_00.spr</c> when its id is 0, the <c>Avatar</c> row's <c>Sprite\&lt;name&gt;.spr</c> otherwise
-/// (<c>0x00b229e0</c>, formatted with the tamer id when the row is per tamer). ❓ The map draw modes 1 and 2 (blended passes), the
-/// glove effects (<c>0x009a6b00</c> / <c>0x009a6d00</c>, gloves with column 9 ≠ 0) and the wings, floating effect and emblem
-/// (<c>0x009a25e0</c>, <c>0x009a3fd0</c> …) are not drawn.
+/// (<c>0x00b229e0</c>, formatted with the tamer id when the row is per tamer). The wings, floating effect, emblem and glove effects are
+/// <see cref="TamerEffects"/>. ❓ The map draw modes 1 and 2 (blended passes) are not done.
 /// </summary>
 public sealed class TamerDresser(int tamerId, AvatarTable avatars, Func<string, IReadOnlyList<ITexture>?> open)
 {
+    /// <summary>✅ The tamer bodies' <c>.ani</c> anchor (every frame of <c>a_00..a_03</c>): the entity point is the body corner + this.</summary>
+    public const int AnchorX = 120, AnchorY = 162;
+
     private readonly Dictionary<string, IReadOnlyList<ITexture>?> _loaded = new(StringComparer.OrdinalIgnoreCase);
 
     public DressedTamer Dress(TamerOutfit outfit)
     {
-        var parts = new List<IReadOnlyList<ITexture>?>();
+        var parts = new List<TamerPart>();
+        var gloves = outfit.RawGloves == 0 ? null : avatars.Find(AvatarTable.Gloves, outfit.RawGloves);
         if (outfit.Costume != 0)
         {
-            // ✅ 0x00b1d0f0: a costume the table does not know draws nothing, not even the body or its shadow
+            // ✅ 0x00b1d0f0: a costume the table does not know draws nothing, not even the body, its shadow or the glove effects
             if (avatars.Find(AvatarTable.Costume, outfit.Costume) is not { } costume)
-                return new DressedTamer(parts, null, HasShadow: false);
+                return new DressedTamer(parts, null, null);
             // ✅ column 5 == 0: the body and the clothes, as without a costume
             if (costume.Visible)
-                return InCostume(costume, outfit, parts);
+                return InCostume(costume, outfit, gloves, parts);
         }
-        parts.Add(null);
+        parts.Add(TamerPart.Shadow);
+        parts.Add(TamerPart.Body);
+        if (gloves is not null)
+            parts.Add(TamerPart.GlovesBack);                    // ✅ 0x0099fb90: before the shoes
         Shoes(parts, outfit.Shoes, outfit.Socks, front: false);
         Add(parts, Pants(outfit.Pants));
         Shoes(parts, outfit.Shoes, outfit.Socks, front: true);
         Gloves(parts, outfit.Gloves);
         Jacket(parts, outfit.Jacket, outfit.Shirt);
         Add(parts, Hat(outfit.Hat));
-        return new DressedTamer(parts, null, HasShadow: true);
+        if (gloves is not null)
+            parts.Add(TamerPart.GlovesFront);
+        return new DressedTamer(parts, null, gloves);
     }
 
     /// <summary>
     /// ✅ <c>0x00b1d0f0</c>: a costume replaces the body and the clothes (a missing sprite leaves the body alone). Modes 5, 6 and 10 draw
     /// the bare hands, then the body unless the costume is per tamer, then the costume, then a sprite of the hat cache (<c>DAT_010e8444</c>,
     /// <c>0x00b1d6f0</c>): mode 5 its overlay (column 11, put there by <c>0x00b22b90</c> under tamer + item·10, so found only when the
-    /// costume is not per tamer), mode 6 the default hat (key = tamer id) and mode 10 the equipped hat (<c>0x00b1df90</c>).
+    /// costume is not per tamer), mode 6 the default hat (key = tamer id) and mode 10 the equipped hat (<c>0x00b1df90</c>). Except in mode 9,
+    /// the glove effects come before the shadow and after everything.
     /// </summary>
-    private DressedTamer InCostume(AvatarRow costume, TamerOutfit outfit, List<IReadOnlyList<ITexture>?> parts)
+    private DressedTamer InCostume(AvatarRow costume, TamerOutfit outfit, AvatarRow? gloves, List<TamerPart> parts)
     {
         var frames = Equipped(costume);
+        bool gloveEffects = gloves is not null && costume.Mode != 9;
+        if (gloveEffects)
+            parts.Add(TamerPart.GlovesBack);
+        parts.Add(TamerPart.Shadow);
         if (costume.Mode is 5 or 6 or 10)
         {
             Add(parts, Default(AvatarTable.Gloves));
             if (!costume.PerTamer)
-                parts.Add(null);
+                parts.Add(TamerPart.Body);
         }
-        parts.Add(frames);
+        parts.Add(frames is null ? TamerPart.Body : TamerPart.Of(frames));
         if (costume.Mode == 5 && !costume.PerTamer)
             Add(parts, Load(SpritePath(costume.AltSprite, formatted: true)));
         else if (costume.Mode == 6)
             Add(parts, Default(AvatarTable.Hat));
         else if (costume.Mode == 10)
             Add(parts, Hat(outfit.Hat));
-        return new DressedTamer(parts, (frames as SpriteFrames)?.Shadow, HasShadow: true);
+        if (gloveEffects)
+            parts.Add(TamerPart.GlovesFront);
+        return new DressedTamer(parts, (frames as SpriteFrames)?.Shadow, gloves);
     }
 
     /// <summary>✅ <c>0x00b1e630</c>: no visibility column; a missing sprite draws nothing.</summary>
@@ -76,7 +116,7 @@ public sealed class TamerDresser(int tamerId, AvatarTable avatars, Func<string, 
     /// ✅ <c>0x00b1e460</c>, called behind the pants and again in front: the default shoes are drawn in both passes, an equipped pair in
     /// front with mode 1 and behind otherwise. The socks come just before the shoes behind, unless the shoes are mode 1 or 2.
     /// </summary>
-    private void Shoes(List<IReadOnlyList<ITexture>?> parts, int item, int socks, bool front)
+    private void Shoes(List<TamerPart> parts, int item, int socks, bool front)
     {
         if (item == 0)
         {
@@ -100,9 +140,9 @@ public sealed class TamerDresser(int tamerId, AvatarTable avatars, Func<string, 
 
     /// <summary>
     /// ✅ <c>0x00b1da70</c>: no visibility column; column 7 == 0 draws the bare hands first, and column 9 ≠ 0 leaves the glove itself to
-    /// its effect (❓ not drawn). A missing sprite draws nothing, the hands included.
+    /// its effect (<see cref="TamerEffects.DrawGloves"/>). A missing sprite draws nothing, the hands included.
     /// </summary>
-    private void Gloves(List<IReadOnlyList<ITexture>?> parts, int item)
+    private void Gloves(List<TamerPart> parts, int item)
     {
         if (item == 0)
         {
@@ -123,7 +163,7 @@ public sealed class TamerDresser(int tamerId, AvatarTable avatars, Func<string, 
     /// ✅ <c>0x00b1cf10</c> draws the shirt (<c>0x00b1e2c0</c>) and then the jacket. The default jacket covers only the default shirt (or no
     /// shirt): a shirt of its own, or one the table or the pack lacks, hides it.
     /// </summary>
-    private void Jacket(List<IReadOnlyList<ITexture>?> parts, int item, int shirtItem)
+    private void Jacket(List<TamerPart> parts, int item, int shirtItem)
     {
         var shirt = Visible(AvatarTable.Shirt, shirtItem);
         Add(parts, shirt.Frames);
@@ -180,10 +220,10 @@ public sealed class TamerDresser(int tamerId, AvatarTable avatars, Func<string, 
         return frames;
     }
 
-    /// <summary>Adds a piece that is there; a null here would be read as the body.</summary>
-    private static void Add(List<IReadOnlyList<ITexture>?> parts, IReadOnlyList<ITexture>? frames)
+    /// <summary>Adds a piece that is there.</summary>
+    private static void Add(List<TamerPart> parts, IReadOnlyList<ITexture>? frames)
     {
         if (frames is not null)
-            parts.Add(frames);
+            parts.Add(TamerPart.Of(frames));
     }
 }

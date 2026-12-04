@@ -7,8 +7,13 @@ using DRPG.Shared.Formats.Sprite;
 
 namespace DRPG.Client.Data;
 
-/// <summary>Opens the <c>.ani</c> + <c>.spr</c> pairs of the pack for the scenes. A missing or broken pair is null, never an error.</summary>
-public sealed class AnimatedSprites(PackArchive resource, SpriteStore sprites, Action<string> log, AvatarTable? avatars = null) : IFieldSprites
+/// <summary>
+/// Opens the <c>.ani</c> + <c>.spr</c> pairs of the pack for the scenes. A missing or broken pair is null, never an error. The tamers are
+/// dressed by <paramref name="avatars"/> and decorated by <paramref name="effects"/> (<see cref="AvatarTable.Empty"/> and
+/// <see cref="OutfitEffectTable.Empty"/> where the scene draws the default clothes only).
+/// </summary>
+public sealed class AnimatedSprites(PackArchive resource, SpriteStore sprites, Action<string> log, AvatarTable avatars, OutfitEffectTable effects)
+    : IFieldSprites
 {
     /// <summary>✅ <c>0x00b46120</c>: the file used when a species has no animation of its own.</summary>
     public const string FallbackDigimon = "Sprite\\065_1.ani";
@@ -78,8 +83,9 @@ public sealed class AnimatedSprites(PackArchive resource, SpriteStore sprites, A
     {
         if (tamerId < 1 || Open($"Sprite\\a_{tamerId - 1:00}.ani") is not { } body)
             return null;
-        var dressed = new TamerDresser(tamerId, avatars ?? AvatarTable.Empty, OpenSprite).Dress(outfit);
-        return new TamerDoll(body, dressed.Parts, dressed.Shadow, dressed.HasShadow);
+        var dressed = new TamerDresser(tamerId, avatars, OpenSprite).Dress(outfit);
+        var decorations = new TamerEffects(effects, outfit.Emblem, outfit.Floating, outfit.Wings, outfit.RawCostume, dressed.Gloves, OpenSprite, Open);
+        return new TamerDoll(body, dressed, decorations);
     }
 
     public IReadOnlyList<ITexture>? OpenEffect(string path) => OpenSprite(path);
@@ -104,35 +110,64 @@ public sealed class AnimatedSprites(PackArchive resource, SpriteStore sprites, A
 }
 
 /// <summary>
-/// A tamer as the field and the character selection draw it: the animated body (its timing drives every part) and the parts drawn
-/// by its frame, in order; a null part is the body's own frame (a costume may replace it or draw it between other parts).
+/// A tamer as the field and the character selection draw it: the animated body (its timing drives every part), the parts drawn by its
+/// frame in order (<see cref="TamerDresser"/>) and the wings, floating effect, emblem and glove effects around them (<see cref="TamerEffects"/>).
 /// </summary>
-public sealed class TamerDoll(
-    SpriteAnimator body, IReadOnlyList<IReadOnlyList<ITexture>?> parts, IReadOnlyList<ITexture>? shadow = null, bool hasShadow = true)
+public sealed class TamerDoll(SpriteAnimator body, DressedTamer dressed, TamerEffects effects)
 {
     public SpriteAnimator Body { get; } = body;
 
-    public IReadOnlyList<IReadOnlyList<ITexture>?> Parts { get; } = parts;
+    public IReadOnlyList<TamerPart> Parts => dressed.Parts;
+
+    public TamerEffects Effects { get; } = effects;
+
+    /// <summary>The facing (0..7) the effects are drawn for; the field sets it from the tamer's animator each step.</summary>
+    public int Direction { get; set; }
 
     /// <summary>The clothes and costume frames, without the body.</summary>
-    public IEnumerable<IReadOnlyList<ITexture>> Layers => Parts.OfType<IReadOnlyList<ITexture>>();
+    public IEnumerable<IReadOnlyList<ITexture>> Layers =>
+        Parts.Where(part => part.Kind == TamerPartKind.Frames).Select(part => part.Frames!);
+
+    /// <summary>One logic step of the effect counters (<c>0x00864810</c>).</summary>
+    public void Step() => Effects.Step();
 
     /// <summary>
-    /// ✅ <c>0x0099fb90</c>: every part by the top-left corner of the frame at the same point; a part without that frame is skipped.
-    /// With the <c>shadow</c> option, on a map that allows it (<paramref name="mapHasShadow"/>, <see cref="World.SpriteEffects.TamerHasShadow"/>),
-    /// <c>0x00b1d0f0</c> first draws the shadow layer at the same corner, blended at 14/32 (<see cref="SpriteOptions.DrawBlended"/>):
-    /// the costume's when its sprite has one, the body's otherwise; the clothes have none of their own.
+    /// ✅ <c>0x0099fb90</c> with the body's top-left corner at (<paramref name="x"/>, <paramref name="y"/>): the effects behind, then every
+    /// part by the corner of the frame at the same point (a part without that frame is skipped), then the effects in front. With the
+    /// <c>shadow</c> option, on a map that allows it (<paramref name="mapHasShadow"/>, <see cref="World.SpriteEffects.TamerHasShadow"/>),
+    /// the shadow part is drawn at the same corner blended at 14/32 (<see cref="SpriteOptions.DrawBlended"/>): the costume's when its sprite
+    /// has one, the body's otherwise; the clothes have none of their own.
     /// </summary>
     public void Draw(IRenderer renderer, int x, int y, SpriteOptions options, bool mapHasShadow)
     {
         int frame = Body.Frame;
-        if (hasShadow && options.Shadow && mapHasShadow && (FrameOf(shadow, frame) ?? Body.ShadowTexture) is { } bodyShadow)
-            options.DrawBlended(renderer, bodyShadow, x, y, World.SpriteEffects.NormalAlpha);
+        int entityX = x + TamerDresser.AnchorX, entityY = y + TamerDresser.AnchorY;
+        Effects.DrawBack(renderer, entityX, entityY, frame, Direction, options);
         foreach (var part in Parts)
         {
-            if ((part is null ? Body.Texture : FrameOf(part, frame)) is { } texture)
-                renderer.Draw(texture, x, y);
+            switch (part.Kind)
+            {
+                case TamerPartKind.Shadow:
+                    if (options.Shadow && mapHasShadow && (FrameOf(dressed.Shadow, frame) ?? Body.ShadowTexture) is { } shadow)
+                        options.DrawBlended(renderer, shadow, x, y, World.SpriteEffects.NormalAlpha);
+                    break;
+                case TamerPartKind.Body:
+                    if (Body.Texture is { } texture)
+                        renderer.Draw(texture, x, y);
+                    break;
+                case TamerPartKind.Frames:
+                    if (FrameOf(part.Frames, frame) is { } piece)
+                        renderer.Draw(piece, x, y);
+                    break;
+                case TamerPartKind.GlovesBack:
+                case TamerPartKind.GlovesFront:
+                    int walkStart = Body.Ani.Range(World.FieldAnimator.Walk, Direction).Start;
+                    Effects.DrawGloves(renderer, part.Kind == TamerPartKind.GlovesFront, entityX, entityY, frame, Direction, Body.Animation,
+                        walkStart, options);
+                    break;
+            }
         }
+        Effects.DrawFront(renderer, entityX, entityY, frame, Direction, options);
     }
 
     private static ITexture? FrameOf(IReadOnlyList<ITexture>? frames, int frame) =>

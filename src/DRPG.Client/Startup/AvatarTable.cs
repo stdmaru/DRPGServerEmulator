@@ -10,8 +10,12 @@ namespace DRPG.Client.Startup;
 /// <param name="KeepsBareHands">✅ Column 7 (<c>+0x2a</c>) of gloves: 0 also draws the tamer's bare hands under the glove.</param>
 /// <param name="Sprite">✅ Column 8 (<c>+0x2c</c>): the file <c>Sprite\&lt;name&gt;.spr</c> (<c>0x00b229e0</c>).</param>
 /// <param name="Mode">✅ Column 9 (<c>+0x44</c>): how the piece is drawn (shoes 1 in front, 2 without socks; gloves ≠ 0 by an effect; costumes 5, 6, 9, 10).</param>
-/// <param name="AltSprite">✅ Column 11 (<c>+0x4c</c>): the overlay a mode-5 costume draws over itself (<c>0x00b22b90</c>), a format of the tamer id.</param>
-public sealed record AvatarRow(int ItemId, int Type, bool Visible, bool PerTamer, bool KeepsBareHands, string Sprite, int Mode, string AltSprite);
+/// <param name="AltSprite">✅ Column 11 (<c>+0x4c</c>): the overlay a mode-5 costume draws over itself (<c>0x00b22b90</c>), a format of the tamer id;
+/// the hand sprite of gloves with an effect (<c>0x00b22e90</c>, <c>&lt;name&gt;.spr</c> with its folder).</param>
+/// <param name="Effect1">✅ Column 12 (<c>+0x64</c>): the first glow of gloves with an effect.</param>
+/// <param name="Effect2">✅ Column 13 (<c>+0x7c</c>): the second glow of gloves with an effect.</param>
+public sealed record AvatarRow(int ItemId, int Type, bool Visible, bool PerTamer, bool KeepsBareHands, string Sprite, int Mode, string AltSprite,
+    string Effect1 = "0", string Effect2 = "0");
 
 /// <summary>✅ <c>Avatar</c> (table group 16, <c>avatar_us.dat</c>): how each wearable item dresses the tamer (<c>0x0099fb90</c>).</summary>
 public sealed class AvatarTable
@@ -53,7 +57,9 @@ public sealed class AvatarTable
                 (byte)Number(row, 7, line) == 0,
                 row[8],
                 Number(row, 9, line),
-                row[11]);
+                row[11],
+                row.Length > 12 ? row[12] : "0",
+                row.Length > 13 ? row[13] : "0");
             parsed.TryAdd((avatar.Type, avatar.ItemId), avatar);
         }
         return new AvatarTable(parsed);

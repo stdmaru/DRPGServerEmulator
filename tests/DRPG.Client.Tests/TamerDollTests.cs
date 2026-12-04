@@ -10,11 +10,14 @@ public sealed class TamerDollTests
 {
     private static readonly SpriteOptions NoShadow = SpriteOptions.Default with { Shadow = false };
 
+    private static AnimatedSprites Sprites(SceneFixture fixture) =>
+        new(fixture.Resource, fixture.Sprites, fixture.Log.Add, DRPG.Client.Startup.AvatarTable.Empty, OutfitEffectTable.Empty);
+
     [Fact]
     public void The_tamer_is_the_body_and_its_default_clothes_in_the_original_order_all_by_the_same_corner()
     {
         using var fixture = new SceneFixture();
-        var animated = new AnimatedSprites(fixture.Resource, fixture.Sprites, fixture.Log.Add);
+        var animated = Sprites(fixture);
         var doll = animated.OpenTamer(1)!;
 
         doll.Draw(fixture.Renderer, 10, 20, NoShadow, mapHasShadow: true);
@@ -29,7 +32,7 @@ public sealed class TamerDollTests
     public void A_layer_without_the_frame_of_the_body_is_skipped()
     {
         using var fixture = new SceneFixture();
-        var doll = new AnimatedSprites(fixture.Resource, fixture.Sprites, fixture.Log.Add).OpenTamer(1)!;
+        var doll = Sprites(fixture).OpenTamer(1)!;
         doll.Body.Restart(SpriteAnimator.Selected);         // frame 8: a_19 has only 4 frames
 
         doll.Draw(fixture.Renderer, 0, 0, NoShadow, mapHasShadow: true);
@@ -42,7 +45,7 @@ public sealed class TamerDollTests
     public void Only_the_frames_that_are_drawn_are_uploaded()
     {
         using var fixture = new SceneFixture();
-        var doll = new AnimatedSprites(fixture.Resource, fixture.Sprites, fixture.Log.Add).OpenTamer(1)!;
+        var doll = Sprites(fixture).OpenTamer(1)!;
         var clothes = Assert.IsType<SpriteFrames>(doll.Layers.First());
         Assert.Equal(0, clothes.Uploaded);       // opening the screen uploads nothing (it froze for 2 s uploading all)
 
@@ -56,7 +59,7 @@ public sealed class TamerDollTests
     public void With_the_shadow_the_body_shadow_is_drawn_first_blended_at_the_same_corner()
     {
         using var fixture = new SceneFixture();
-        var doll = new AnimatedSprites(fixture.Resource, fixture.Sprites, fixture.Log.Add).OpenTamer(1)!;
+        var doll = Sprites(fixture).OpenTamer(1)!;
 
         doll.Draw(fixture.Renderer, 10, 20, SpriteOptions.Default, mapHasShadow: true);
 
@@ -70,7 +73,7 @@ public sealed class TamerDollTests
     public void A_map_without_the_tamer_shadow_draws_none_even_with_the_option()
     {
         using var fixture = new SceneFixture();
-        var doll = new AnimatedSprites(fixture.Resource, fixture.Sprites, fixture.Log.Add).OpenTamer(1)!;
+        var doll = Sprites(fixture).OpenTamer(1)!;
 
         doll.Draw(fixture.Renderer, 0, 0, SpriteOptions.Default, mapHasShadow: false);
 
@@ -82,7 +85,7 @@ public sealed class TamerDollTests
     public void Without_the_alpha_option_the_shadow_is_drawn_plain()
     {
         using var fixture = new SceneFixture();
-        var doll = new AnimatedSprites(fixture.Resource, fixture.Sprites, fixture.Log.Add).OpenTamer(1)!;
+        var doll = Sprites(fixture).OpenTamer(1)!;
 
         doll.Draw(fixture.Renderer, 0, 0, SpriteOptions.Default with { Alpha = false }, mapHasShadow: true);
 
@@ -97,6 +100,6 @@ public sealed class TamerDollTests
     public void A_tamer_without_a_body_is_not_drawn(int tamerId)
     {
         using var fixture = new SceneFixture();
-        Assert.Null(new AnimatedSprites(fixture.Resource, fixture.Sprites, fixture.Log.Add).OpenTamer(tamerId));
+        Assert.Null(Sprites(fixture).OpenTamer(tamerId));
     }
 }

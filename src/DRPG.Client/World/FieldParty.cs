@@ -105,6 +105,11 @@ public sealed class FieldParty
         collision.Move(tamerCell, Tamer.Cell, TamerSerial);
         TamerAnimation?.Follow(Tamer);
         TamerAnimation?.Step();
+        if (TamerDoll is not null && TamerAnimation is not null)
+        {
+            TamerDoll.Direction = (int)TamerAnimation.Direction;
+            TamerDoll.Step();                                             // ✅ 0x00864810: the effect counters, once per step
+        }
 
         if (Partner is null)
             return;

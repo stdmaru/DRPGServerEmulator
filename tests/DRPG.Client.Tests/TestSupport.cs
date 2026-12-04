@@ -21,7 +21,7 @@ internal sealed class FakeTexture(int width, int height) : ITexture
 /// <summary>An <see cref="IRenderer"/> that records the draw calls of a frame.</summary>
 internal sealed class FakeRenderer : IRenderer
 {
-    public sealed record DrawCall(FakeTexture Texture, int X, int Y, int? PartWidth = null, int Alpha = IRenderer.OpaqueAlpha, int? PartHeight = null, bool Halved = false, bool Additive = false);
+    public sealed record DrawCall(FakeTexture Texture, int X, int Y, int? PartWidth = null, int Alpha = IRenderer.OpaqueAlpha, int? PartHeight = null, bool Halved = false, bool Additive = false, int InverseMultiply = 0);
 
     private bool _inWorld;
     private UiGroup _uiGroup = UiGroup.TopLeft;
@@ -84,6 +84,12 @@ internal sealed class FakeRenderer : IRenderer
     {
         var (rx, ry) = Resolve(x, y);
         Draws.Add(new DrawCall((FakeTexture)texture, rx, ry, Additive: true));
+    }
+
+    public void DrawInverseMultiply(ITexture texture, int x, int y, byte strength = 255)
+    {
+        var (rx, ry) = Resolve(x, y);
+        Draws.Add(new DrawCall((FakeTexture)texture, rx, ry, InverseMultiply: strength));
     }
 
     public List<int> Darkens { get; } = [];

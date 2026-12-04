@@ -360,6 +360,19 @@ public sealed unsafe class SdlRenderer : IRenderer
         SDL_SetTextureBlendMode(t.Handle, SDL_BlendMode.SDL_BLENDMODE_BLEND);
     }
 
+    public void DrawInverseMultiply(ITexture texture, int x, int y, byte strength = 255)
+    {
+        var t = (Texture)texture;
+        var mode = SDL_ComposeCustomBlendMode(
+            SDL_BlendFactor.SDL_BLENDFACTOR_ZERO, SDL_BlendFactor.SDL_BLENDFACTOR_ONE_MINUS_SRC_COLOR, SDL_BlendOperation.SDL_BLENDOPERATION_ADD,
+            SDL_BlendFactor.SDL_BLENDFACTOR_ZERO, SDL_BlendFactor.SDL_BLENDFACTOR_ONE, SDL_BlendOperation.SDL_BLENDOPERATION_ADD);
+        SDL_SetTextureBlendMode(t.Handle, mode);
+        SDL_SetTextureColorMod(t.Handle, strength, strength, strength);
+        Draw(texture, x, y);
+        SDL_SetTextureColorMod(t.Handle, 255, 255, 255);
+        SDL_SetTextureBlendMode(t.Handle, SDL_BlendMode.SDL_BLENDMODE_BLEND);
+    }
+
     public void Darken(int amount)
     {
         amount = Math.Clamp(amount, 0, 255);

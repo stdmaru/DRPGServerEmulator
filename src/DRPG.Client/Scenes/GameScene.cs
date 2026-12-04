@@ -112,7 +112,7 @@ public sealed class GameScene(GameContext game, Random random) : IScene
             game.Scenes.Switch(SceneId.Server);
             return;
         }
-        _sprites = new AnimatedSprites(game.Resource, game.Sprites, game.Log, Data.Avatars);
+        _sprites = new AnimatedSprites(game.Resource, game.Sprites, game.Log, Data.Avatars, OutfitEffectTable.V322);
         _view = new FieldView(_sprites, game.SpriteOptions);
         _windows = new WindowManager(game.Sounds);
         _ui = new UiSprites(game);

@@ -60,7 +60,14 @@ public sealed class TamerOutfitTests
             return frames;
         }
         var dressed = new TamerDresser(tamer, Table, Open).Dress(outfit);
-        return (dressed.Parts.Select(p => p is null ? "body" : names[p]).ToList(), dressed);
+        var parts = dressed.Parts.Where(p => p.Kind != TamerPartKind.Shadow).Select(p => p.Kind switch
+        {
+            TamerPartKind.Body => "body",
+            TamerPartKind.GlovesBack => "gloves behind",
+            TamerPartKind.GlovesFront => "gloves in front",
+            _ => names[p.Frames!],
+        });
+        return (parts.ToList(), dressed);
     }
 
     [Fact]
@@ -69,7 +76,7 @@ public sealed class TamerOutfitTests
         var (parts, dressed) = Dress(default);
 
         Assert.Equal(["body", "a_15_02_00", "a_16_02_00", "a_17_02_00", "a_16_02_00", "a_18_02_00", "a_19_02_00", "a_20_02_00", "a_21_02_00"], parts);
-        Assert.True(dressed.HasShadow);
+        Assert.Equal(TamerPart.Shadow, dressed.Parts[0]);                // ✅ 0x00b1d0f0: the shadow under everything
         Assert.Null(dressed.Shadow);
     }
 
@@ -133,7 +140,7 @@ public sealed class TamerOutfitTests
         var (parts, dressed) = Dress(new TamerOutfit(2001, 3001, 4001, 5001, 6001, 7001, 8001, 7519));
 
         Assert.Equal(["a_22_02_19"], parts);                           // per tamer: a_22_%0.2d_19 of tamer 2
-        Assert.True(dressed.HasShadow);
+        Assert.Equal(TamerPart.Shadow, dressed.Parts[0]);
     }
 
     [Fact]
@@ -148,7 +155,7 @@ public sealed class TamerOutfitTests
         Assert.Equal(Dress(default).Parts, Dress(new TamerOutfit(0, 0, 0, 0, 0, 0, 0, 7526)).Parts);
         var (parts, dressed) = Dress(new TamerOutfit(0, 0, 0, 0, 0, 0, 0, 7999));
         Assert.Empty(parts);
-        Assert.False(dressed.HasShadow);
+        Assert.Empty(dressed.Parts);                                    // not even the shadow
     }
 
     [Fact]
@@ -157,6 +164,33 @@ public sealed class TamerOutfitTests
         Assert.Equal(["a_18_02_00", "body", "a_22_00_01", "a_22_02_01"], Dress(new TamerOutfit(0, 0, 0, 0, 0, 0, 0, 7501)).Parts);
         Assert.Equal(["a_18_02_00", "body", "a_22_00_02", "a_21_02_00"], Dress(new TamerOutfit(0, 0, 0, 0, 0, 0, 0, 7502)).Parts);
         Assert.Equal(["a_18_02_00", "body", "a_23_00_99", "a_21_02_01"], Dress(new TamerOutfit(0, 0, 0, 0, 0, 0, 8001, 7700)).Parts);
+    }
+
+    [Fact]
+    public void Gloves_with_an_effect_put_it_behind_the_shoes_and_after_the_hat()
+    {
+        var parts = Dress(new TamerOutfit(0, 0, 0, 5009, 0, 0, 0, 0, RawGloves: 5009)).Parts;
+
+        Assert.Equal(["body", "gloves behind", "a_15_02_00"], parts[..3]);
+        Assert.Equal(["a_21_02_00", "gloves in front"], parts[^2..]);
+    }
+
+    [Fact]
+    public void A_costume_puts_the_glove_effects_around_everything_but_mode_9_leaves_them_out()
+    {
+        var (parts, dressed) = Dress(new TamerOutfit(0, 0, 0, 5009, 0, 0, 0, 7519, RawGloves: 5009));
+        Assert.Equal(["gloves behind", "a_22_02_19", "gloves in front"], parts);
+        Assert.Equal([TamerPartKind.GlovesBack, TamerPartKind.Shadow], dressed.Parts.Take(2).Select(p => p.Kind));   // ✅ before the shadow
+        Assert.Equal(5009, dressed.Gloves?.ItemId);
+
+        Assert.DoesNotContain("gloves behind", Dress(new TamerOutfit(0, 0, 0, 5009, 0, 0, 0, 7601, RawGloves: 5009)).Parts);
+        Assert.Empty(Dress(new TamerOutfit(0, 0, 0, 5009, 0, 0, 0, 7999, RawGloves: 5009)).Parts);    // unknown costume: nothing at all
+    }
+
+    [Fact]
+    public void A_glove_id_the_table_does_not_know_has_no_effect()
+    {
+        Assert.Null(Dress(new TamerOutfit(0, 0, 0, 0, 0, 0, 0, 0, RawGloves: 123456)).Dressed.Gloves);
     }
 
     private static CharacterDataPacket Wearing(params (int Slot, uint Id)[] items)
@@ -173,9 +207,18 @@ public sealed class TamerOutfitTests
     {
         var outfit = TamerOutfit.Of(Wearing((2, 2001), (3, 30_010_101), (8, 8001), (9, 75_190_000)));
 
-        Assert.Equal(new TamerOutfit(2001, 3001, 0, 0, 0, 0, 8001, 7519), outfit);
+        Assert.Equal(new TamerOutfit(2001, 3001, 0, 0, 0, 0, 8001, 7519, RawCostume: 75_190_000), outfit);
         // the hat limit is 80 010 100: 80 010 000 itself is not reduced
         Assert.Equal(80_010_000, TamerOutfit.Of(Wearing((8, 80_010_000))).Hat);
+    }
+
+    [Fact]
+    public void The_wings_floating_effect_and_emblem_are_tail_slots_17_to_19_read_raw()
+    {
+        var outfit = TamerOutfit.Of(Wearing((5, 50_090_000), (17, 9300), (18, 9706), (19, 9673)));
+
+        Assert.Equal((9300, 9706, 9673), (outfit.Wings, outfit.Floating, outfit.Emblem));
+        Assert.Equal((5009, 50_090_000), (outfit.Gloves, outfit.RawGloves));
     }
 
     [Theory]

@@ -1,5 +1,6 @@
 using DRPG.Client.Data;
 using DRPG.Client.Net;
+using DRPG.Client.Startup;
 using DRPG.Client.Text;
 using DRPG.Client.Ui;
 using DRPG.Engine.Platform;
@@ -92,7 +93,7 @@ public sealed class CharacterSelectScene(GameContext game, Random random) : ISce
         _exchange = new Button(sprites.Gui("dr2_ch_000_009"), ExchangeX, ButtonsY);
         _gameStart = new Button(sprites.Gui("dr2_ch_000_007"), GameStartX, GameStartY);
         _back = new Button(sprites.Gui("dr2_ch_000_008"), BackX, BackY);
-        _animated = new AnimatedSprites(game.Resource, sprites, game.Log);
+        _animated = new AnimatedSprites(game.Resource, sprites, game.Log, AvatarTable.Empty, OutfitEffectTable.Empty);       // ✅ scene 4: no effects
         _box = new MessageBox(sprites.Load("gui\\dr2_in_000_003.spr"), game.Text);
         _createPanel = new CharacterCreatePanel(game, _animated, random);
         _createPanel.Init();

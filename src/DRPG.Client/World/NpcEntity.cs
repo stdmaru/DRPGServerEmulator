@@ -43,6 +43,7 @@ public sealed class NpcEntity(Serial serial, int npcId, string name, Cell cell, 
 
     private void StepAvatar(TamerDoll avatar)
     {
+        avatar.Direction = (int)Direction;
         var range = avatar.Body.Ani.Range(FieldAnimator.Standing, (int)Direction);
         if (range.Count == 0)
             range = avatar.Body.Ani.Range(FieldAnimator.Standing, 0);
