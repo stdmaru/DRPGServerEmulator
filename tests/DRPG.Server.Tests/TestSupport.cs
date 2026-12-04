@@ -175,6 +175,15 @@ internal static class TestSupport
     /// <summary>Opcodes enviados (na ordem) e esvazia a fila.</summary>
     public static List<ushort> SentOpcodes(this Session session) =>
         session.DrainOutgoing().Select(f => PacketHeader.Read(f).Opcode).ToList();
+
+    /// <summary>The refusals of 0x91 sent (uid 0 in the record): the item id each one carries (0 = all zeros).</summary>
+    public static List<uint> SentMoveRefusals(this Session session)
+    {
+        var frames = session.DrainOutgoing();
+        Assert.All(frames, f => Assert.Equal((ushort)MapOpcode.ItemDropGet, PacketHeader.Read(f).Opcode));
+        Assert.All(frames, f => Assert.Equal(0u, BitConverter.ToUInt32(f, PacketHeader.Length + 20)));
+        return frames.Select(f => BitConverter.ToUInt32(f, PacketHeader.Length + 24)).ToList();
+    }
 }
 
 internal sealed class ManualTime(DateTimeOffset start) : TimeProvider

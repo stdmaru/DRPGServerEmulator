@@ -86,6 +86,7 @@ public class PacketSizeTests
             (new Unknown7FPacket(0x3D), 2708),
             (new CardMovePacket(header, item), 172),                   // ✅ v322 (0x90)
             (new ItemMovePacket(header, item), 236),                   // ✅ v322 (0x91)
+            (new ItemMoveRefusedPacket(header, item), 236),            // ✅ v322 (0x91, recusa)
             (new ItemDestroyPacket(header, item), 240),                // ✅ v322 (0xBD)
             (new BattleItemReceivePacket([item]), 444),                // ✅ v322 (0xC8)
             (new InventoryRefreshPacket(character), 4424),             // ✅ v322 (0xFC)
