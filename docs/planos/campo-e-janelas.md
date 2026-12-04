@@ -14,15 +14,12 @@
 
 ## Fixes
 
-### F1. NPCs de missão somem depois da batalha e não voltam — ❓ não reproduzido
-- **Fase A (2026-12-04):** o servidor não manda `0x09` em lugar nenhum (só existe no `DRPG.Shared`), então os NPCs que o dono vê são os da tabela (`npc_info_us`, col. 9 = 1). O fim de batalha do original (`0x00ab9df0`, `0x00aba0e0` modo 1) não mexe na lista de NPCs, e o cliente novo também não: o teste de cena `GameSceneTests.F1_table_npcs_are_still_on_the_map_after_a_battle` (entra num mapa com um NPC, luta contra o servidor falso, volta) passa com o NPC na mesma área. Falta saber do dono **qual mapa e qual NPC**, se o nome some junto e se o NPC volta ao trocar de mapa, para reproduzir.
+### F1. Painéis de missão (canto inferior esquerdo) não voltam depois da batalha — ✅ corrigido
+- **Sintoma (dono, 2026-12-04):** a interface de NPCs de evento no canto inferior esquerdo (painéis com o botão que leva ao NPC; vem do inventário `0x03` no login) some na batalha, como deveria, mas nunca volta. Na primeira leitura entendi "NPCs no mapa" — esses ficam certos (teste `GameSceneTests.F1_table_npcs_*` mantido como regressão).
+- **Causa (✅ `0x00aba0e0`):** o modo 2 (entrada na batalha) fecha a janela `0x17B` (`CWindow_QuestNotice`) e o minimapa; o modo 1 (volta) reabre as duas com `0x00b9a290(5)` e `0x00b9a290(0x17b)` quando `[DAT_0135a2fc]+6 == 0` (fora do BATTLE ZONE; senão `0x009b6030`). O cliente só reabria o minimapa. Agora `ExitBattleMode` refaz os painéis pelo inventário e abre a `0x17B`. Teste: `GameSceneTests.F1_the_quest_panels_*`.
 
-- **Sintoma:** os NPCs de missão (os que vêm pelo `S2C 0x09`) somem ao entrar em batalha (esperado) e não reaparecem ao voltar ao campo.
-- **Pista:** `FieldState.EnterArea` (`src/DRPG.Client/Features/Field/FieldState.cs`) respawna `QuestNpcs.All` do mapa ao carregar uma área (✅ `0x00ad3730` / `0x00aba410`). Conferir:
-  - se a volta da batalha passa por `EnterArea`, ou só restaura a área antiga;
-  - se `QuestNpcs` é limpo na entrada da batalha;
-  - se o servidor reenvia o `0x09` na volta e o cliente descarta.
-- **Referência:** o que o original faz no fim da batalha (`0x00b4e550` caso de saída → `0x00ab9df0`) com a lista de NPCs.
+### F5. Sair do jogo durante a batalha — ✅ corrigido
+- **Causa (✅ `0x00b4c080`):** o Esc da cena só fecha a janela do topo ou abre a de saída (6, texto `0xecc`) com `+0x80 == 1` (modo campo); em batalha (modo 2) não faz nada. O cliente abria a saída em batalha. Teste: `GameSceneTests.Escape_in_a_battle_*`. ❓ O "Exit Game" do menu de opções não foi conferido em batalha.
 
 ### F2. Forma do digimon no campo não muda depois da evolução em batalha — ✅ corrigido
 - **Causa:** no original o parceiro do campo é o próprio objeto que luta como líder (`0x00afb2a0` → `0x00866c30` põe `tamer+0x308` na batalha), então a forma final continua no mapa. O cliente novo carregava o sprite do `FieldParty` só na entrada. Agora `GameScene.ExitBattleMode` copia a espécie final do líder (`BattleState.FinalSpeciesOf`: forma atual ou o bloco ainda guardado) com `FieldParty.ChangePartnerSpecies` (recarrega o `.ani`, parado). Ver [batalha](../cliente/batalha.md#-evolução-em-batalha). Testes: `GameSceneTests.F2_*`.

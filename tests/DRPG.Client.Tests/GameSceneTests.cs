@@ -3,6 +3,7 @@ using DRPG.Client.Net;
 using DRPG.Client.Scenes;
 using DRPG.Client.Startup;
 using DRPG.Client.Text;
+using DRPG.Client.Ui;
 using DRPG.Client.World;
 using DRPG.Engine.Platform;
 using DRPG.Engine.Rendering;
@@ -62,7 +63,7 @@ public sealed class GameSceneTests : IDisposable
         _fixture.Dispose();
     }
 
-    private void UseData(int mapId = MapId, string? code = "R001", IReadOnlyList<string[]>? npcs = null)
+    private void UseData(int mapId = MapId, string? code = "R001", IReadOnlyList<string[]>? npcs = null, IReadOnlyList<string[]>? popUps = null)
     {
         var table = PackArchive.Open(_fixture.Game.Install.TablePath);
         var rows = new Dictionary<string, IReadOnlyList<string[]>>(StringComparer.OrdinalIgnoreCase)
@@ -74,6 +75,8 @@ public sealed class GameSceneTests : IDisposable
             rows["NPC_INFO"] = npcs;
             rows["Custom_AvatarNPC"] = new List<string[]> { new[] { "2" } };
         }
+        if (popUps is not null)
+            rows["Pop-UpWindow"] = popUps;
         _fixture.Game.Data = new GameData(_fixture.Resource, table, rows, new Dictionary<string, byte[]>(), new TextAttach(), new ProhibitedWords(),
             new Dictionary<string, SpriteFile>());
     }
@@ -116,23 +119,24 @@ public sealed class GameSceneTests : IDisposable
     /// The whole loading screen: the first run until the <c>0x01</c>, the fake server's character and bags, the second run until the field
     /// (or a lost world). Returns the time of the frame that ended it.
     /// </summary>
-    private ulong RunLoading(GameScene scene, CharacterDataPacket? character = null)
+    private ulong RunLoading(GameScene scene, CharacterDataPacket? character = null, InventoryDataPacket? inventory = null)
     {
         ulong t = FramesWhile(scene, 0, () => scene.Loading.Phase == LoadingPhase.PreMap);
         Pump(() => _map.Received.Count >= 4);
         _map.Send(character ?? Character());
-        _map.Send(ClientPacket.Parse<InventoryDataPacket>(new byte[InventoryDataPacket.Length.Min]));
+        _map.Send(inventory ?? ClientPacket.Parse<InventoryDataPacket>(new byte[InventoryDataPacket.Length.Min]));
         Pump(() => _session!.Step == WorldStep.DataReady);
         t = FramesWhile(scene, t, () => scene.Loading.Showing && !scene.ConnectionLost);
         return t - WorldLoading.FrameMs;
     }
 
     /// <summary>Connected, scene up, loading screen run: the world is entered at the returned time.</summary>
-    private (GameScene Scene, ulong Entered) Enter(CharacterDataPacket? character = null, int mapId = MapId, bool firstEntry = true, int rand = 0)
+    private (GameScene Scene, ulong Entered) Enter(CharacterDataPacket? character = null, int mapId = MapId, bool firstEntry = true, int rand = 0,
+        InventoryDataPacket? inventory = null)
     {
         ConnectedSession(mapId, firstEntry);
         var scene = NewScene(rand);
-        return (scene, RunLoading(scene, character));
+        return (scene, RunLoading(scene, character, inventory));
     }
 
     private void Pump(Func<bool> done)
@@ -335,7 +339,7 @@ public sealed class GameSceneTests : IDisposable
     private static readonly Serial Leader = new(1, 3);
 
     /// <summary>A PvE battle against the fake server: the leader (<see cref="Leader"/>) and one wild; <paramref name="beforeEnd"/> goes before the 0x6D.</summary>
-    private ulong FightAndReturn(GameScene scene, ulong t, ushort species, params byte[][] beforeEnd)
+    private ulong FightAndReturn(GameScene scene, ulong t, ushort species, Action? onBattle = null, params byte[][] beforeEnd)
     {
         var mine = DigimonStatus.Empty with { Uid = 9, Serial = Leader, SpeciesId = species, Name = "Agumon", Level = 5, Hp = 50, MaxHp = 100, Stage = 1 };
         var theirs = DigimonStatus.Empty with { Serial = new Serial(1, 4), SpeciesId = 1, Name = "Yuramon", Level = 1, Hp = 10, MaxHp = 10, Stage = 1 };
@@ -347,6 +351,7 @@ public sealed class GameSceneTests : IDisposable
             scene.Frame(_fixture.Renderer, t += 33);
         }
         Assert.True(scene.Battle.IsInBattle);
+        onBattle?.Invoke();
 
         foreach (var packet in beforeEnd)
             _map.SendRaw(packet);
@@ -386,6 +391,42 @@ public sealed class GameSceneTests : IDisposable
     }
 
     [Fact]
+    public void F1_the_quest_panels_hidden_by_the_battle_come_back_on_the_field()
+    {
+        UseData(popUps: [["22008", "10", "1", "1", "50", "60", "Find Nyang", "Admin Bureau", "1"]]);
+        var items = Enumerable.Repeat(ItemData.Empty, InventoryBags.Size).ToArray();
+        items[0] = ItemData.Empty with { ItemId = 22008, Amount = 1 };
+        var cards = Enumerable.Repeat(CardData.Empty, InventoryBags.Size).ToArray();
+        var (scene, t) = Enter(WithLeader(3), inventory: new InventoryDataPacket(new InventoryBags(cards, items)));
+        using var owned = scene;
+        Assert.True(scene.Windows.IsOpen(QuestNoticeWindow.WindowId));
+
+        FightAndReturn(scene, t, species: 3, onBattle: () => Assert.False(scene.Windows.IsOpen(QuestNoticeWindow.WindowId)));
+
+        // ✅ 0x00aba0e0 mode 1: windows 5 and 0x17b open again
+        Assert.True(scene.Windows.IsOpen(QuestNoticeWindow.WindowId));
+        Assert.True(scene.Windows.IsOpen(MiniMapWindow.WindowId));
+    }
+
+    [Fact]
+    public void Escape_in_a_battle_does_not_open_the_exit_window()
+    {
+        UseData();
+        var (scene, t) = Enter(WithLeader(3));
+        using var owned = scene;
+
+        FightAndReturn(scene, t, species: 3, onBattle: () =>
+        {
+            // ✅ 0x00b4c080: Escape works only in field mode (+0x80 == 1)
+            scene.Handle(new KeyEvent(GameKey.Escape));
+            Assert.False(scene.Windows.IsOpen(WindowManager.ExitWindow));
+        });
+
+        scene.Handle(new KeyEvent(GameKey.Escape));
+        Assert.True(scene.Windows.IsOpen(WindowManager.ExitWindow));
+    }
+
+    [Fact]
     public void F2_the_field_partner_keeps_the_form_the_leader_ended_the_battle_with()
     {
         UseData();
@@ -395,7 +436,7 @@ public sealed class GameSceneTests : IDisposable
 
         // ✅ 0x84 with the evolved species (the aura keeps the evolution): the map shows it afterwards
         var evolved = DigimonStatus.Empty with { Uid = 9, Serial = Leader, SpeciesId = 7, Name = "Greymon", Level = 5, Hp = 50, MaxHp = 100, Stage = 2 };
-        FightAndReturn(scene, t, species: 3, TwoWayPacket.Encode(new BattleDigimonStatusS2CPacket(evolved)));
+        FightAndReturn(scene, t, species: 3, beforeEnd: [TwoWayPacket.Encode(new BattleDigimonStatusS2CPacket(evolved))]);
 
         Assert.Equal(7, scene.State!.Party.PartnerSpecies);
         Assert.Equal(7, _session!.Character!.Party[0].SpeciesId);

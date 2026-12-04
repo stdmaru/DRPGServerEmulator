@@ -58,6 +58,7 @@ public sealed class GameScene(GameContext game, Random random) : IScene
     private ChatHandlers? _chatHandlers;
     private ChatActions _chatActions = null!;                  // set in Init
     private ExitWindow _exit = null!;                          // set in Init
+    private QuestNoticeWindow? _questNotice;
     private MessageBox _box = null!;                           // set in Init
     private LoadingScreen _screen = null!;                     // set in Init
     private WorldLoading _loading = null!;                     // set in Init
@@ -145,7 +146,8 @@ public sealed class GameScene(GameContext game, Random random) : IScene
     /// <summary>
     /// ✅ <c>0x00b4c080</c>, the scene's key: nothing while the exit window counts down (<c>+0x3eb0</c>). Escape in the field closes the
     /// topmost window (<c>0x00b93030</c>) or, with none, opens the exit window (6) with the text <c>0xecc</c>. ❓ The window hotkeys
-    /// (<c>0x00b9a8d0</c>) wait for their windows.
+    /// (<c>0x00b9a8d0</c>) wait for their windows. ✅ Only in field mode (<c>+0x80 == 1</c>): in a battle (mode 2) Escape neither
+    /// closes a window nor opens the exit window, so the game cannot be left from a battle.
     /// </summary>
     public void Handle(InputEvent input)
     {
@@ -157,7 +159,7 @@ public sealed class GameScene(GameContext game, Random random) : IScene
             return;
         if (_battle.IsInBattle && input is KeyEvent battleKey && (_battleHud?.HandleKey(battleKey) ?? false))
             return;
-        if (input is not KeyEvent { Key: GameKey.Escape })
+        if (input is not KeyEvent { Key: GameKey.Escape } || _battle.IsInBattle)
             return;
         if (!_windows.CloseTopmost())
             _windows.Open(WindowManager.ExitWindow);
@@ -276,6 +278,7 @@ public sealed class GameScene(GameContext game, Random random) : IScene
         _windows.Open(MiniMapWindow.WindowId);
         // ✅ 0x00abbd04 → 0x0098bed0: quest notice panels (window 0x17B) open when the player holds any Pop-UpWindow item
         var questNotice = new QuestNoticeWindow(game, _ui, _tooltips, Data.PopUpWindows);
+        _questNotice = questNotice;
         _windows.Register(questNotice);
         if (questNotice.Refresh(session.Inventory))
             _windows.Open(QuestNoticeWindow.WindowId);
@@ -428,7 +431,10 @@ public sealed class GameScene(GameContext game, Random random) : IScene
         game.Sounds.PlayMusic(BattleBgm.TrackFor(mapId, leadEnemySpecies, hasBoss));
     }
 
-    /// <summary>✅ <c>0x00afdd70</c> + <c>0x00aba0e0</c> mode 1: prints text 0xd9e, sends <c>0xB4</c> blocks, restores field BGM and re-opens minimap.</summary>
+    /// <summary>
+    /// ✅ <c>0x00afdd70</c> + <c>0x00aba0e0</c> mode 1: prints text 0xd9e, sends <c>0xB4</c> blocks, restores field BGM and re-opens
+    /// the minimap (5) and the quest panels (0x17b) that mode 2 closed; outside the BATTLE ZONE (<c>[DAT_0135a2fc]+6 == 0</c>).
+    /// </summary>
     private void ExitBattleMode(WorldSession session)
     {
         string exitMsg = game.Texts[0xd9e];
@@ -455,6 +461,8 @@ public sealed class GameScene(GameContext game, Random random) : IScene
                 game.Sounds.StopMusic();
         }
         _windows.Open(MiniMapWindow.WindowId);
+        if (_questNotice?.Refresh(session.Inventory) ?? false)
+            _windows.Open(QuestNoticeWindow.WindowId);
     }
 
     /// <summary>✅ <c>0x00b4c1a0</c> lines 102-144: hover and left-click handling on the battlefield.</summary>
