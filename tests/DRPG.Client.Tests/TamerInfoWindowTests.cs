@@ -49,7 +49,8 @@ public sealed class TamerInfoWindowTests : IDisposable
         _ui = new UiSprites(_fixture.Game);
         var tooltips = new Tooltips(_ui.Load(Tooltips.PanelSprite), new MessageBox(_ui.Load("gui\\dr2_in_000_003.spr"), _fixture.Game.Text), _fixture.Game.Text);
         var items = Items();
-        _window = new TamerInfoWindow(_fixture.Game, _ui, _fixture.Windows, tooltips, new ItemIcons(items, _ui.Load), items, Texts(),
+        var icons = new ItemIcons(items, _ui.Load);
+        _window = new TamerInfoWindow(_fixture.Game, _ui, _fixture.Windows, tooltips, icons, new ItemTooltip(_fixture.Game, _ui, items, icons, Texts()), items, Texts(),
             () => _character, () => 1_000, _animations.Add);
         _fixture.Windows.Register(_window);
     }
@@ -308,6 +309,20 @@ public sealed class TamerInfoWindowTests : IDisposable
         // "Ring +3": the count overlay frame 2 on top
         Assert.Contains(draws, d => ReferenceEquals(d.Texture, _ui.Load("Sprite\\BuildupCount.spr")[2]) && (d.X, d.Y) == (WX + 0xde, WY + 0xfd));
         Assert.Contains(("19", WX + 0x38, WY + 0xc2), Lines());
+    }
+
+    [Fact]
+    public void An_equipped_item_under_the_mouse_shows_its_tooltip_at_the_mouse()
+    {
+        var primary = Tamer().PrimaryEquipment.ToArray();
+        primary[0] = ItemData.Empty with { Uid = 1, ItemId = 100, Amount = 1, Stack = 1 };
+        Open(Tamer(t => t with { PrimaryEquipment = primary }));
+        int x = WX + 0x97 + 4, y = WY + 0xb5 + 4;
+        Frame(x, y);
+        Frame(x, y);
+        Assert.Contains(Lines(), l => l.Text == "Cap");
+        Frame(WX + 0xbb + 4, WY + 0xb5 + 4);                                   // an empty slot: none
+        Assert.DoesNotContain(Lines(), l => l.Text == "Cap");
     }
 
     [Fact]

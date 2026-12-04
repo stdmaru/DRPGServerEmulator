@@ -13,7 +13,34 @@ namespace DRPG.Client.Startup;
 /// <param name="EquipmentPoints">✅ <c>+0x90</c>, from <c>Item_Equipment_Point</c> (<c>0x0073b370</c>); 0 without a row.</param>
 /// <param name="Columns">Every column as read, for the fields still ❓.</param>
 public sealed record ItemInfo(int Id, string Name, int Type, string Description, int IconGroup, int IconFrame, string EffectText,
-    int EquipmentPoints, IReadOnlyList<string> Columns);
+    int EquipmentPoints, IReadOnlyList<string> Columns)
+{
+    /// <summary>✅ Column 3 (<c>+0x20</c>): the piece of text <c>0x10d6</c> ("†Normal†Rare†Unique…") the tooltip prints.</summary>
+    public int Rarity => Number(3);
+
+    /// <summary>✅ Column 17 (<c>+0x4c</c>): the shop price.</summary>
+    public int Price => Number(17);
+
+    /// <summary>✅ Column 20 (<c>+0x58</c>): "Tamer Level %d or higher".</summary>
+    public int RequiredLevel => Number(20);
+
+    /// <summary>✅ Column 21 (<c>+0x5c</c>): the tamer class + 10 the tooltip names from text <c>0x10d1</c>.</summary>
+    public int RequiredClass => Number(21);
+
+    /// <summary>✅ Column 23 (<c>+0x64</c>): ≠ 0 can be exchanged (the tooltip's "O", otherwise "X").</summary>
+    public bool Exchangeable => Number(23) != 0;
+
+    /// <summary>✅ Column 24 (<c>+0x65</c>): ≠ 0 can go to the depository.</summary>
+    public bool Depositable => Number(24) != 0;
+
+    /// <summary>✅ Column 26 (<c>+0x68</c>): the stack the tooltip prints as "n/max" (1 from 1000 up, the timed items' seconds).</summary>
+    public int MaxStack => Number(26);
+
+    /// <summary>✅ Column 31 (<c>+0x8d</c>): ≠ 0 always prints "1/max".</summary>
+    public bool CountsAsOne => Number(31) != 0;
+
+    private int Number(int column) => column < Columns.Count ? ItemTable.Atoi(Columns[column]) : 0;
+}
 
 /// <summary>✅ <c>Item_Info</c> and <c>Item_Equipment_Point</c> (table group 6, loaded by <c>0x00739320</c>).</summary>
 public sealed class ItemTable
@@ -26,6 +53,30 @@ public sealed class ItemTable
     private readonly Dictionary<int, ItemInfo> _items;
 
     private ItemTable(Dictionary<int, ItemInfo> items) => _items = items;
+
+    /// <summary>
+    /// ✅ <c>Language\Item_Info_US.bin</c> (<c>0x007c6b60</c> → <c>0x007ca560</c>): <c>id|name|type|9 description lines|effect</c>, lines
+    /// split at CR, laid over the row of that id and type: the English name, description (non-empty lines, each followed by
+    /// <c>\n</c>) and effect text. ❓ An empty field replaces too.
+    /// </summary>
+    public ItemTable WithLanguage(ReadOnlySpan<byte> data)
+    {
+        if (data.StartsWith(System.Text.Encoding.UTF8.Preamble))
+            data = data[System.Text.Encoding.UTF8.Preamble.Length..];
+        var items = new Dictionary<int, ItemInfo>(_items);
+        foreach (var line in System.Text.Encoding.UTF8.GetString(data).Split('\r'))
+        {
+            var parts = line.TrimStart('\n').Split('|');
+            if (parts.Length < 3 + DescriptionLines + 1)
+                continue;
+            int id = Atoi(parts[0]);
+            if (!items.TryGetValue(id, out var info) || info.Type != Atoi(parts[2]))
+                continue;
+            var description = string.Concat(parts.Skip(3).Take(DescriptionLines).Where(l => l.Length > 0).Select(l => l + "\n"));
+            items[id] = info with { Name = parts[1], Description = description, EffectText = parts[3 + DescriptionLines] };
+        }
+        return new ItemTable(items);
+    }
 
     public static ItemTable Empty { get; } = new([]);
 

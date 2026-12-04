@@ -35,8 +35,10 @@ public sealed class GameData(
     /// <summary>✅ How each wearable item dresses the tamer, from <c>avatar_us</c> (<c>0x0078ad20</c>).</summary>
     public AvatarTable Avatars { get; } = AvatarTable.From(tables);
 
-    /// <summary>✅ The items of <c>item_info_us</c> with the points of <c>item_equipment_point_us</c> (<c>0x00739320</c>). ❓ <c>Language\Item_Info_US.bin</c> (<c>0x007c6b60</c>) is not applied.</summary>
-    public ItemTable Items { get; } = ItemTable.From(tables);
+    /// <summary>✅ The items of <c>item_info_us</c> with the points of <c>item_equipment_point_us</c> (<c>0x00739320</c>) and <c>Language\Item_Info_US.bin</c> laid over (<c>0x007c6b60</c>).</summary>
+    public ItemTable Items { get; } = language.TryGetValue(TableList.LanguageFile("Item_Info"), out var itemLang)
+        ? ItemTable.From(tables).WithLanguage(itemLang)
+        : ItemTable.From(tables);
 
     /// <summary>✅ Enabled quest notice panels of <c>pop-upwindow_us</c> (<c>0x007b49f0</c>).</summary>
     public PopUpWindowTable PopUpWindows { get; } = PopUpWindowTable.From(tables);

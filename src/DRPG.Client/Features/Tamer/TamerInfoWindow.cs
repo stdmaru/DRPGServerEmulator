@@ -11,7 +11,7 @@ namespace DRPG.Client.Features.Tamer;
 /// Tamer Info, window 1 (✅ ctor <c>0x00b0d380</c>, vtable <c>0x0102d0fc</c>: load <c>0x00b11480</c>, open <c>0x00b11360</c>, moved
 /// <c>0x00b11a60</c>, frame <c>0x00b0ff20</c>; docs/cliente/janelas.md#tamer-info-janela-1). The first menu button opens it: the
 /// tamer's portrait, name, class, level, fame, record, rank, EXP, pet, equipment points and the 29 equipment slots with their icons.
-/// ❓ The item tooltip (<c>0x00b266b0</c>) and picking a slot's item up (<c>0x00b3ee30</c>) wait for the inventory's cursor.
+/// ❓ Picking a slot's item up (<c>0x00b3ee30</c>) waits for the inventory's cursor.
 /// </summary>
 public sealed class TamerInfoWindow : GameWindow
 {
@@ -79,6 +79,7 @@ public sealed class TamerInfoWindow : GameWindow
     private readonly WindowManager _windows;
     private readonly Tooltips _tooltips;
     private readonly ItemIcons _icons;
+    private readonly ItemTooltip _itemTooltip;
     private readonly ItemTable _items;
     private readonly TextAttach _texts;
     private readonly Func<CharacterDataPacket?> _character;
@@ -90,7 +91,7 @@ public sealed class TamerInfoWindow : GameWindow
     private readonly Button[] _slots;
     private int _equipmentPoints, _petClicks;
 
-    public TamerInfoWindow(GameContext game, UiSprites ui, WindowManager windows, Tooltips tooltips, ItemIcons icons, ItemTable items, TextAttach texts,
+    public TamerInfoWindow(GameContext game, UiSprites ui, WindowManager windows, Tooltips tooltips, ItemIcons icons, ItemTooltip itemTooltip, ItemTable items, TextAttach texts,
         Func<CharacterDataPacket?> character, Func<long> serverNow, Action<int> playTamerAnimation) : base(WindowId)
     {
         _game = game;
@@ -98,6 +99,7 @@ public sealed class TamerInfoWindow : GameWindow
         _windows = windows;
         _tooltips = tooltips;
         _icons = icons;
+        _itemTooltip = itemTooltip;
         _items = items;
         _texts = texts;
         _character = character;
@@ -274,6 +276,12 @@ public sealed class TamerInfoWindow : GameWindow
             _slots[i].Update(mouse);
             if (Slots[i].Slot.Of(tamer) is { } item)
                 _icons.Draw(renderer, item, _slots[i].X, _slots[i].Y, now, options);
+        }
+        // ✅ 0x00b0db10: the slot under the mouse shows its item's tooltip at the mouse (0x00b266b0(mouse, record, 0, 0))
+        for (int i = 0; i < _slots.Length; i++)
+        {
+            if (_slots[i].IsHot(mouse) && Slots[i].Slot.Of(tamer) is { } item)
+                _itemTooltip.Draw(renderer, item, mouse.X, mouse.Y, now);
         }
     }
 
