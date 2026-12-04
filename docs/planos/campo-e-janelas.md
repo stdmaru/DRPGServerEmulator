@@ -14,7 +14,9 @@
 
 ## Fixes
 
-### F1. NPCs de missão somem depois da batalha e não voltam
+### F1. NPCs de missão somem depois da batalha e não voltam — ❓ não reproduzido
+- **Fase A (2026-12-04):** o servidor não manda `0x09` em lugar nenhum (só existe no `DRPG.Shared`), então os NPCs que o dono vê são os da tabela (`npc_info_us`, col. 9 = 1). O fim de batalha do original (`0x00ab9df0`, `0x00aba0e0` modo 1) não mexe na lista de NPCs, e o cliente novo também não: o teste de cena `GameSceneTests.F1_table_npcs_are_still_on_the_map_after_a_battle` (entra num mapa com um NPC, luta contra o servidor falso, volta) passa com o NPC na mesma área. Falta saber do dono **qual mapa e qual NPC**, se o nome some junto e se o NPC volta ao trocar de mapa, para reproduzir.
+
 - **Sintoma:** os NPCs de missão (os que vêm pelo `S2C 0x09`) somem ao entrar em batalha (esperado) e não reaparecem ao voltar ao campo.
 - **Pista:** `FieldState.EnterArea` (`src/DRPG.Client/Features/Field/FieldState.cs`) respawna `QuestNpcs.All` do mapa ao carregar uma área (✅ `0x00ad3730` / `0x00aba410`). Conferir:
   - se a volta da batalha passa por `EnterArea`, ou só restaura a área antiga;
@@ -22,7 +24,9 @@
   - se o servidor reenvia o `0x09` na volta e o cliente descarta.
 - **Referência:** o que o original faz no fim da batalha (`0x00b4e550` caso de saída → `0x00ab9df0`) com a lista de NPCs.
 
-### F2. Forma do digimon no campo não muda depois da evolução em batalha
+### F2. Forma do digimon no campo não muda depois da evolução em batalha — ✅ corrigido
+- **Causa:** no original o parceiro do campo é o próprio objeto que luta como líder (`0x00afb2a0` → `0x00866c30` põe `tamer+0x308` na batalha), então a forma final continua no mapa. O cliente novo carregava o sprite do `FieldParty` só na entrada. Agora `GameScene.ExitBattleMode` copia a espécie final do líder (`BattleState.FinalSpeciesOf`: forma atual ou o bloco ainda guardado) com `FieldParty.ChangePartnerSpecies` (recarrega o `.ani`, parado). Ver [batalha](../cliente/batalha.md#-evolução-em-batalha). Testes: `GameSceneTests.F2_*`.
+
 - **Sintoma:** com aura equipada, o digimon evolui em batalha e continua evoluído, mas no campo aparece na forma rookie.
 - **Pista:** a batalha aplica o `0x80`/`0x84` no `BattleCombatant` (forma guardada `+0x528`). O campo desenha o parceiro pela party do `session.Character` (`FieldParty`). Provavelmente o `S2C 0x84` (`0x00afb1b0`) ou o `0x80` não atualizam a party da sessão, ou o seguidor não recarrega o `.ani` da espécie nova.
 - **Conferir:** o que o original grava ao fim (`0x007f3a60` aplica a forma; o campo lê de `[DAT_011584f0]` party); se o servidor manda o `0x84` com a espécie certa quando há aura (que mantém a evolução).
@@ -36,7 +40,9 @@
   - efeitos visuais no tamer/digimon (aura etc.), se o original desenha algo;
   - atualizar ao equipar/desequipar (pacotes de item, ver "Pacotes").
 
-### F4. Seleção de personagens: vitórias e derrotas com o mesmo valor
+### F4. Seleção de personagens: vitórias e derrotas com o mesmo valor — ✅ corrigido
+- **Causa (✅ `0x00b47350`):** o texto `0xef2` recebe vitórias (slot +108), **total − vitórias** (slot +104 menos +108) e a taxa de `0x00b31c00` (`(float)vitórias / (float)total * 100.0f`, `DAT_01006cec` = 100.0f; 0 sem batalhas). O cliente passava o total no lugar das derrotas. O servidor conta certo: fuga e derrota somam só no total (`Battle.End`, `BattleSystem.Finish`). Corrigido em `CharacterSelectScene.Record` (sem limitar: mais vitórias que batalhas dá derrotas negativas, como no original). Testes: `CharacterSelectRecordTests`.
+
 - **Sintoma:** os dois números iguais.
 - **Pista:** `CharacterSelectScene.DrawTexts` (linha ~416) formata `TotalWins`, `TotalBattles` e a taxa. Um comentário diz "o original escreve o total de batalhas onde o texto diz Lose".
 - **Conferir:**

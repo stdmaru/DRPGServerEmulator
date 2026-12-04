@@ -126,6 +126,8 @@ O bloco guardado é aplicado no fim de cada passo do motor (`0x007f4080` linhas 
 
 Depois, estado `0x11` se a espécie tem a animação, senão 1.
 
+- ✅ **O líder que luta é o parceiro do campo** (`0x00afb2a0` → `0x00866c30`): o objeto do digimon do tamer (`tamer+0x308`) entra na lista `+0x330` da batalha e é recarregado com `0x00b232b0` (`.ani` da espécie). Por isso a forma com que ele termina a batalha (aplicada pelo `0x81`, `0x80` ou `0x84`) continua no mapa. O cliente novo tem objetos separados e copia a espécie final do líder para o `FieldParty` na volta (`ChangePartnerSpecies`, F2 do [plano](../planos/campo-e-janelas.md)). Sem aura o servidor manda o `0x84` com a forma-base e o mapa volta ao rookie; numa fuga não há `0x84` e o mapa fica com a forma em que o digimon estava (igual ao original). ❓ Um bloco ainda guardado quando a batalha fecha seria aplicado pelo original já no mapa (efeito 1 e som 6); aqui o mapa pega a espécie direto.
+
 Até este port, o cliente aplicava o `0x80` na hora e mandava `C2S 0x69`, o que fazia o servidor retomar as barras enquanto o golpe ainda animava.
 
 Servidor (capturas, 3 evoluções escolhidas): a forma nova chega com HP e VP cheios e o EVP não muda (`Digimon.EvolveTo`); ordem `0x68` → `0x81` → `0x35` 3.
