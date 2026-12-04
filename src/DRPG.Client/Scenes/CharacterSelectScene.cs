@@ -404,6 +404,19 @@ public sealed class CharacterSelectScene(GameContext game, Random random) : ISce
     private void DrawTamer(IRenderer renderer, int index) =>
         _tamers[index]?.Draw(renderer, DrawX(index) + 70 - 120, SlotButtons[index].Y + 164 - 162, game.SpriteOptions, mapHasShadow: true);
 
+    /// <summary>
+    /// ✅ <c>0x00b47350</c>: the record line prints the wins (slot +108), the losses as total − wins (slot +104 minus
+    /// +108) and the rate from <c>0x00b31c00</c>: <c>(float)wins / (float)total * 100.0f</c> (✅ <c>DAT_01006cec</c>),
+    /// 0 with no battles, rounded to float before it reaches <c>%f</c>. No clamp: a list with more wins than battles
+    /// shows negative losses, as the original would.
+    /// </summary>
+    internal static (int Wins, int Losses, double Rate) Record(CharacterListSlot slot)
+    {
+        int wins = slot.TotalWins, total = slot.TotalBattles;
+        float rate = total == 0 ? 0f : (float)wins / total * 100.0f;
+        return (wins, unchecked(total - wins), rate);
+    }
+
     /// <summary>✅ <c>0x00b47350</c>: the texts of a slot, white with a shadow.</summary>
     private void DrawTexts(IRenderer renderer, int index, CharacterListSlot slot)
     {
@@ -413,9 +426,8 @@ public sealed class CharacterSelectScene(GameContext game, Random random) : ISce
         int tamerLevel = game.IsBattleZone ? 10 : slot.Level;
         int digimonLevel = game.IsBattleZone ? 10 : slot.LeaderLevel;
         var level = texts[LevelText];
-        var record = PrintfFormat.Format(texts[WinLoseText], slot.TotalWins, slot.TotalBattles,
-            slot.TotalBattles == 0 ? 0.0 : (double)slot.TotalWins / slot.TotalBattles * 100);
-        // ✅ the original writes the total of battles where the text says "Lose"
+        var (wins, losses, rate) = Record(slot);
+        var record = PrintfFormat.Format(texts[WinLoseText], wins, losses, rate);
         // ✅ 0x00b47350: slots 0/1 put tamer at y and digimon at y + 108; slots 2/3 put digimon at y + 10 and tamer at y + 100
         int tamerY, digimonY;
         if (index < 2)
