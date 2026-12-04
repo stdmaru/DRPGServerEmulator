@@ -187,6 +187,27 @@ Servidor (capturas, 3 evoluções escolhidas): a forma nova chega com HP e VP ch
   - só passa se `0x00ad2e70` aceitar: ela acha o ativo (`+0x79c`) na lista `+0x330` e olha `+0x180 == 8` nos outros;
   - não aparece nas capturas, o servidor não trata (`Unhandled BattleIcon`) e o cliente não manda.
 
+## 📋 Pendências após o merge do PR #53 (2026-12-04)
+
+O sistema de batalha entrou no `main` com o que segue em aberto. Os detalhes técnicos estão nas seções abaixo e em [mecânicas da batalha](../mecanicas/batalha.md).
+
+- **Testes em jogo não feitos** (o dono testou barras/Haste e os efeitos exatos):
+  - Card Slash normal e limite com D-ark, fonte `[FONT]`, MISS/CRIT, BITs, fuga;
+  - Characteristics (Seadramon, Leomon, Huanglongmon); correntes de combo (Renamon skill 1, Alphamon Ouryuken);
+  - evolução escolhida, por nível (L21/31/41) e a volta no fim;
+  - cards de chefe e Xuanwumon (mapa 'u'); rota ao correr com obstáculo; abertura (`0x69` em 330 ms); skill dos selvagens Veteran/Beginner;
+  - barra lenta no mapa `'k'` e buffs do limite de Card Slash (sem amostra: o servidor manda a lista de buffs vazia).
+- **Dá para fazer sem dados novos:**
+  - atraso do dono no modo 2 dos efeitos: portar o trecho `0x00a9f6c2` direto em vez de escolher a linha do tempo no início;
+  - parte dos 213 pares de efeito que o extrator não segue (119 câmera, 52 sem âncora, 24 quadro/desenhos, 18 saltos);
+  - ~1 % da coreografia e os eventos ignorados (câmera `+0x2cfe`, `+0x210`, `0x00858e60`, sons por objeto);
+  - conjunto de sprites do popup por `+0x3735`.
+- **Sem fonte de dados (❓):**
+  - servidor: chance e multiplicadores das Characteristics (valores de projeto), EC e Characteristics adicionadas, fator de atributo, chance de acerto e de fuga, alvo dos selvagens, sistema de buffs;
+  - cards 14/32/36/40/75/76/85/86/123/127/130-132/300/301; chefes do buffer B (Pinochimon, Piemon, Apocalymon), Sinduramon;
+  - contador `+0x2d0c`; Leviamon `0xdc2`/`0xdc3`; balão tipo 6 (`0x00a16c10`); `0x7b`/`0x7c` da enciclopédia; ícone 3 do `0x35`;
+  - Battle Zone (slash `8..0xd`, `+0x1d0`, modos do limite) e PvP (`+0x799`): o emulador não tem esses modos.
+
 ## ❓ Ainda não portado
 
 - Coreografia: ~1 % dos casos não extraídos (cai no padrão); eventos ignorados: `+0x2cfe`/câmera (`0x00859290`), `+0x210`, `0x00858e60`, sons por objeto (`0x00a18c00`), cálculos opacos de célula. Âncoras de efeito em célula de alvo usam o centro da célula (❓).
