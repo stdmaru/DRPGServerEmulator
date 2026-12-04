@@ -35,7 +35,7 @@ Cabeçalho comum de 20 bytes: `u8 origem`, `u8 destino` (1 chão, 3 inventário,
 | Pacote | C2S | S2C | Conteúdo |
 |---|---|---|---|
 | `0x90` mover card | 186 | 172 | ✅ cabeçalho (`1` chão, `2` 6 Card Slots equipados `[row=0, col=0..5]`, `3` mochila de Cards `[row=0..3, col=0..5]`) + `CardRecord` (76 B) + `CardRecord` trocado (76 B ou zeros) |
-| `0x91` mover | 250 | 236 | cabeçalho + registro do item (108) + registro do alvo (108). ✅ C2S (`0x00add290`): o segundo é o que estava no slot de destino (zeros num slot de equipamento). S2C (`0x00aefe40`): o segundo é o registro deslocado, que o cliente põe no cursor; uid 0 no primeiro = recusa (o cliente diz por quê e devolve o item). Do chão: o oficial manda `0x13` zerado (item sai do chão) e responde com a posição usada |
+| `0x91` mover | 250 | 236 | cabeçalho + registro do item (108) + registro do alvo (108). ✅ C2S (`0x00add290`): o segundo é o que estava no slot de destino (zeros num slot de equipamento). S2C (`0x00aefe40`): o segundo é o registro deslocado, que o cliente põe no cursor; uid 0 no primeiro = recusa (o cliente diz por quê e devolve o item); o emulador responde toda recusa assim (❓ registro do oficial não capturado: zeros, ou o do item com uid 0 quando o motivo é nível/prazo). Do chão: o oficial manda `0x13` zerado (item sai do chão) e responde com a posição usada |
 | `0xBD` jogar no chão | 254 | 240 | eco do cabeçalho e do registro, 108 zeros, `u32 1`. ✅ O item é destruído (não fica no chão) |
 | `0xC9` receber | — | 604 | `u32 n` (≤ 5) + n × (`u32 3`, `u32 linha`, `u32 coluna`, registro 108) com o estado novo da posição (posição esvaziada = registro zerado) |
 | `0xC8` receber na bolsa de 76 | — | 444 | como o `0xC9`, com registros de 76 (Woodmon's Leaf × 50 no fim do tutorial, uid 0) |
