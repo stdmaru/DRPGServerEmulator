@@ -19,7 +19,7 @@ internal sealed class FieldFixture : IDisposable
     private readonly WorldSession _session;
 
     public FieldFixture(string[] rows, Cell tamer, int mapId = 79, NpcTable? npcs = null, Random? random = null,
-        Func<CharacterDataPacket, CharacterDataPacket>? character = null)
+        Func<CharacterDataPacket, CharacterDataPacket>? character = null, Func<MoveState>? tamerSpeed = null)
     {
         Random = random ?? new Random(0);
         Npcs = npcs ?? NpcTable.Empty;
@@ -29,7 +29,7 @@ internal sealed class FieldFixture : IDisposable
         Character = character?.Invoke(data) ?? data;
         State = new FieldState(Area, FieldParty.Of(Character, NoFieldSprites.Instance, Random), NoFieldSprites.Instance);
         _session = new WorldSession(ClientSettings.Local, new GameCommandLine("tamer", new string('0', 40)), _ => { });
-        Actions = new FieldActions(_session, State);
+        Actions = new FieldActions(_session, State, tamerSpeed);
         Handlers = new FieldHandlers(State, Actions, Npcs);
     }
 

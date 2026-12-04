@@ -8,8 +8,10 @@ namespace DRPG.Client.Features.Field;
 /// <c>0x00b4d290</c> / <c>0x00b4b360</c>): a ground click predicts the walk locally (<see cref="FieldState.TryWalkTo"/>) and queues the
 /// <c>0x20</c> with the clicked cell, sent at most every 800 ms.
 /// </summary>
-public sealed class FieldActions(WorldSession session, FieldState state)
+/// <param name="tamerSpeed">✅ <c>0x00b4d290</c>: the move state of a click (<see cref="TamerSpeed.StateFor"/>); run when null.</param>
+public sealed class FieldActions(WorldSession session, FieldState state, Func<MoveState>? tamerSpeed = null)
 {
+
     private readonly MovePacketQueue _moves = new();
     private Cell? _held;
 
@@ -51,8 +53,10 @@ public sealed class FieldActions(WorldSession session, FieldState state)
         if (_held == target)
             return;
         _held = target;
-        if (state.TryWalkTo(target))
-            _moves.Enqueue(target);
+        // ✅ 0x00b4d290: the costume picks run (5) or fast (0x0f); the same state goes in the 0x20
+        var moveState = tamerSpeed?.Invoke() ?? MoveState.Run;
+        if (state.TryWalkTo(target, moveState))
+            _moves.Enqueue(target, moveState);
     }
 
     /// <summary>The mouse button is up: the next press asks again, even on the same cell.</summary>
@@ -69,8 +73,8 @@ public sealed class FieldActions(WorldSession session, FieldState state)
     public void Update(ulong nowMs)
     {
         // the cell is inside the map (TryWalkTo), and a map side is at most MapFile.MaxSide: it fits an i16
-        if (_moves.TryDequeue(nowMs, out var destination))
-            session.SendMove((short)destination.X, (short)destination.Y);
+        if (_moves.TryDequeue(nowMs, out var destination, out var moveState))
+            session.SendMove((short)destination.X, (short)destination.Y, (byte)moveState);
     }
 
     /// <summary>✅ <c>0x00aba410</c>: the loading screen of a map change ended: <c>0x04</c> and <c>0xB0</c>.</summary>

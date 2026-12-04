@@ -28,7 +28,11 @@
 - **Pista:** a batalha aplica o `0x80`/`0x84` no `BattleCombatant` (forma guardada `+0x528`). O campo desenha o parceiro pela party do `session.Character` (`FieldParty`). Provavelmente o `S2C 0x84` (`0x00afb1b0`) ou o `0x80` não atualizam a party da sessão, ou o seguidor não recarrega o `.ani` da espécie nova.
 - **Conferir:** o que o original grava ao fim (`0x007f3a60` aplica a forma; o campo lê de `[DAT_011584f0]` party); se o servidor manda o `0x84` com a espécie certa quando há aura (que mantém a evolução).
 
-### F3. Equipamentos não são carregados nem exibidos
+### F3. Equipamentos não são carregados nem exibidos — velocidade ✅ (2026-12-04); visual e troca ao equipar em aberto
+- **Velocidade (✅ `0x00b4d290` linhas 350-386):** o estado do clique sai do traje, `tamer+0x3a80` = ItemId do slot **CostumeSet** (cauda 9 do `0x02`, byte 5708; o objeto do tamer é o pacote em `+0x2434`, conferido pelo Digivice `+0x3714` = byte 4832). Ids `75 010 501..89 999 999` são divididos por 10 000. `0x5cc9`, `0x1d69`, `0x1d6b`, `0x1d6c`, `0x6003`, `0x6017` → rápido (`0x0f`); `7601..7999` → rápido enquanto `+0x3a88` (o `+12` do registro, Unix de expiração) − agora no relógio do servidor ≥ 1, exceto `7610..7615`; o resto corre (5). `+0xc168 == 0` andaria (4), mas só `0x00b5a240` escreve nele, com 1. A física do `0x0f` (×4) já existia (`FieldEntity`). Os 20 itens `MoveSpeed` do `EquipmentEffects.xml` caem todos como rápido; o servidor aceita 200% e não gera `TooFast`.
+- **`0x20` (✅ `0x00ae1130..0x00ae116a`):** o primeiro byte é o estado do comando (5 em todas as capturas, sem traje; `0x0f` com traje), depois `0`, x, y. O cliente agora manda o estado; o servidor lê e ignora.
+- Código: `World/TamerSpeed.cs`, `FieldActions` (estado do clique), `MovePacketQueue`, `MoveCharacterRequest.State`. Testes: `TamerSpeedTests`, `MapEntryPacketTests`.
+- **Falta:** trocar a velocidade ao equipar/desequipar (o `0xB1` não traz o traje; vem com o `0x91` e o inventário) e os efeitos visuais (roupas/traje no `TamerDoll`, aura).
 - **Sintoma:** o cliente ignora os equipamentos, principalmente os que mudam o campo (ex.: velocidade de movimento).
 - **Dados já lidos:** `CharacterDataPacket.PrimaryEquipment` (6 registros de 108 B, offset 100) e `TailEquipment` (23 registros, cauda em 4724; ordem em `CharacterDataPacket.TailOffsets`: 1 Digivice, 13 Dark Card, 14..16 Spirits…). A batalha já lê alguns (`CardSlashCount`).
 - **Fazer (RE primeiro):**

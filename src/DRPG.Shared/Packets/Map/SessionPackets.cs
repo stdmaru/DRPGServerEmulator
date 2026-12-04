@@ -31,27 +31,33 @@ public sealed record JoinCharacterRequest(string CharacterName, string Username)
     }
 }
 
-/// <summary>✅ 0x20 C2S (20 B, v322): walk. i16 (always 5), i16 x, i16 y and 14 zero bytes.</summary>
-public sealed record MoveCharacterRequest(short X, short Y) : ITwoWayPacket<MoveCharacterRequest>
+/// <summary>
+/// ✅ 0x20 C2S (20 B, v322): walk. u8 move state, u8 0, i16 x, i16 y and 14 zero bytes (<c>0x00ae1130..0x00ae116a</c> copies the
+/// state byte, x and y of the queued command from <c>0x00b4d290</c>). The state is 5 (run) in every capture; a speed costume
+/// sends <c>0x0f</c> (<c>0x00b4d290</c> lines 358-386).
+/// </summary>
+public sealed record MoveCharacterRequest(short X, short Y, byte State = MoveCharacterRequest.Run) : ITwoWayPacket<MoveCharacterRequest>
 {
-    /// <summary>✅ The first i16 is 5 in every capture.</summary>
-    private const short Marker = 5;
+    /// <summary>✅ The move states the client sends: 4 walk (never: <c>+0xc168</c> is always 1), 5 run, <c>0x0f</c> fast.</summary>
+    public const byte Walk = 4, Run = 5, Fast = 0x0f;
 
     public static ushort Opcode => (ushort)MapOpcode.MoveCharacter;
     public static PacketLength Length => PacketLength.Exact(20);
 
     public static MoveCharacterRequest Read(PacketReader r)
     {
-        r.ReadI16();                            // ✅ always 5
+        var state = r.ReadU8();
+        r.ReadU8();                             // 0
         var x = r.ReadI16();
         var y = r.ReadI16();
         r.Skip(14);
-        return new(x, y);
+        return new(x, y, state);
     }
 
     public void Write(PacketWriter w)
     {
-        w.WriteI16(Marker);
+        w.WriteU8(State);
+        w.WriteU8(0);
         w.WriteI16(X);
         w.WriteI16(Y);
         w.WriteZeros(14);

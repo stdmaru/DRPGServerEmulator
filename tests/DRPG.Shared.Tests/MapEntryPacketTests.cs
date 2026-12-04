@@ -114,6 +114,10 @@ public sealed class MapEntryPacketTests
     {
         // ✅ docs/protocolo/opcodes.md: 0x20 is i16 5, x, y and 14 zero bytes
         Assert.Equal(Convert.FromHexString("0500" + "3900" + "5B00" + new string('0', 28)), Payload(new MoveCharacterRequest(57, 91)));
+        // ✅ 0x00ae1130..0x00ae116a: u8 state, u8 0, x, y; a speed costume sends 0x0f
+        Assert.Equal(Convert.FromHexString("0F00" + "3900" + "5B00" + new string('0', 28)),
+            Payload(new MoveCharacterRequest(57, 91, MoveCharacterRequest.Fast)));
+        Assert.Equal(new MoveCharacterRequest(1, 2, 0xff), RoundTrip(new MoveCharacterRequest(1, 2, 0xff)));
         // ✅ captures.db 0xB0 S2C: map 0x2E (46), cell (15, 15)
         Assert.Equal(Convert.FromHexString("2E0000000F000F00"), Payload(new TeleportCharacterPacket(46, 15, 15)));
         // ✅ captures.db 0xB0 C2S (packet 1658): 14 zero bytes after map transition loading finishes
@@ -227,7 +231,7 @@ public sealed class MapEntryPacketTests
         Assert.Equal(21, join.Username.Length);
 
         var move = ClientPacket.Parse<MoveCharacterRequest>(Enumerable.Repeat((byte)0xFF, 20).ToArray());
-        Assert.Equal(new MoveCharacterRequest(-1, -1), move);
+        Assert.Equal(new MoveCharacterRequest(-1, -1, 0xff), move);
 
         var status = new byte[696];
         Array.Fill(status, (byte)0xFF);

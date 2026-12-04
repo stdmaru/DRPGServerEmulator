@@ -117,10 +117,10 @@ public sealed class WorldSession(ClientSettings settings, GameCommandLine comman
     }
 
     /// <summary>✅ <c>0x00ae1000</c>: sends <c>0x20</c> with the destination cell to the map server.</summary>
-    public void SendMove(short x, short y)
+    public void SendMove(short x, short y, byte state = MoveCharacterRequest.Run)
     {
         if (Step == WorldStep.InWorld && _map is not null)
-            _map.Send(new MoveCharacterRequest(x, y));
+            _map.Send(new MoveCharacterRequest(x, y, state));
     }
 
     /// <summary>✅ <c>0x00ae9210</c>: sends <c>0x61</c> to start a PvE battle with a wild digimon group.</summary>

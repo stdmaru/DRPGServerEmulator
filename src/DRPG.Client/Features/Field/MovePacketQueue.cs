@@ -13,12 +13,24 @@ public sealed class MovePacketQueue
     public const ulong CooldownMs = 800;
 
     private Cell? _pending;
+    private MoveState _pendingState = MoveState.Run;
     private bool _cooling;
     private ulong _lastSentMs;
 
     public bool HasPending => _pending is not null;
 
-    public void Enqueue(Cell destination) => _pending = destination;
+    public void Enqueue(Cell destination, MoveState state = MoveState.Run)
+    {
+        _pending = destination;
+        _pendingState = state;
+    }
+
+    /// <summary>The destination and the move state to send now (the state goes in the <c>0x20</c>).</summary>
+    public bool TryDequeue(ulong nowMs, out Cell destination, out MoveState state)
+    {
+        state = _pendingState;
+        return TryDequeue(nowMs, out destination);
+    }
 
     /// <summary>The destination to send now, when one is waiting and the cooldown is over.</summary>
     public bool TryDequeue(ulong nowMs, out Cell destination)

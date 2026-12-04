@@ -262,7 +262,8 @@ public sealed class GameScene(GameContext game, Random random) : IScene
         // ✅ the server clock: the offset of the server's time from the local clock (0x00abbd50)
         _clockOffset = DateTimeOffset.FromUnixTimeSeconds(character.ServerUnixTime) - DateTimeOffset.UtcNow;
         var state = new FieldState(area, FieldParty.Of(character, _sprites, random), _sprites);
-        var actions = new FieldActions(session, state);
+        var actions = new FieldActions(session, state,
+            () => TamerSpeed.StateFor(session.Character!, (DateTimeOffset.UtcNow + _clockOffset).ToUnixTimeSeconds()));
         _state = state;
         _actions = actions;
         _handlers = new FieldHandlers(state, actions, Data.Npcs);
