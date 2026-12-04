@@ -69,6 +69,8 @@ Os botões da HUD já mostram o clique (`FieldHud`), mas não abrem nada. Para c
 - [ ] **Digimon:** status do digimon (atributos, pontos `0x71`, skills `0x72`), formas (`0x82`), título (`0x97`/`0x99`), troca de líder (`0xF1`) e de posição (`0x173`).
 - [ ] **Inventário:** duas bolsas (`0x03`/`0xFC`), mover/pegar (`0x91`), destruir (`0xBD`), organizar (`0x148`), usar (`0x41` → `0xC3` na falha), equipar; cards (`0x90`).
 - [ ] **Tamer:** dados do tamer (`0x02`/`0x10`), equipamentos (F3), moedas (`0xCB`), vitórias/derrotas (F4).
+  - [x] Janela 1 desenhada (`0307873`): retrato, nome, classe e título, nível, fama, recordes, rank com dica, barra e dica de EXP, pet (ícone, nome, HP, barra, cliques que animam o tamer), pontos de equipamento e ícones dos 29 slots. Código: `Features/Tamer/TamerInfoWindow.cs`, `Startup/ItemTable.cs`, `Ui/ItemIcons.cs`, `UiText.DrawOpaque`; pacote: pet e byte 105 do `0x02`. Testes: `TamerInfoWindowTests`, `ItemTableTests`, `MapEntryPacketTests`.
+  - [ ] Dica de item (`0x00b266b0`), pegar/equipar pelo cursor do inventário (`0x00b3ee30`, `0x00add290`, `0x91`), janela de títulos (`0x105`), tingimento `0x00b56f00`.
 
 ## Pacotes que o servidor implementa e o cliente não trata
 

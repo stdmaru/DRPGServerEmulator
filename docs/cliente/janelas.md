@@ -72,7 +72,7 @@ UI interativa do campo no cliente novo (PR #51, marco 3, passo 2): botões da ba
 - ✅ **Gravação**: quando o laço de mensagens termina (`0x00aa4a90` → `0x00aa27e0`), `0x00b429f0` grava no `option.ini`, nesta ordem e com `"%d"` (`0x00b32a00` → `WritePrivateProfileStringA`): `[SPRITE]` alpha, anti, shadow, card, Optimization; `[BGM]` bgm; `[GAME]` whisper, party, pvp, trade; `[BGM]` sound; `[LANGUAGE]` language. Window Mode e View My Item não são gravados. O cliente faz o mesmo ao sair do laço (uma escrita atômica, o resto do arquivo intacto; erro de escrita vai para o log). ❓ O laço também alterna o Window Mode com Alt+F12 fora da batalha: espera o teclado ter essas teclas.
 - Código: `Features/Options/OptionsWindow.cs`, `GameOptions.cs` (lido do `option.ini` por `0x00b42be0`), `SoundBank.SetMusicLevel`/`SetEffectLevel`.
 
-## Tamer Info, janela 1 (`0x00b0d380`, fase A em andamento)
+## Tamer Info, janela 1 (`0x00b0d380`, desenho implementado em `TamerInfoWindow`)
 - ✅ Vtable `0x0102d0fc` (slots como as outras janelas: `+0x18` abrir `0x00b11360`, `+0x1c` fechar `0x00b10c80`, `+0x20` carga `0x00b11480`, `+0x24` mover `0x00b11a60`, `+0x28` quadro `0x00b0ff20`). Objeto de 0xa20 B. 1º botão de menu.
 - ✅ **Carga:** fundo `GUI\dr2_sub_000_000` centrado: x = (800 − w)/2, y = (600 − h)/2 − 20. Botões (canto a partir da janela): fechar `+0x44c` (0xf9, 3); barra de EXP `+0x18c` (0x55, 0x53); barra de HP do pet `+0x1cc` (0x97, 0x3c); título `+0x74c` (0xa, 0x8d); pet `+0x40c` (0x97, 0x17); slots de 32×32 (abaixo).
 - ✅ **Abrir:** sprites dos botões `dr2_sub_000_002` (HP do pet), `dr2_sub_000_001` (EXP), `dr_friend_002` (fechar), `dr_title_000` (título); recuos fixos dos números `+0x180` = 5, `+0x184` = 15, `+0x188` = 25; recalcula a soma `+0xa1c` (`0x00b10fb0`).
