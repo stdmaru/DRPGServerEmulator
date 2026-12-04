@@ -28,6 +28,9 @@ public sealed class FieldParty
     public TamerDoll? TamerDoll { get; }
     public FieldAnimator? TamerAnimation { get; }
 
+    /// <summary>✅ The aura of tail slot 0 (<see cref="TamerAura"/>), null without one.</summary>
+    public TamerAura? Aura { get; private set; }
+
     public Serial PartnerSerial { get; private set; }
     public int PartnerSpecies { get; private set; }
 
@@ -42,7 +45,9 @@ public sealed class FieldParty
     /// </summary>
     public static FieldParty Of(CharacterDataPacket character, IFieldSprites sprites, Random random)
     {
-        var party = new FieldParty(character.Serial, new Cell(character.X, character.Y), sprites.OpenTamer(character.TamerId, TamerOutfit.Of(character)), random);
+        var outfit = TamerOutfit.Of(character);
+        var party = new FieldParty(character.Serial, new Cell(character.X, character.Y), sprites.OpenTamer(character.TamerId, outfit), random);
+        party.Aura = TamerAura.Open(outfit.Aura, sprites.OpenEffect);
         var leader = character.Party[0];
         if (character.TamerId is not (5 or 6 or 7) && !leader.IsEmpty)
         {
@@ -125,6 +130,8 @@ public sealed class FieldParty
     {
         if (Partner is not null && PartnerSprite is not null)
             drawer.QueueSprite(queue, PartnerSprite, PartnerSpecies, Partner.WorldX - cameraX, Partner.WorldY - cameraY);
+        if (Aura is not null)                                             // ✅ 0x00b5af10: partner, aura, tamer
+            drawer.QueueAura(queue, Aura, Tamer.WorldX - cameraX, Tamer.WorldY - cameraY, () => TamerAnimation?.Offset ?? 0);
         if (TamerDoll is not null)
             drawer.QueueTamer(queue, TamerDoll, Tamer.WorldX - cameraX, Tamer.WorldY - cameraY);
     }
