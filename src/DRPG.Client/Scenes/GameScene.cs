@@ -436,6 +436,9 @@ public sealed class GameScene(GameContext game, Random random) : IScene
             _chat.AddSystem(exitMsg, 0xff, 0xff, 0x00);
         if (_battle.PendingTamerExp is { } tamerExp)
             session.UpdateTamerLevel(tamerExp.Level);
+        // ✅ 0x00866c30: the leader that fought is the field partner, so it keeps the form it ended with (F2)
+        if (_state is { } field && _battle.FinalSpeciesOf(field.Party.PartnerSerial) is { } species)
+            field.Party.ChangePartnerSpecies(species, _sprites);
         var snapshots = _battle.CompleteReturnToField();
         _battleActions?.ReturnDigimonStatuses(snapshots);
         _battleView.Clear();

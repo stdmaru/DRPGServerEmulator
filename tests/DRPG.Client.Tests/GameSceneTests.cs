@@ -62,13 +62,18 @@ public sealed class GameSceneTests : IDisposable
         _fixture.Dispose();
     }
 
-    private void UseData(int mapId = MapId, string? code = "R001")
+    private void UseData(int mapId = MapId, string? code = "R001", IReadOnlyList<string[]>? npcs = null)
     {
         var table = PackArchive.Open(_fixture.Game.Install.TablePath);
-        var rows = new Dictionary<string, IReadOnlyList<string[]>>
+        var rows = new Dictionary<string, IReadOnlyList<string[]>>(StringComparer.OrdinalIgnoreCase)
         {
             ["map"] = new List<string[]> { new[] { $"{mapId}", "Test Plains", "0", "0", code ?? "" } },
         };
+        if (npcs is not null)
+        {
+            rows["NPC_INFO"] = npcs;
+            rows["Custom_AvatarNPC"] = new List<string[]> { new[] { "2" } };
+        }
         _fixture.Game.Data = new GameData(_fixture.Resource, table, rows, new Dictionary<string, byte[]>(), new TextAttach(), new ProhibitedWords(),
             new Dictionary<string, SpriteFile>());
     }
@@ -324,6 +329,90 @@ public sealed class GameSceneTests : IDisposable
         Thread.Sleep(100);
 
         Assert.DoesNotContain((ushort)MapOpcode.Unknown121, _map.Received);
+    }
+
+
+    private static readonly Serial Leader = new(1, 3);
+
+    /// <summary>A PvE battle against the fake server: the leader (<see cref="Leader"/>) and one wild; <paramref name="beforeEnd"/> goes before the 0x6D.</summary>
+    private ulong FightAndReturn(GameScene scene, ulong t, ushort species, params byte[][] beforeEnd)
+    {
+        var mine = DigimonStatus.Empty with { Uid = 9, Serial = Leader, SpeciesId = species, Name = "Agumon", Level = 5, Hp = 50, MaxHp = 100, Stage = 1 };
+        var theirs = DigimonStatus.Empty with { Serial = new Serial(1, 4), SpeciesId = 1, Name = "Yuramon", Level = 1, Hp = 10, MaxHp = 10, Stage = 1 };
+        _map.Send(new BattleStartResPacket(new Serial(1, 99), 1, 2));
+        _map.Send(new BattleCreateS2CPacket([theirs], [mine]));
+        for (int i = 0; i < 400 && !scene.Battle.IsInBattle; i++)
+        {
+            _session!.Update();
+            scene.Frame(_fixture.Renderer, t += 33);
+        }
+        Assert.True(scene.Battle.IsInBattle);
+
+        foreach (var packet in beforeEnd)
+            _map.SendRaw(packet);
+        _map.Send(new BattleEndS2CPacket(BattleEndResult.Victory));
+        for (int i = 0; i < 3000 && scene.Battle.IsInBattle; i++)
+        {
+            _session!.Update();
+            scene.Frame(_fixture.Renderer, t += 33);
+        }
+        Assert.False(scene.Battle.IsInBattle);
+        return t;
+    }
+
+    private static CharacterDataPacket WithLeader(ushort species)
+    {
+        var packet = Character(species: species);
+        var party = packet.Party.ToArray();
+        party[0] = party[0] with { Serial = Leader };
+        return packet with { Party = party };
+    }
+
+    [Fact]
+    public void F1_table_npcs_are_still_on_the_map_after_a_battle()
+    {
+        UseData(npcs: [[$"{MapId}", "322", "Yamaki", "0", "2", "2", "NPC_yamaki", "icon_npc", "0", "1", "0", "0", "0", "2", "1"]]);
+        var (scene, t) = Enter(WithLeader(3));
+        using var owned = scene;
+        var area = scene.State!.Area;
+        Assert.Single(area.Npcs.All);
+
+        t = FightAndReturn(scene, t, species: 3);
+        for (int i = 0; i < 60; i++)
+            scene.Frame(_fixture.Renderer, t += 33);
+
+        Assert.Same(area, scene.State!.Area);
+        Assert.Single(scene.State.Area.Npcs.All);
+    }
+
+    [Fact]
+    public void F2_the_field_partner_keeps_the_form_the_leader_ended_the_battle_with()
+    {
+        UseData();
+        var (scene, t) = Enter(WithLeader(3));
+        using var owned = scene;
+        Assert.Equal(3, scene.State!.Party.PartnerSpecies);
+
+        // ✅ 0x84 with the evolved species (the aura keeps the evolution): the map shows it afterwards
+        var evolved = DigimonStatus.Empty with { Uid = 9, Serial = Leader, SpeciesId = 7, Name = "Greymon", Level = 5, Hp = 50, MaxHp = 100, Stage = 2 };
+        FightAndReturn(scene, t, species: 3, TwoWayPacket.Encode(new BattleDigimonStatusS2CPacket(evolved)));
+
+        Assert.Equal(7, scene.State!.Party.PartnerSpecies);
+        Assert.Equal(7, _session!.Character!.Party[0].SpeciesId);
+    }
+
+    [Fact]
+    public void F2_a_battle_that_ends_in_the_same_form_keeps_the_partner()
+    {
+        UseData();
+        var (scene, t) = Enter(WithLeader(3));
+        using var owned = scene;
+        var animation = scene.State!.Party.PartnerAnimation;
+
+        FightAndReturn(scene, t, species: 3);
+
+        Assert.Equal(3, scene.State!.Party.PartnerSpecies);
+        Assert.Same(animation, scene.State.Party.PartnerAnimation);
     }
 
     [Fact]

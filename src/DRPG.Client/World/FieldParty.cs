@@ -56,6 +56,22 @@ public sealed class FieldParty
         return party;
     }
 
+    /// <summary>
+    /// ✅ The field partner is the leader that fought: <c>0x00afb2a0</c> → <c>0x00866c30</c> puts the tamer's digimon object
+    /// (<c>tamer+0x308</c>) into the battle, so the form it ends with (<c>0x007f3a60</c> / <c>0x00af9e30</c> → <c>0x00b232b0</c>)
+    /// is the one the map shows afterwards. A different species reloads the <c>.ani</c> and the digimon stands
+    /// (<c>0x0085e4c0(1, 0)</c>); the same species changes nothing.
+    /// </summary>
+    public void ChangePartnerSpecies(int species, IFieldSprites sprites)
+    {
+        if (Partner is null || species == PartnerSpecies)
+            return;
+        PartnerSpecies = species;
+        PartnerSprite = sprites.OpenDigimon(species);
+        PartnerAnimation = PartnerSprite is null ? null : new FieldAnimator(PartnerSprite, digimon: true, species, initialOffset: 0);
+        PartnerAnimation?.Follow(Partner);
+    }
+
     /// <summary>✅ <c>0x0085e7b0</c> / <c>0x00acb072</c>: the partner stands one cell up and to the left of the tamer.</summary>
     public static Cell PartnerCell(Cell tamer) => new(tamer.X - 1, tamer.Y - 1);
 

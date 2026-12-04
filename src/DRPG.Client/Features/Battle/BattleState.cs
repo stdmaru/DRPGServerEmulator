@@ -488,6 +488,14 @@ public sealed class BattleState(IBattleAnimations animations, DigimonSkillTable 
     public void AcknowledgeBattleMapLoaded() => PendingBattleMapLoad = false;
     public void AcknowledgeReadySent() => NeedsReadyPacket = false;
 
+    /// <summary>
+    /// The species <paramref name="serial"/> ends the battle with: its current form, or the block still kept on it (<c>+0x528</c>)
+    /// when the battle closes before it stood again. Null when it did not fight. ❓ The original keeps that block on the object and
+    /// applies it (effect 1, sound 6) once it stands on the map; here the map takes the species at once.
+    /// </summary>
+    public int? FinalSpeciesOf(Serial serial) =>
+        Find(serial) is { } c ? c.PendingForm?.SpeciesId ?? c.Status.SpeciesId : null;
+
     public BattleCombatant? Find(Serial serial)
     {
         if (serial == Serial.Empty)
