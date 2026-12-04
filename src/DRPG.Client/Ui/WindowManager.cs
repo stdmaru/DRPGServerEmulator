@@ -48,6 +48,22 @@ public sealed class WindowManager(SoundBank sounds)
 
     public T Get<T>() where T : GameWindow => _windows.OfType<T>().Single();
 
+    /// <summary>
+    /// ✅ <c>0x00b13430</c>: whether a window drawn after <paramref name="window"/> overlaps the rectangle (<c>IntersectRect</c>: edges that
+    /// only touch do not). ❓ Only visible windows are counted.
+    /// </summary>
+    public bool CoveredAbove(GameWindow window, int x, int y, int width, int height)
+    {
+        int index = _windows.IndexOf(window);
+        for (int i = index + 1; i < _windows.Count; i++)
+        {
+            var other = _windows[i];
+            if (other.Visible && x < other.X + other.Width && other.X < x + width && y < other.Y + other.Height && other.Y < y + height)
+                return true;
+        }
+        return false;
+    }
+
     /// <summary>✅ <c>0x00b9a230</c>.</summary>
     public bool IsOpen(int id) => Find(id)?.Visible == true;
 

@@ -220,6 +220,16 @@ internal sealed class FakeInstall : IDisposable
             ("sprite\\ni_001.spr", Sprite(30, 30, 4)),
             ("sprite\\BuildupColor.spr", Sprite(29, 29, 8)),
             ("sprite\\BuildupCount.spr", Sprite(28, 28, 10)),
+            // the inventory: background, tabs, sort button, medal and coin icons, card icons; the item tooltip's panel and box
+            ("gui\\dr2_sub_005_000.spr", Sprite(260, 340, 2)),
+            ("gui\\dr2_sub_005_001.spr", Sprite(60, 20, 4)),
+            ("gui\\dr2_sub_005_002.spr", Sprite(61, 20, 4)),
+            ("gui\\Inven_Arrangement_Btn.spr", Sprite(21, 21, 4)),
+            ("sprite\\ni_010.spr", Sprite(22, 22)),
+            ("sprite\\ni_011.spr", Sprite(23, 23)),
+            ("sprite\\nc_001.spr", Sprite(33, 33, 4)),
+            ("gui\\dr2_sub_007_015_ENG.spr", Sprite(250, 220)),
+            ("gui\\dr2_in_000_009.spr", Sprite(4, 4, 9)),
             // EXP bonus, bell and quest notice panels
             ("sprite\\exp_bonus.spr", Sprite(80, 22, 81)),
             ("sprite\\exp_bonus_hot.spr", Sprite(80, 22, 81)),

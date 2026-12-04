@@ -5,6 +5,7 @@ using DRPG.Client.Features.Exit;
 using DRPG.Client.Features.Options;
 using DRPG.Client.Features.Tamer;
 using DRPG.Client.Features.Field;
+using DRPG.Client.Features.Inventory;
 using DRPG.Client.Net;
 using DRPG.Client.Startup;
 using DRPG.Client.Ui;
@@ -142,9 +143,14 @@ public sealed class GameScene(GameContext game, Random random) : IScene
             _ui.Load("gui\\dr2_sub_007_005.spr"), _ui.Gui("dr2_sub_007_001"));
         _windows.Register(_exit);
         _windows.Register(new OptionsWindow(game, _ui, _windows, _chat));
-        _windows.Register(new TamerInfoWindow(game, _ui, _windows, _tooltips, new ItemIcons(Data.Items, _ui.Load), Data.Items, Data.Texts,
-            () => session.Character, () => (DateTimeOffset.UtcNow + _clockOffset).ToUnixTimeSeconds(),
+        var icons = new ItemIcons(Data.Items, _ui.Load);
+        long serverNow() => (DateTimeOffset.UtcNow + _clockOffset).ToUnixTimeSeconds();
+        var itemTooltip = new ItemTooltip(game, _ui, Data.Items, icons, Data.Texts);
+        _windows.Register(new TamerInfoWindow(game, _ui, _windows, _tooltips, icons, itemTooltip, Data.Items, Data.Texts,
+            () => session.Character, serverNow,
             animation => _state?.Party.TamerAnimation?.Switch(animation)));
+        _windows.Register(new InventoryWindow(game, _ui, _windows, _tooltips, itemTooltip, icons, Data.Cards, Data.Texts,
+            () => session.Character, () => session.Inventory?.Bags, serverNow));
     }
 
     /// <summary>
