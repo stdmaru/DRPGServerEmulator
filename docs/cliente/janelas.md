@@ -72,6 +72,54 @@ UI interativa do campo no cliente novo (PR #51, marco 3, passo 2): botões da ba
 - ✅ **Gravação**: quando o laço de mensagens termina (`0x00aa4a90` → `0x00aa27e0`), `0x00b429f0` grava no `option.ini`, nesta ordem e com `"%d"` (`0x00b32a00` → `WritePrivateProfileStringA`): `[SPRITE]` alpha, anti, shadow, card, Optimization; `[BGM]` bgm; `[GAME]` whisper, party, pvp, trade; `[BGM]` sound; `[LANGUAGE]` language. Window Mode e View My Item não são gravados. O cliente faz o mesmo ao sair do laço (uma escrita atômica, o resto do arquivo intacto; erro de escrita vai para o log). ❓ O laço também alterna o Window Mode com Alt+F12 fora da batalha: espera o teclado ter essas teclas.
 - Código: `Features/Options/OptionsWindow.cs`, `GameOptions.cs` (lido do `option.ini` por `0x00b42be0`), `SoundBank.SetMusicLevel`/`SetEffectLevel`.
 
+## Tamer Info, janela 1 (`0x00b0d380`, fase A em andamento)
+- ✅ Vtable `0x0102d0fc` (slots como as outras janelas: `+0x18` abrir `0x00b11360`, `+0x1c` fechar `0x00b10c80`, `+0x20` carga `0x00b11480`, `+0x24` mover `0x00b11a60`, `+0x28` quadro `0x00b0ff20`). Objeto de 0xa20 B. 1º botão de menu.
+- ✅ **Carga:** fundo `GUI\dr2_sub_000_000` centrado: x = (800 − w)/2, y = (600 − h)/2 − 20. Botões (canto a partir da janela): fechar `+0x44c` (0xf9, 3); barra de EXP `+0x18c` (0x55, 0x53); barra de HP do pet `+0x1cc` (0x97, 0x3c); título `+0x74c` (0xa, 0x8d); pet `+0x40c` (0x97, 0x17); slots de 32×32 (abaixo).
+- ✅ **Abrir:** sprites dos botões `dr2_sub_000_002` (HP do pet), `dr2_sub_000_001` (EXP), `dr_friend_002` (fechar), `dr_title_000` (título); recuos fixos dos números `+0x180` = 5, `+0x184` = 15, `+0x188` = 25; recalcula a soma `+0xa1c` (`0x00b10fb0`).
+- ✅ **Quadro** (`0x00b0ff20`), nesta ordem: fundo quadro 0 opaco, quadro 1 misturado a 16/32 (`0x00b569f0` modo −1); fechar (clicado → fecha pela vtable, sem som, e não desenha mais nada); retrato `0x00b1ec40(tamer)` **quadro 0** em (0x10, 0x47); nome em (0xf, 0x24) `0x80ffff`; ícone de classe `0x00a14910(+0x12df)` em (0xf, 0x33); título da classe = item `+0x12df` da lista `0x10d1` ("†Rookie Tamer†Bronze Tamer…") em (0x1f, 0x36) branco; nível `+0x12e0` "%d" em (0x76 + 5, 0x63); fama `+0x12e4` "%d" em (0x76 + 5, 0x73); `0x10b8` "(%d Points)" com os pontos ranqueados `+0x12a8` em (0x97, 0x93); `0x10b9` "(Win %d Lose %d)" com `+0x12a4` e `+0x12a6 − +0x12a4` em (0x84, 0xa2); `0x10ba` "%d%% (Win %d Lose %d)" com `(int)taxa`, vitórias `+0x12f8`, batalhas − vitórias (`+0x12fc`) em (0x76 + 25, 0x83); ícone de rank `0x00a14990(+0x12ac)` = `Interface\draw_Tamer_class_Digi.spr` quadro rank − 1 (0 não desenha) em (0x75 + 15, 0x90), com dica (mouse no retângulo de 14×16) nome do rank + `0xefe` ("Digizoid"; nomes de `[DAT_0135a2f8]+0x15e0`, ❓ provavelmente o texto `0xebd` "†Gold †Black †Blue †Red †Brown †Chrome") por `0x007de1b0` em (0x82 + 15, 0x89), margem 5, alfa 32, altura 0x12; barra de EXP `dr2_sub_000_001` em (0x55, 0x53), quadro `(int)((quadros − 1)·taxa/100 + 0,5)` com taxa = `0x00b31c00(EXP +0x12e8, próximo +0x12ec)`; dica da barra `0x10bb` "%d/%d %0.f %%" no mouse (−4, −12) branca com sombra `0x733a00`; botão de título (clicado: abre ou fecha a janela de títulos, ❓ id); seção do pet (só com `+0x1dc ≠ 0`); "%d" da soma `+0xa1c` em (0x38, 0xc2); depois `0x00b0e960`, `0x00b0e110`, `0x00b0db10` (slots).
+- Textos em amarelo = `0x80ffff`, sombra branca (`0x00b55760(…, cor, 0xffffff, 1)`); posições somadas ao canto da janela.
+- ✅ **Campos do tamer** (`0x00b5bb50`, `+X` = pacote `0x02` Y): `+0x12e0` nível (44), `+0x12e4` fama (48), `+0x12e8` EXP (52), `+0x12ec` próximo (56), `+0x12f0` bits (64), `+0x12f8` vitórias (72), `+0x12fc` batalhas (76), `+0x12a4` vitórias ranqueadas (80), `+0x12a6` batalhas ranqueadas (82), `+0x12a8` pontos (84), `+0x12ac` rank (88), `+0x12b0` ladder (92), `+0x12df` classe (42), `+0x1dc` tipo do pet (4940) e `+0x1e0` HP do pet (4944; ❓ o parser do `0x02` pula esses 8 bytes).
+- ✅ **Pet** (`+0x1dc` = 1..5): ícone `0x00b43d20(tipo)` no botão do pet, quadro 2 sem HP, 1 com HP < 1000, 0 senão; barra de HP `dr2_sub_000_002` em (0x97, 0x3c) pela taxa HP/5000; nome = item da lista `0x10bc` ("Culumon†Piccolomon†Marin Angemon†DigiGnome†Pitchmon"; tipo 4 → 0, 1 → 1, 2 → 2, 3 → 3, 5 → 4) em (0xc2, 0x1b) amarelo; "HP : %d" em (0xc2, 0x2d) branco; dica da barra "%d/%d (%0.2f%%)" (HP, 5000, taxa). Clicar no pet conta `+0xf698`: no 5º clique o tamer faz a animação 2, no 10º a 3, depois de 12 zera.
+
+### Slots de equipamento (botões 32×32)
+| Botão | Canto | Registro (`[DAT_011584f0]+`) | Pacote `0x02` | ItemPlace | Tipo aceito |
+|---|---|---|---|---|---|
+| `+0x20c` | (0x97, 0xb5) | `0x1344` | primário 0 | 4 | ❓ |
+| `+0x24c` | (0xbb, 0xb5) | `0x13b0` | primário 1 | 5 | ❓ |
+| `+0x28c` | (0xde, 0xb5) | `0x141c` | primário 2 | 6 | ❓ |
+| `+0x2cc` | (0x97, 0xda) | `0x1488` | primário 3 (Digimental 1) | 7 | ❓ |
+| `+0x30c` | (0xbb, 0xda) | `0x14f4` | primário 4 | 8 | ❓ |
+| `+0x34c` | (0xde, 0xda) | `0x1560` | primário 5 | 9 | ❓ |
+| `+0x38c` | (0x97, 0x16b) | `0x36a8` | cauda 0 aura | 0xb | ❓ |
+| `+0x3cc` | (0xbb, 0x170) | `0x3714` | cauda 1 digivice | 0xc | ❓ |
+| `+0x60c` | (0x3a, 0x142) | `0x3788` | cauda 2 meia | 0xe | ❓ |
+| `+0x5cc` | (0x17, 0x142) | `0x37f4` | cauda 3 sapato | 0xf | ❓ |
+| `+0x58c` | (0x3a, 0x11f) | `0x3860` | cauda 4 calça | 0x10 | ❓ |
+| `+0x54c` | (0x5d, 0x11f) | `0x38cc` | cauda 5 luva | 0x11 | ❓ |
+| `+0x50c` | (0x3a, 0xfc) | `0x3938` | cauda 6 camisa | 0x12 | ❓ |
+| `+0x4cc` | (0x17, 0xfc) | `0x39a4` | cauda 7 jaqueta | 0x13 | ❓ |
+| `+0x48c` | (0x3a, 0xd9) | `0x3a10` | cauda 8 chapéu | 0x14 | ❓ |
+| `+0x64c` | (0x60, 0xde) | `0x3a7c` | cauda 9 traje | 0x15 | ❓ |
+| `+0x78c` | (0x97, 0xfd) | `0x3ae8` | cauda 10 brinco | 0x16 | ❓ |
+| `+0x7cc` | (0xbb, 0xfd) | `0x3b54` | cauda 11 colar | 0x17 | ❓ |
+| `+0x80c` | (0xde, 0xfd) | `0x3bc0` | cauda 12 anel | 0x18 | ❓ |
+| `+0x9cc` | (0xe1, 0x170) | `0x3c2c` | cauda 13 D-ark card | 0x19 | 37 |
+| `+0x84c` | (0x97, 0x121) | `0x3c98` | cauda 14 spirit 1 | 0x1a | 38 |
+| `+0x88c` | (0xbb, 0x121) | `0x3d04` | cauda 15 spirit 2 | 0x1b | 38 |
+| `+0x8cc` | (0xde, 0x121) | `0x3d70` | cauda 16 spirit 3 | 0x1c | 38 |
+| `+0x90c` | (0x17, 0x16e) | `0x3de8` | cauda 17 asas | 0x51 | 40 |
+| `+0x94c` | (0x3a, 0x16e) | `0x3e54` | cauda 18 flutuante | 0x52 | 41 |
+| `+0x98c` | (0x5d, 0x16e) | `0x3ec0` | cauda 19 emblema | 0x53 | 42 |
+| `+0x68c` | (0x10, 0xac) | `0x3f2c` | cauda 20 fonte | 0x54 | 43 |
+| `+0x6cc` | (0x97, 0x146) | `0x3f98` | cauda 21 gema | 0x55 | 44 |
+| `+0x70c` | (0x17, 0x11f) | `0x4004` | cauda 22 relógio | 0x56 | 45 |
+
+- ✅ Ícone de cada slot com item: `0x00b258c0(x, y do botão, registro, 0, 0, 0, 800, 600)` (roupas em `0x00b0e110`, o resto em `0x00b0e960`).
+- ✅ Dica do item com o mouse no slot: `0x00b266b0(mouse x, y, registro, 0, 0)` (`0x00b0db10`).
+- ✅ **Clique no slot** (fora de arrastar, sem as janelas 0x16/0x1b, outros estados do cursor `[DAT_011584ec]+0x25d/+0x2cc/+0x25e` livres): com item, em batalha (`+0x80 == 2`) mensagem `0xab5`; no campo `0x00b3ee30(registro, ItemPlace, 0, 0, 0)` **pega o item no cursor** (copia o registro para `[DAT_011584ec]+0x260`; o `0x91` só sai ao soltar no inventário). Com um item no cursor, `0x00b10c90(registro, item, tipo)` confere o tipo e `0x00add290(ItemPlace, 0, 0, 0, 0)` equipa (o item `0x15f93` no D-ark card chama `0x00b3f430`).
+- ✅ A soma `+0xa1c` (`0x00b10fb0`) soma o campo `+0x90` do item (`0x00739b40`) de todos os slots (e dos registros `+0x3c9c`, `+0x1348`, `+0x148c` em passos de 0x6c, 3 cada); `0x0088f770` a compara com 1800.
+- ❓ Falta: o layout da `Item_Info` (`0x00739b40`, campos `+0x10` quadro do ícone, `+0x90`), `0x00b258c0` (ícone, com casos de prazo e cards), `0x00b266b0` (dica), `0x00b10c90` (tipo), o id da janela de títulos e o fechar (`0x00b10c80`).
+
 ## Minimapa, janela 5
 Desenho e tabelas em [cena de jogo](cena-jogo.md#minimapa-windowminimap-janela-5). Conferido no assembly neste PR:
 - ✅ Imagens: além da tabela da página, os mapas 0x33..0x35 usam `w_minimap_2` quadro `mapa − 46` (escondidos por `0x00b9cfe0` de qualquer forma); 37..39 → `mapa − 32`.
