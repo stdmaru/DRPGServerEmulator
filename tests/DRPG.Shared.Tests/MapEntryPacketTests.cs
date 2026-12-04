@@ -97,6 +97,23 @@ public sealed class MapEntryPacketTests
     }
 
     [Fact]
+    public void The_pet_and_byte_105_survive_the_round_trip_at_their_offsets()
+    {
+        var tail = Character().TailEquipment.ToArray();
+        tail[0] = tail[1] with { Byte105 = 0xff };
+        var character = Character() with { PetType = 5, PetHp = 4999, TailEquipment = tail };
+        var bytes = Payload(character);
+        // ✅ payload 4940 / 4944: the pet's type and HP (0x00b5bb50 → tamer+0x1dc, +0x1e0)
+        Assert.Equal(5u, BitConverter.ToUInt32(bytes, 4940));
+        Assert.Equal(4999u, BitConverter.ToUInt32(bytes, 4944));
+        var read = RoundTrip(character);
+        Assert.Equal((5u, 4999u), (read.PetType, read.PetHp));
+        Assert.Equal(0xff, read.TailEquipment[0].Byte105);
+        Assert.Equal(0, read.TailEquipment[1].Byte105);
+        Assert.Equal(bytes, Payload(read));
+    }
+
+    [Fact]
     public void Records_keep_their_effect_triplets()
     {
         var item = Item(5, 107, new ItemEffect(10_003, 301, 3), new ItemEffect(1, 1, 7));

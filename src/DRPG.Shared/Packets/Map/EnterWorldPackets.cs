@@ -48,6 +48,15 @@ public sealed record CharacterDataPacket(
     /// <summary>✅ <c>+0x4078</c>: the tamer's buffs (at most <see cref="BuffCount"/>; the rest is sent empty).</summary>
     public TamerBuff[] Buffs { get; init; } = [];
 
+    /// <summary>✅ The pet sits 216 bytes into the tail (payload 4940), between the Digivice and the socks: type, then HP.</summary>
+    private const int PetOffset = 216;
+
+    /// <summary>✅ Payload 4940 → <c>tamer+0x1dc</c> (<c>0x00b5bb50</c>): the pet the Tamer Info window shows, 1..5 (0 = none).</summary>
+    public uint PetType { get; init; }
+
+    /// <summary>✅ Payload 4944 → <c>tamer+0x1e0</c>: the pet's HP, out of 5000 (<c>0x00b0ff20</c>).</summary>
+    public uint PetHp { get; init; }
+
     public static ushort Opcode => (ushort)MapOpcode.CharacterData;
     public static PacketLength Length => PacketLength.Exact(7600);
 
@@ -88,10 +97,17 @@ public sealed record CharacterDataPacket(
         ushort medals = 0, coins = 0;
         uint time = 0;
         var buffs = new TamerBuff[BuffCount];
+        uint petType = 0, petHp = 0;
         int cursor = 0;
         bool currencies = false;
         for (int i = 0; i < tail.Length; i++)
         {
+            if (cursor == PetOffset)
+            {
+                petType = r.ReadU32();
+                petHp = r.ReadU32();
+                cursor += 8;
+            }
             if (!currencies && TailOffsets[i] > CurrencyOffset)
             {
                 r.Skip(CurrencyOffset - cursor);
@@ -119,6 +135,8 @@ public sealed record CharacterDataPacket(
             rankedWins, rankedBattles, rankedPoints, rank, ladder, primary, cards, party, x, y, tail, medals, coins, time)
         {
             Buffs = buffs,
+            PetType = petType,
+            PetHp = petHp,
         };
     }
 
@@ -163,6 +181,12 @@ public sealed record CharacterDataPacket(
         bool currencies = false;
         for (int i = 0; i < TailOffsets.Length; i++)            // 4724..7599
         {
+            if (cursor == PetOffset)                            // 4940
+            {
+                w.WriteU32(PetType);
+                w.WriteU32(PetHp);
+                cursor += 8;
+            }
             if (!currencies && TailOffsets[i] > CurrencyOffset)
             {
                 w.WriteZeros(CurrencyOffset - cursor);
