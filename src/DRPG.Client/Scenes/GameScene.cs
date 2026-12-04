@@ -3,6 +3,7 @@ using DRPG.Client.Features.Battle;
 using DRPG.Client.Features.Chat;
 using DRPG.Client.Features.Exit;
 using DRPG.Client.Features.Options;
+using DRPG.Client.Features.Tamer;
 using DRPG.Client.Features.Field;
 using DRPG.Client.Net;
 using DRPG.Client.Startup;
@@ -141,6 +142,9 @@ public sealed class GameScene(GameContext game, Random random) : IScene
             _ui.Load("gui\\dr2_sub_007_005.spr"), _ui.Gui("dr2_sub_007_001"));
         _windows.Register(_exit);
         _windows.Register(new OptionsWindow(game, _ui, _windows, _chat));
+        _windows.Register(new TamerInfoWindow(game, _ui, _windows, _tooltips, new ItemIcons(Data.Items, _ui.Load), Data.Items, Data.Texts,
+            () => session.Character, () => (DateTimeOffset.UtcNow + _clockOffset).ToUnixTimeSeconds(),
+            animation => _state?.Party.TamerAnimation?.Switch(animation)));
     }
 
     /// <summary>

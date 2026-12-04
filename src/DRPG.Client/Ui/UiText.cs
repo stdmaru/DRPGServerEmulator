@@ -88,6 +88,34 @@ public sealed class UiText(IFont? font) : IDisposable
     }
 
     /// <summary>
+    /// ✅ <c>0x00b55760(…, color, background, 0)</c>: <c>TextOutA</c> with an opaque background, the text cell
+    /// (its width × <see cref="CellHeight"/>) filled with <paramref name="backgroundRef"/> under the text; no shadow.
+    /// </summary>
+    public void DrawOpaque(IRenderer renderer, string text, int x, int y, uint colorRef, uint backgroundRef)
+    {
+        if (text.Length == 0)
+            return;
+        int width = Measure(renderer, text).Width;
+        if (width > 0)
+            renderer.Draw(Fill(renderer, width, CellHeight, backgroundRef), x, y);
+        Draw(renderer, text, x, y, colorRef, shadow: false);
+    }
+
+    private ITexture Fill(IRenderer renderer, int width, int height, uint colorRef)
+    {
+        var key = ($"\u0000fill{width}x{height}", colorRef, 0);
+        if (_cache.TryGetValue(key, out var texture))
+            return texture;
+        if (_cache.Count >= MaxCached)
+            Clear();
+        var pixels = new uint[width * height];
+        Array.Fill(pixels, 0xFF000000 | (colorRef & 0xFFFFFF));
+        texture = renderer.CreateTexture(width, height, pixels);
+        _cache[key] = texture;
+        return texture;
+    }
+
+    /// <summary>
     /// Draws <paramref name="text"/> at (x, y) clipped to the rectangle [<paramref name="clipLeft"/>, <paramref name="clipRight"/>)
     /// × [<paramref name="clipTop"/>, <paramref name="clipBottom"/>) (✅ <c>0x00b55bb0</c> <c>ExtTextOutA</c> with <c>ETO_CLIPPED</c>).
     /// </summary>
