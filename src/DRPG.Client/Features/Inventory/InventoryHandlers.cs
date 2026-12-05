@@ -17,9 +17,13 @@ public sealed class InventoryHandlers(ItemCursor cursor, WorldSession session)
             case ItemMovedPacket moved:
                 cursor.Settle(moved);
                 return true;
+            case CardMovedPacket moved:
+                cursor.SettleCard(moved);
+                return true;
             case InventoryRefreshS2CPacket refresh:
-                // ✅ 0xabf7ef: the held card (0x00b3f2d0, ❓ no card cursor yet) and the held item (0x00b3f430) go back first, then
-                // 0x00af3860 writes the BITs and both bags
+                // ✅ 0xabf7ef: the held card (0x00b3f2d0) and the held item (0x00b3f430) go back first, then 0x00af3860 writes the BITs
+                // and both bags
+                cursor.CancelCard();
                 cursor.Cancel();
                 session.UpdateInventory(refresh);
                 return true;

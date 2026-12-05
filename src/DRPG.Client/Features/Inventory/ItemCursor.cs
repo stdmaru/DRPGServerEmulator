@@ -57,13 +57,17 @@ public sealed partial class ItemCursor
     private readonly Action<MoveItemRequest> _send;
     private readonly Action _equipmentChanged;
     private readonly ItemTable _items;
+    private readonly CardInfoTable _cards;
+    private readonly Action<MoveCardRequest> _sendCard;
 
     /// <param name="equipmentChanged">✅ <c>0x00b10fb0</c>: the Tamer Info window counts its equipment points again.</param>
     public ItemCursor(Func<InventoryBags?> bags, Func<CharacterDataPacket?> character, WindowManager windows, TextAttach texts,
         Func<bool> inBattle, Func<long> serverNow, Action<int> play, Action<string, byte, byte, byte> say, Action<MoveItemRequest> send,
-        Action equipmentChanged, ItemTable items)
+        Action equipmentChanged, ItemTable items, CardInfoTable cards, Action<MoveCardRequest> sendCard)
     {
         _items = items;
+        _cards = cards;
+        _sendCard = sendCard;
         _equipmentChanged = equipmentChanged;
         _bags = bags;
         _character = character;
@@ -103,7 +107,7 @@ public sealed partial class ItemCursor
     {
         var bags = _bags();
         int index = row * ItemPlaces.BagColumns + column;
-        if (bags is null || index < 0 || index >= bags.Items.Length || bags.Items[index].ItemId == 0)
+        if (HoldingCard || bags is null || index < 0 || index >= bags.Items.Length || bags.Items[index].ItemId == 0)
             return;
         if (_inBattle())
         {
@@ -119,7 +123,7 @@ public sealed partial class ItemCursor
     /// </summary>
     public void PickFromSlot(EquipmentSlot slot)
     {
-        if (_character() is not { } tamer || slot.Of(tamer) is not { ItemId: not 0 } item)
+        if (HoldingCard || _character() is not { } tamer || slot.Of(tamer) is not { ItemId: not 0 } item)
             return;
         if (_inBattle())
         {
@@ -351,9 +355,11 @@ public sealed partial class ItemCursor
         return _character() is { } tamer && (ushort)item.Level < tamer.Level ? RefusedExpiredText : RefusedLowLevelText;
     }
 
-    /// <summary>✅ <c>0x00b3e3d0</c>: the held item at the mouse, in place of the arrow.</summary>
-    public void Draw(IRenderer renderer, ItemIcons icons, MouseState mouse, SpriteOptions options)
+    /// <summary>✅ <c>0x00b3e3d0</c>: the held card (first) or the held item at the mouse, in place of the arrow.</summary>
+    public void Draw(IRenderer renderer, ItemIcons icons, CardIcons cards, MouseState mouse, SpriteOptions options)
     {
+        if (DrawCard(renderer, cards, mouse))
+            return;
         if (Holding && Shown && Item.Uid != 0)
             icons.DrawHeld(renderer, Item, mouse.X, mouse.Y, _serverNow(), options);
     }

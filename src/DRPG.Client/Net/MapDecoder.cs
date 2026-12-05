@@ -44,6 +44,8 @@ public static class MapDecoder
                 return ClientPacket.Parse<CharacterDataPacket>(frame.Payload);
             case (ushort)MapOpcode.InventoryData:
                 return ClientPacket.Parse<InventoryDataPacket>(frame.Payload);
+            case (ushort)MapOpcode.CardMove:
+                return ClientPacket.Parse<CardMovedPacket>(frame.Payload);
             case (ushort)MapOpcode.InventoryRefresh:
                 return ClientPacket.Parse<InventoryRefreshS2CPacket>(frame.Payload);
             case (ushort)MapOpcode.KeepAlive:

@@ -30,7 +30,8 @@ public sealed class ItemCursorTests : IDisposable
         _bags = new InventoryBags(Enumerable.Repeat(CardData.Empty, InventoryBags.Size).ToArray(), items);
         _tamer = ClientPacket.Parse<CharacterDataPacket>(new byte[CharacterDataPacket.Length.Min]) with { TamerId = 1, Level = 10 };
         _cursor = new ItemCursor(() => _bags, () => _tamer, _fixture.Windows, Texts(), () => _inBattle, () => 1_000, _played.Add,
-            (text, _, _, _) => _said.Add(text), _sent.Add, () => _recounts++, DRPG.Client.Startup.ItemTable.Empty);
+            (text, _, _, _) => _said.Add(text), _sent.Add, () => _recounts++, DRPG.Client.Startup.ItemTable.Empty,
+            DRPG.Client.Startup.CardInfoTable.Empty, _ => { });
     }
 
     /// <summary>Every text the cursor prints reads "T" and its id in hex; the level text keeps its "%d".</summary>
@@ -413,7 +414,7 @@ public sealed class ItemCursorTests : IDisposable
         mouse.Move(100, 80);
         Bag[0] = Item(5, 200);                                               // "Ring +3": the count is not drawn when held
         _cursor.PickFromBag(0, 0);
-        _cursor.Draw(_fixture.Renderer, icons, mouse, _fixture.Game.SpriteOptions);
+        _cursor.Draw(_fixture.Renderer, icons, new CardIcons(DRPG.Client.Startup.CardInfoTable.Empty, []), mouse, _fixture.Game.SpriteOptions);
         var draw = Assert.Single(_fixture.Renderer.Draws);
         Assert.Equal((100 - draw.Texture.Width / 2, 80 - draw.Texture.Height / 2), (draw.X, draw.Y));
     }

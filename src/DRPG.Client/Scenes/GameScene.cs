@@ -55,6 +55,7 @@ public sealed class GameScene(GameContext game, Random random) : IScene
     private WindowManager _windows = null!;                    // set in Init
     private ItemCursor _itemCursor = null!;                    // set in Init
     private ItemIcons _itemIcons = null!;                      // set in Init
+    private CardIcons _cardIcons = null!;                      // set in Init
     private InventoryHandlers _inventoryHandlers = null!;      // set in Init
     private UiSprites _ui = null!;                             // set in Init
     private Tooltips _tooltips = null!;                        // set in Init
@@ -153,8 +154,10 @@ public sealed class GameScene(GameContext game, Random random) : IScene
         var itemTooltip = new ItemTooltip(game, _ui, Data.Items, icons, Data.Texts);
         var actions = new InventoryActions(session);
         _itemCursor = new ItemCursor(() => session.Inventory?.Bags, () => session.Character, _windows, Data.Texts, () => _battle.IsInBattle,
-            serverNow, game.Sounds.PlayEffect, _chat.AddSystem, actions.MoveItem, () => TamerChanged(session), Data.Items);
+            serverNow, game.Sounds.PlayEffect, _chat.AddSystem, actions.MoveItem, () => TamerChanged(session), Data.Items,
+            Data.Cards, actions.MoveCard);
         _itemIcons = icons;
+        _cardIcons = new CardIcons(Data.Cards, _ui.Load(CardIcons.Sprite));
         _inventoryHandlers = new InventoryHandlers(_itemCursor, session);
         _tamerHandlers = new TamerHandlers(session, _battle, Data.Texts, _chat.AddSystem, () => TamerChanged(session));
         var tamerInfo = new TamerInfoWindow(game, _ui, _windows, _tooltips, icons, itemTooltip, Data.Items, Data.Texts,
@@ -180,7 +183,7 @@ public sealed class GameScene(GameContext game, Random random) : IScene
     }
 
     /// <summary>✅ <c>0x00b3e3d0</c>: the item held in the cursor is drawn at the mouse instead of the arrow, over everything.</summary>
-    private void DrawHeldItem(IRenderer renderer) => _itemCursor.Draw(renderer, _itemIcons, game.Mouse, game.SpriteOptions);
+    private void DrawHeldItem(IRenderer renderer) => _itemCursor.Draw(renderer, _itemIcons, _cardIcons, game.Mouse, game.SpriteOptions);
 
     /// <summary>
     /// ✅ <c>0x00b4c080</c>, the scene's key: nothing while the exit window counts down (<c>+0x3eb0</c>). Escape in the field closes the

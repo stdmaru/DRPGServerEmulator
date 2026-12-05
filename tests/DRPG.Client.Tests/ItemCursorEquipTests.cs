@@ -27,7 +27,8 @@ public sealed class ItemCursorEquipTests : IDisposable
         party[0] = DigimonStatus.Empty with { Uid = 9, Level = 5 };
         _tamer = tamer with { Party = party };
         _cursor = new ItemCursor(() => _bags, () => _tamer, _fixture.Windows, Texts(), () => _inBattle, () => 1_000, _ => { },
-            (text, r, g, b) => _said.Add((text, r, g, b)), _sent.Add, () => _recounts++, Items());
+            (text, r, g, b) => _said.Add((text, r, g, b)), _sent.Add, () => _recounts++, Items(),
+            CardInfoTable.Empty, _ => { });
     }
 
     public void Dispose() => _fixture.Dispose();

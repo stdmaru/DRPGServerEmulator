@@ -21,6 +21,7 @@ public sealed class InventoryWindowTests : IDisposable
     private readonly ItemCursor _cursor;
     private readonly List<MoveItemRequest> _sent = [];
     private readonly List<SortBagRequest> _sorts = [];
+    private readonly List<MoveCardRequest> _cardsSent = [];
     private readonly List<int> _played = [];
     private readonly List<string> _said = [];
 
@@ -46,7 +47,7 @@ public sealed class InventoryWindowTests : IDisposable
         return ItemTable.From(new Dictionary<string, IReadOnlyList<string[]>> { ["Item_Info"] = [cap, stone, ticket] });
     }
 
-    private static CardInfoTable Cards()
+    internal static CardInfoTable Cards()
     {
         var row = Enumerable.Repeat("", 30).ToArray();
         (row[0], row[1], row[11]) = ("74", "Agumon", "2");
@@ -63,7 +64,7 @@ public sealed class InventoryWindowTests : IDisposable
         var icons = new ItemIcons(items, _ui.Load);
         var texts = Texts();
         _cursor = new ItemCursor(() => _bags, () => _character, _fixture.Windows, texts, () => false, () => 1_000, _played.Add,
-            (text, _, _, _) => _said.Add(text), _sent.Add, () => { }, items);
+            (text, _, _, _) => _said.Add(text), _sent.Add, () => { }, items, Cards(), _cardsSent.Add);
         _window = new InventoryWindow(_fixture.Game, _ui, _fixture.Windows, tooltips, new ItemTooltip(_fixture.Game, _ui, items, icons, texts),
             icons, Cards(), texts, () => _character, () => _bags, () => 1_000, _cursor,
             new BagSorter(_fixture.Windows, texts, (text, _, _, _) => _said.Add(text), _sorts.Add));

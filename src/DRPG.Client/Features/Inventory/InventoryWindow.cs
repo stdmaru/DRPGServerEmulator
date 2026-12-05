@@ -58,14 +58,14 @@ public sealed class InventoryWindow : GameWindow
     private readonly Tooltips _tooltips;
     private readonly ItemTooltip _itemTooltip;
     private readonly ItemIcons _icons;
-    private readonly CardInfoTable _cards;
     private readonly TextAttach _texts;
     private readonly Func<CharacterDataPacket?> _character;
     private readonly Func<InventoryBags?> _bags;
     private readonly Func<long> _serverNow;
     private readonly ItemCursor _cursor;
     private readonly BagSorter _sorter;
-    private readonly ITexture[] _background, _cardIcons;
+    private readonly ITexture[] _background;
+    private readonly CardIcons _cardIcons;
     private readonly Button _close, _cardTab, _itemTab, _sort, _medal, _coin;
     private readonly Button[] _bag, _cardSlots;
 
@@ -79,13 +79,12 @@ public sealed class InventoryWindow : GameWindow
         _tooltips = tooltips;
         _itemTooltip = itemTooltip;
         _icons = icons;
-        _cards = cards;
         _texts = texts;
         _character = character;
         _bags = bags;
         _serverNow = serverNow;
         _background = ui.Gui("dr2_sub_005_000");
-        _cardIcons = ui.Load("Sprite\\nc_001.spr");
+        _cardIcons = new CardIcons(cards, ui.Load(CardIcons.Sprite));
         _close = new Button(ui.Gui("dr_friend_002"), 0, 0);
         _cardTab = new Button(ui.Gui("dr2_sub_005_001"), 0, 0);
         _itemTab = new Button(ui.Gui("dr2_sub_005_002"), 0, 0);
@@ -176,8 +175,7 @@ public sealed class InventoryWindow : GameWindow
             DrawCards(renderer, mouse, bags?.Cards ?? []);
         else
             DrawItems(renderer, mouse, bags?.Items ?? []);
-        foreach (var slot in _cardSlots)
-            slot.Update(mouse);                                        // ✅ 0x00b137e0 (❓ card tooltips and clicks)
+        RunCardSlots(mouse);
     }
 
     /// <summary>
@@ -267,7 +265,10 @@ public sealed class InventoryWindow : GameWindow
         }
     }
 
-    /// <summary>✅ <c>0x00b12580</c>: the card bag, then each slot reads the mouse (❓ its tooltip and clicks).</summary>
+    /// <summary>
+    /// ✅ <c>0x00b12580</c>: the card bag, then each slot: with a card and nothing held a click picks it up; with a card held (and no item)
+    /// a press puts it down (not while the exchange window 0x16 is open); the right button sends it back.
+    /// </summary>
     private void DrawCards(IRenderer renderer, MouseState mouse, CardData[] cards)
     {
         for (int i = 0; i < _bag.Length && i < cards.Length; i++)
@@ -278,8 +279,48 @@ public sealed class InventoryWindow : GameWindow
             if ((short)cards[i].Stack > 1)
                 DrawCount(renderer, ((short)cards[i].Amount).ToString(CultureInfo.InvariantCulture), _bag[i].X + 0x1f, _bag[i].Y);
         }
-        foreach (var slot in _bag)
+        for (int i = 0; i < _bag.Length; i++)
+        {
+            var slot = _bag[i];
+            int row = i / Columns.Length, column = i % Columns.Length;
             slot.Update(mouse);
+            if (slot.IsHot(mouse) && i < cards.Length && cards[i].CardId != 0 && !_cursor.HoldsAnything && slot.Clicked)
+            {
+                slot.ClearClick();
+                _cursor.PickCardFromBag(row, column);                  // ✅ 0x009b7820 (❓ the card tooltip 0x009b7bd0)
+            }
+            if (_cursor.HoldingCard && !_cursor.Holding && slot.PressedOn && !_windows.IsOpen(ItemCursor.ExchangeWindow))
+            {
+                slot.ClearClick();
+                _cursor.DropCardOnBag(row, column);
+            }
+            if (_cursor.HoldingCard && mouse.RightDown)
+            {
+                _cursor.CancelCard();                                  // ✅ 0x00b3f2d0
+                mouse.UseRight();
+            }
+        }
+    }
+
+    /// <summary>
+    /// ✅ <c>0x00b137e0</c>: each card slot reads the mouse; with nothing held a click picks its card up, with something held a click puts
+    /// the card down there (<see cref="ItemCursor.PickCardFromSlot"/>, <see cref="ItemCursor.DropCardOnSlot"/>). ❓ The card tooltips and
+    /// the scene flag <c>+0x348</c>.
+    /// </summary>
+    private void RunCardSlots(MouseState mouse)
+    {
+        for (int i = 0; i < _cardSlots.Length; i++)
+        {
+            var slot = _cardSlots[i];
+            slot.Update(mouse);
+            if (!slot.Clicked)
+                continue;
+            slot.ClearClick();
+            if (_cursor.HoldsAnything)
+                _cursor.DropCardOnSlot(i);
+            else
+                _cursor.PickCardFromSlot(i);
+        }
     }
 
     /// <summary>
@@ -305,7 +346,7 @@ public sealed class InventoryWindow : GameWindow
             var slot = _bag[i];
             int row = i / Columns.Length, column = i % Columns.Length;
             slot.Update(mouse);
-            if (slot.IsHot(mouse) && i < items.Length && items[i].Uid != 0 && !_cursor.Holding)
+            if (slot.IsHot(mouse) && i < items.Length && items[i].Uid != 0 && !_cursor.HoldsAnything)
             {
                 if (!_windows.CoveredAbove(this, slot.X, slot.Y, slot.Width, slot.Height))
                     _itemTooltip.Draw(renderer, items[i], slot.X + 0x20, slot.Y - 4, now);
@@ -321,10 +362,13 @@ public sealed class InventoryWindow : GameWindow
                     _cursor.EquipFromBag(row, column);
                 }
             }
-            if (_cursor.Holding && slot.PressedOn && !_windows.IsOpen(ItemCursor.ExchangeWindow))
+            if (_cursor.HoldsAnything && slot.PressedOn && !_windows.IsOpen(ItemCursor.ExchangeWindow))
             {
                 slot.ClearClick();
-                _cursor.DropOnBag(row, column);
+                if (_cursor.HoldingCard)
+                    _cursor.CancelCard();                              // ✅ 0x00b128c0: a card held goes back (0x00b3f2d0)
+                else
+                    _cursor.DropOnBag(row, column);
             }
             if (_cursor.Holding && mouse.RightDown)
             {
@@ -335,12 +379,7 @@ public sealed class InventoryWindow : GameWindow
     }
 
     /// <summary>✅ <c>0x009b8ac0</c>: <c>Sprite\nc_001.spr</c> frame <c>Card_Info+0x3c</c>. ❓ Byte 74 of the record blends it at 7/32.</summary>
-    private void DrawCard(IRenderer renderer, CardData card, int x, int y)
-    {
-        int frame = _cards.IconIndex(card.CardId);
-        if (frame >= 0 && frame < _cardIcons.Length)
-            renderer.Draw(_cardIcons[frame], x, y);
-    }
+    private void DrawCard(IRenderer renderer, CardData card, int x, int y) => _cardIcons.Draw(renderer, card, x, y);
 
     /// <summary>✅ White, no shadow, its right edge at <paramref name="right"/>.</summary>
     private void DrawCount(IRenderer renderer, string count, int right, int top) =>
