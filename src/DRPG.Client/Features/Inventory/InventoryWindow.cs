@@ -13,8 +13,8 @@ namespace DRPG.Client.Features.Inventory;
 /// Inventory, window 4 (✅ ctor <c>0x00b11ee0</c>, vtable <c>0x0102d1e8</c>: open <c>0x00b13640</c>, close <c>0x00b133e0</c>, load
 /// <c>0x00b13a30</c>, moved <c>0x00b13c80</c>, frame <c>0x00b12db0</c>; docs/cliente/janelas.md#inventário-janela-4). Two tabs, the card
 /// bag and the item bag (6 × 4 slots), the BITs, ladder points, medals and coins, and the tamer's six card slots. Items are picked up
-/// and put down with the <see cref="ItemCursor"/>. ❓ Using an item (double click, <c>0x00b9a770</c>/<c>0x00b2a130</c>), the cards' cursor,
-/// the auto-sort request (<c>0x148</c>, answered by <c>0xFC</c>), the card tooltips (<c>0x009b7bd0</c>), the medal and coin tooltips
+/// and put down with the <see cref="ItemCursor"/>; the bag is sorted by the <see cref="BagSorter"/>. ❓ Using an item (double click,
+/// <c>0x00b9a770</c>/<c>0x00b2a130</c>), the cards' cursor, the card tooltips (<c>0x009b7bd0</c>), the medal and coin tooltips
 /// (<c>0x00b28830</c>, <c>0x00b25050</c>) and the companion window <c>0x6a</c> wait for the next step.
 /// </summary>
 public sealed class InventoryWindow : GameWindow
@@ -41,8 +41,8 @@ public sealed class InventoryWindow : GameWindow
     /// <summary>✅ The tamer's six card slots: from (0x10, 0x128) every 0x27, 39 px.</summary>
     internal const int CardSlotLeft = 0x10, CardSlotTop = 0x128, CardSlotStep = 0x27, CardSlot = 0x27;
 
-    /// <summary>✅ <c>0x00b12db0</c>: the sort button sleeps for a second after a sort (<c>scene+0x3f2c</c>).</summary>
-    public const int SortCooldownMs = 1000;
+    /// <summary>✅ <c>0x00b12db0</c>: while the sort cools down the button draws this frame (<c>0x009b71e0(3)</c>) and reads no mouse.</summary>
+    public const int SortWaitFrame = 3;
 
     /// <summary>✅ Orange (COLORREF) of the BITs and ladder lines.</summary>
     public const uint Orange = 0x4080ff;
@@ -64,16 +64,16 @@ public sealed class InventoryWindow : GameWindow
     private readonly Func<InventoryBags?> _bags;
     private readonly Func<long> _serverNow;
     private readonly ItemCursor _cursor;
+    private readonly BagSorter _sorter;
     private readonly ITexture[] _background, _cardIcons;
     private readonly Button _close, _cardTab, _itemTab, _sort, _medal, _coin;
     private readonly Button[] _bag, _cardSlots;
-    private ulong _lastSortMs;
-    private bool _sorted;
 
     public InventoryWindow(GameContext game, UiSprites ui, WindowManager windows, Tooltips tooltips, ItemTooltip itemTooltip, ItemIcons icons, CardInfoTable cards,
-        TextAttach texts, Func<CharacterDataPacket?> character, Func<InventoryBags?> bags, Func<long> serverNow, ItemCursor cursor) : base(WindowId)
+        TextAttach texts, Func<CharacterDataPacket?> character, Func<InventoryBags?> bags, Func<long> serverNow, ItemCursor cursor, BagSorter sorter) : base(WindowId)
     {
         _cursor = cursor;
+        _sorter = sorter;
         _game = game;
         _windows = windows;
         _tooltips = tooltips;
@@ -181,14 +181,16 @@ public sealed class InventoryWindow : GameWindow
     }
 
     /// <summary>
-    /// ✅ The sort button: for a second after a sort it is disabled and not drawn; otherwise its tooltip "Bag Auto-Sort" (yellow on a
-    /// <c>w_panel</c> cut, 3 px left of and 15 px over the mouse). ❓ The click only starts the second: the <c>0x148</c> is not sent yet.
+    /// ✅ The sort button: for a second after a sort it draws <see cref="SortWaitFrame"/> and reads no mouse; otherwise its tooltip
+    /// "Bag Auto-Sort" (yellow on a <c>w_panel</c> cut, 3 px left of and 15 px over the mouse) and a click sorts the page's bag
+    /// (<see cref="BagSorter"/>).
     /// </summary>
     private void DrawSort(IRenderer renderer, MouseState mouse, ulong nowMs)
     {
-        if (_sorted && nowMs - _lastSortMs <= SortCooldownMs)
+        if (_sorter.CoolingDown(nowMs))
         {
             _sort.Disable();
+            _sort.DrawFrame(renderer, SortWaitFrame);
             return;
         }
         _sort.Draw(renderer);
@@ -200,10 +202,7 @@ public sealed class InventoryWindow : GameWindow
             _tooltips.DrawPanelRect(renderer, _game.SpriteOptions, mouse.X - 3, mouse.Y - 0xf, width + 4, 0x14, 0x10);
             _game.Text.Draw(renderer, tip, mouse.X, mouse.Y - 10, UiText.Yellow, shadow: true);
             if (_sort.Clicked)
-            {
-                _sorted = true;
-                _lastSortMs = nowMs;
-            }
+                _sorter.Sort(Page, nowMs);
         }
     }
 

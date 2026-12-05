@@ -20,6 +20,7 @@ public sealed class InventoryWindowTests : IDisposable
     private readonly InventoryWindow _window;
     private readonly ItemCursor _cursor;
     private readonly List<MoveItemRequest> _sent = [];
+    private readonly List<SortBagRequest> _sorts = [];
     private readonly List<int> _played = [];
     private readonly List<string> _said = [];
 
@@ -64,7 +65,8 @@ public sealed class InventoryWindowTests : IDisposable
         _cursor = new ItemCursor(() => _bags, () => _character, _fixture.Windows, texts, () => false, () => 1_000, _played.Add,
             (text, _, _, _) => _said.Add(text), _sent.Add, () => { });
         _window = new InventoryWindow(_fixture.Game, _ui, _fixture.Windows, tooltips, new ItemTooltip(_fixture.Game, _ui, items, icons, texts),
-            icons, Cards(), texts, () => _character, () => _bags, () => 1_000, _cursor);
+            icons, Cards(), texts, () => _character, () => _bags, () => 1_000, _cursor,
+            new BagSorter(_fixture.Windows, texts, (text, _, _, _) => _said.Add(text), _sorts.Add));
         _fixture.Windows.Register(_window);
     }
 
@@ -258,7 +260,7 @@ public sealed class InventoryWindowTests : IDisposable
     private static CardData CardOf(uint id, ushort amount, uint stack) => CardData.Empty with { Uid = 1, CardId = id, Amount = amount, Stack = stack };
 
     [Fact]
-    public void The_sort_button_shows_its_tooltip_and_after_a_click_hides_for_a_second()
+    public void The_sort_button_sorts_the_page_and_then_draws_frame_3_for_a_second()
     {
         Open();
         int x = WX + 0xe1 + 3, y = WY + 5 + 3;
@@ -266,10 +268,29 @@ public sealed class InventoryWindowTests : IDisposable
         Frame(x, y);
         Assert.Contains(("Bag Auto-Sort", x, y - 10), Lines());
         Click(x, y, ms: 5_000);
+        Assert.Equal([new SortBagRequest(SortBagRequest.ItemBag)], _sorts);   // ✅ 0x00ae3820: the item tab is shown
+
+        // ✅ 0x00b12db0: within the second the button draws frame 3 (0x009b71e0(3)) and reads no mouse
         Frame(x, y, ms: 5_500);
-        Assert.DoesNotContain(_fixture.Renderer.Draws, d => _ui.Gui("Inven_Arrangement_Btn").Contains(d.Texture));
+        var button = _ui.Gui("Inven_Arrangement_Btn");
+        var drawn = Assert.Single(_fixture.Renderer.Draws, d => button.Contains(d.Texture));
+        Assert.Same(button[InventoryWindow.SortWaitFrame], drawn.Texture);
+        Assert.Equal((WX + 0xe1, WY + 5), (drawn.X, drawn.Y));
+        Assert.DoesNotContain(("Bag Auto-Sort", x, y - 10), Lines());
+
         Frame(x, y, ms: 6_001);
-        Assert.Contains(_fixture.Renderer.Draws, d => _ui.Gui("Inven_Arrangement_Btn").Contains(d.Texture));
+        Assert.Contains(("Bag Auto-Sort", x, y - 10), Lines());
+    }
+
+    [Fact]
+    public void On_the_card_tab_the_sort_asks_for_the_card_bag()
+    {
+        Open();
+        Click(WX + 0xe + 2, WY + 0x1d + 2);                               // the card tab
+        int x = WX + 0xe1 + 3, y = WY + 5 + 3;
+        Frame(x, y);
+        Click(x, y, ms: 5_000);
+        Assert.Equal([new SortBagRequest(SortBagRequest.CardBag)], _sorts);
     }
 
     [Fact]

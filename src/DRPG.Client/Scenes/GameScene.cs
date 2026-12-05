@@ -163,7 +163,8 @@ public sealed class GameScene(GameContext game, Random random) : IScene
         _tamerInfo = tamerInfo;
         _windows.Register(tamerInfo);
         _windows.Register(new InventoryWindow(game, _ui, _windows, _tooltips, itemTooltip, icons, Data.Cards, Data.Texts,
-            () => session.Character, () => session.Inventory?.Bags, serverNow, _itemCursor));
+            () => session.Character, () => session.Inventory?.Bags, serverNow, _itemCursor,
+            new BagSorter(_windows, Data.Texts, _chat.AddSystem, actions.SortBag)));
     }
 
     /// <summary>
