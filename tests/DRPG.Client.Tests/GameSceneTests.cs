@@ -780,4 +780,32 @@ public sealed class GameSceneTests : IDisposable
 
         Assert.Equal(25u, _session!.Inventory!.Bags.Items[3].ItemId);
     }
+    [Fact]
+    public void A_failed_capture_sends_0x69_when_its_effect_ends()
+    {
+        UseData();
+        var (scene, t) = Enter(WithLeader(3));
+        using var owned = scene;
+        var mine = DigimonStatus.Empty with { Uid = 9, Serial = Leader, SpeciesId = 3, Name = "Agumon", Level = 5, Hp = 50, MaxHp = 100, Stage = 1 };
+        var theirs = DigimonStatus.Empty with { Serial = new Serial(1, 4), SpeciesId = 1, Name = "Yuramon", Level = 1, Hp = 10, MaxHp = 10, Stage = 1 };
+        _map.Send(new BattleStartResPacket(new Serial(1, 99), 1, 2));
+        _map.Send(new BattleCreateS2CPacket([theirs], [mine]));
+        t = FramesUntil(scene, t, () => scene.Battle.IsInBattle);
+        for (int i = 0; i < 200; i++)
+        {
+            _session!.Update();
+            scene.Frame(_fixture.Renderer, t += 33);
+        }
+        int readies = _map.Received.Count(op => op == (ushort)MapOpcode.BattleBegin);
+
+        // ✅ captures.db conn 108: 0xB3 (failure), then C2S 0x69 when the outcome effect ends; the server waits for it
+        _map.Send(new BattleCaptureS2CPacket(false, new Serial(1, 2), theirs, Leader));
+        for (int i = 0; i < 600 && _map.Received.Count(op => op == (ushort)MapOpcode.BattleBegin) == readies; i++)
+        {
+            _session!.Update();
+            scene.Frame(_fixture.Renderer, t += 33);
+            Thread.Sleep(1);
+        }
+        Assert.Equal(readies + 1, _map.Received.Count(op => op == (ushort)MapOpcode.BattleBegin));
+    }
 }

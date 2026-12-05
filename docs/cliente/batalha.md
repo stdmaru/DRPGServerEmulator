@@ -44,7 +44,8 @@ Cada digimon roda a própria lógica por passo de 30 Hz (`BattleCombatant.Tick`)
 - **Escuridão de skill** (`0x00b498d0`): com `+0x18394` ligado e a opção `card` (`option.ini`), o mundo escurece `max(1, +0x18397)` (mesma escala do fade de volta) antes dos efeitos.
 - **Mortos** (`0x007e79d0`): alpha `0x19 − 3·quadro` até 10/32 (0xfe/0xff/0x3f2 até 0; 0x141..0x143 invisíveis). Capturado: alpha `0x20 − x`, +2 por desenho, e sai da batalha em `0x20`.
 - **Barras e anel** (`0x00a13e60`, `0x00a0d340`): Team A 3 barras em `y + 13` (vivo e parado), Team B 2 barras em `y + 10` só sob o mouse; `effect_turn.spr` aditivo sob o ativo, animado quando `+0x8bc ≥ +0x8e8`.
-- **Captura** (`0x00af9a30`, `0x00a4b1a3`): efeitos 0x7a + 0x79 no alvo, som 0x12, sem `0x69`; no quadro 0x15 do 0x79: sucesso → 0x7b, "Taming success", som 0x11 e o alvo some aos poucos; falha → 0x7c, "Taming failure", popup 0 e som 0x16.
+- **Captura** (`0x00af9a30`, `0x00a4b1a3`): efeitos 0x7a + 0x79 no alvo, som 0x12 (o `0x00af9a30` não manda `0x69`); no quadro 0x15 do 0x79: sucesso → 0x7b, "Taming success", som 0x11 e o alvo some aos poucos; falha → 0x7c, "Taming failure", popup 0 e som 0x16.
+- ✅ **`0x69` da captura**: quando o efeito 0x7b ou 0x7c **termina**, o laço de efeitos (`0x00a49b10`, tabela de saltos `0xa9f7ec` indexada por id − 1, entradas 0x7b/0x7c → `0xa4b2f4`; quadro ≥ total de quadros → `0xa4b409`) manda `C2S 0x69`. Nas capturas (sessão 56, conexão 108) ele sai 2,36 s depois do `0xB3` de falha e o servidor só então responde `S2C 0x69` e retoma as barras. O servidor (`Battle.Capture`) fica em `Phase.Animating` esperando esse `0x69`; sem ele a batalha congelava. Sem o sprite do efeito (ou do feixe 0x79) o cliente novo manda na hora.
 
 ## ✅ Layout do `0x67`
 

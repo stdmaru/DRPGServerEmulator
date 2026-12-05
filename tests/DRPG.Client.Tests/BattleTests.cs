@@ -487,6 +487,46 @@ public sealed class BattleTests
         Assert.Equal(0x12, sfx);
     }
 
+    /// <summary>
+    /// ✅ 0xa4b409: the end of the outcome effect (0x7c failure, 0x7b success) sends C2S 0x69, the signal the server waits for to resume
+    /// the bars (captures.db conn 108: 2.36 s after a failed 0xB3). Without it the battle stayed frozen.
+    /// </summary>
+    [Theory]
+    [InlineData(false, BattleEffectSprites.CaptureFail)]
+    [InlineData(true, BattleEffectSprites.CaptureSuccess)]
+    public void The_end_of_the_capture_outcome_effect_sends_0x69(bool success, int outcomeId)
+    {
+        var player = MakeDigimon(PlayerSer, "Agumon", 10, 12, 2, 300, 300);
+        var enemy = MakeDigimon(EnemySer, "Koromon", 2, 2, 1, 50, 50);
+        var (state, handlers) = StartPve(player, enemy, new FakeAnimations(effectFrames: 30));
+
+        handlers.Handle(new BattleCaptureS2CPacket(success, TamerSer, enemy, PlayerSer));
+        string outcome = BattleEffectSprites.Path(outcomeId)!;
+        StepUntil(state, () => state.Effects.Any(e => e.SpritePath == outcome));
+        var effect = state.Effects.Single(e => e.SpritePath == outcome);
+        Assert.False(state.NeedsReadyPacket);                               // not at the outcome: at its end
+
+        StepUntil(state, () => effect.Finished || state.NeedsReadyPacket);
+        state.Step(0);
+        Assert.True(state.NeedsReadyPacket);
+        state.AcknowledgeReadySent();
+        for (int i = 0; i < 50; i++)
+            state.Step(0);
+        Assert.False(state.NeedsReadyPacket);                               // once
+    }
+
+    [Fact]
+    public void Without_the_capture_sprites_0x69_goes_out_at_once()
+    {
+        var player = MakeDigimon(PlayerSer, "Agumon", 10, 12, 2, 300, 300);
+        var enemy = MakeDigimon(EnemySer, "Koromon", 2, 2, 1, 50, 50);
+        var (state, handlers) = StartPve(player, enemy, new FakeAnimations(effectFrames: 0));
+
+        handlers.Handle(new BattleCaptureS2CPacket(false, TamerSer, enemy, PlayerSer));
+        StepUntil(state, () => state.NeedsReadyPacket, 200);
+        Assert.True(state.NeedsReadyPacket);
+    }
+
     [Fact]
     public void Capture_success_fades_the_target_out_after_frame_0x15_of_the_beam()
     {
