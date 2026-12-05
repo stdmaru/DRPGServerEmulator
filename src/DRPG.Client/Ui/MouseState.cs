@@ -37,6 +37,7 @@ public sealed class MouseState
         Pressed = root.Pressed;
         Released = root.Released;
         DoubleClicked = root.DoubleClicked;
+        RightPressed = root.RightPressed;
     }
 
     public int X { get; private set; } = -1;
@@ -62,6 +63,9 @@ public sealed class MouseState
         else
             _rightDown = false;
     }
+
+    /// <summary>✅ The right button went down since the last frame (<c>WM_RBUTTONDOWN</c> → the hot control's <c>0x009b7460(1)</c>).</summary>
+    public bool RightPressed { get; private set; }
 
     /// <summary>The button went down since the last frame.</summary>
     public bool Pressed { get; private set; }
@@ -159,6 +163,7 @@ public sealed class MouseState
                 break;
             case RightButtonEvent right:
                 _rightDown = right.Down;
+                RightPressed |= right.Down;
                 break;
         }
     }
@@ -167,6 +172,7 @@ public sealed class MouseState
     {
         Pressed = false;
         Released = false;
+        RightPressed = false;
         DoubleClicked = false;
         Hot = null;
     }

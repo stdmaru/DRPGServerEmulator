@@ -153,7 +153,7 @@ public sealed class GameScene(GameContext game, Random random) : IScene
         var itemTooltip = new ItemTooltip(game, _ui, Data.Items, icons, Data.Texts);
         var actions = new InventoryActions(session);
         _itemCursor = new ItemCursor(() => session.Inventory?.Bags, () => session.Character, _windows, Data.Texts, () => _battle.IsInBattle,
-            serverNow, game.Sounds.PlayEffect, _chat.AddSystem, actions.MoveItem, () => TamerChanged(session));
+            serverNow, game.Sounds.PlayEffect, _chat.AddSystem, actions.MoveItem, () => TamerChanged(session), Data.Items);
         _itemIcons = icons;
         _inventoryHandlers = new InventoryHandlers(_itemCursor, session);
         _tamerHandlers = new TamerHandlers(session, _battle, Data.Texts, _chat.AddSystem, () => TamerChanged(session));

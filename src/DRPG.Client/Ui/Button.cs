@@ -58,6 +58,12 @@ public sealed class Button
     public bool DoubleClicked { get; private set; }
 
     /// <summary>
+    /// ✅ <c>+0x1f</c>: the right button went down over the button this frame (<c>0x009b7460(1)</c> sets <c>+0x1b</c> on the hot control,
+    /// <c>0x009b7040</c> turns it into <c>+0x1f</c> while the mouse is inside and clears it).
+    /// </summary>
+    public bool RightClicked { get; private set; }
+
+    /// <summary>
     /// ✅ <c>+0x24</c>: the left button went down on this button and is still down (set by the press, <c>0x009b7460(0)</c>; cleared by the
     /// release, <c>0x009b74f0(0)</c>, and by <see cref="ClearClick"/>). An item held in the cursor is put down on it (<c>0x00b128c0</c>).
     /// </summary>
@@ -69,6 +75,7 @@ public sealed class Button
         _pressedInside = false;
         Clicked = false;
         DoubleClicked = false;
+        RightClicked = false;
         PressedOn = false;
         State = 0;
     }
@@ -98,6 +105,7 @@ public sealed class Button
         Clicked = false;
         DoubleClicked = false;
         bool inside = enabled && IsUnderMouse(mouse);
+        RightClicked = inside && mouse.RightPressed;
         if (inside)
             mouse.Hot = this;                                         // ✅ 0x00a17880 (every positioned button has +0x38 = 1)
         if (mouse.Pressed && inside)

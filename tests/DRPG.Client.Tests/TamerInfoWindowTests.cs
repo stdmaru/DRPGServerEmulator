@@ -56,7 +56,7 @@ public sealed class TamerInfoWindowTests : IDisposable
         var items = Items();
         var icons = new ItemIcons(items, _ui.Load);
         _cursor = new ItemCursor(() => null, () => _character, _fixture.Windows, Texts(), () => false, () => 1_000, _played.Add,
-            (text, _, _, _) => _said.Add(text), _sent.Add, () => _window!.RecountPoints());
+            (text, _, _, _) => _said.Add(text), _sent.Add, () => _window!.RecountPoints(), items);
         _window = new TamerInfoWindow(_fixture.Game, _ui, _fixture.Windows, tooltips, icons, new ItemTooltip(_fixture.Game, _ui, items, icons, Texts()), items, Texts(),
             () => _character, () => 1_000, _animations.Add, _cursor);
         _fixture.Windows.Register(_window);

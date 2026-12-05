@@ -1,4 +1,5 @@
 using DRPG.Client.Features.Tamer;
+using DRPG.Client.Startup;
 using DRPG.Client.Text;
 using DRPG.Client.Ui;
 using DRPG.Engine.Rendering;
@@ -12,7 +13,7 @@ namespace DRPG.Client.Features.Inventory;
 /// (<c>0x00b3e3d0</c>), put down with <c>C2S 0x91</c> (<c>0x00add290</c>) and settled by the server's <c>0x91</c> (<c>0x00aefe40</c>), or sent
 /// back to its slot (<c>0x00b3f430</c>).
 /// </summary>
-public sealed class ItemCursor
+public sealed partial class ItemCursor
 {
     /// <summary>✅ Sounds: picked up (<c>0x00a18890(0x10, 0)</c> in <c>0x00b3ee30</c>), put down or sent back (7).</summary>
     public const int PickSound = 0x10, PutSound = 7;
@@ -55,12 +56,14 @@ public sealed class ItemCursor
     private readonly Action<string, byte, byte, byte> _say;
     private readonly Action<MoveItemRequest> _send;
     private readonly Action _equipmentChanged;
+    private readonly ItemTable _items;
 
     /// <param name="equipmentChanged">✅ <c>0x00b10fb0</c>: the Tamer Info window counts its equipment points again.</param>
     public ItemCursor(Func<InventoryBags?> bags, Func<CharacterDataPacket?> character, WindowManager windows, TextAttach texts,
         Func<bool> inBattle, Func<long> serverNow, Action<int> play, Action<string, byte, byte, byte> say, Action<MoveItemRequest> send,
-        Action equipmentChanged)
+        Action equipmentChanged, ItemTable items)
     {
+        _items = items;
         _equipmentChanged = equipmentChanged;
         _bags = bags;
         _character = character;
@@ -75,6 +78,9 @@ public sealed class ItemCursor
 
     /// <summary>✅ <c>+0x25d</c>: an item is held.</summary>
     public bool Holding { get; private set; }
+
+    /// <summary>✅ <c>+0x2cd</c>: the held item is drawn at the mouse (an item equipped with the right button is not).</summary>
+    public bool Shown { get; private set; }
 
     /// <summary>✅ <c>+0x260</c>: the held record.</summary>
     public ItemData Item { get; private set; } = ItemData.Empty;
@@ -129,7 +135,7 @@ public sealed class ItemCursor
     /// </summary>
     private void PickUp(ItemData item, byte place, int row, int column)
     {
-        (Holding, Item, Source, SourceRow, SourceColumn) = (true, item, place, row, column);
+        (Holding, Item, Source, SourceRow, SourceColumn, Shown) = (true, item, place, row, column, true);
         Store(place, row, column, ItemData.Empty);
         _play(PickSound);
     }
@@ -296,7 +302,7 @@ public sealed class ItemCursor
     }
 
     /// <summary>✅ <c>0x00b3eb60</c>: the cursor empties.</summary>
-    private void Clear() => (Holding, Item, Source, SourceRow, SourceColumn) = (false, ItemData.Empty, 0, 0, 0);
+    private void Clear() => (Holding, Item, Source, SourceRow, SourceColumn, Shown) = (false, ItemData.Empty, 0, 0, 0, false);
 
     /// <summary>
     /// ✅ The server's <c>0x91</c> (<c>0x00abe34a</c>, <c>0x00aefe40</c>), for the bag and the equipment: a refusal (item uid 0) prints its
@@ -325,7 +331,7 @@ public sealed class ItemCursor
             else
             {
                 Holding = true;                                           // ✅ 0x00b3f2a0: the place stays the first one
-                Item = moved.Displaced;
+                Item = moved.Displaced;                                   // ✅ +0x2cd is left as it was
             }
         }
         if (ItemPlaces.SlotOf(route.From) is not null)
@@ -348,7 +354,7 @@ public sealed class ItemCursor
     /// <summary>✅ <c>0x00b3e3d0</c>: the held item at the mouse, in place of the arrow.</summary>
     public void Draw(IRenderer renderer, ItemIcons icons, MouseState mouse, SpriteOptions options)
     {
-        if (Holding && Item.Uid != 0)
+        if (Holding && Shown && Item.Uid != 0)
             icons.DrawHeld(renderer, Item, mouse.X, mouse.Y, _serverNow(), options);
     }
 

@@ -30,7 +30,7 @@ public sealed class ItemCursorTests : IDisposable
         _bags = new InventoryBags(Enumerable.Repeat(CardData.Empty, InventoryBags.Size).ToArray(), items);
         _tamer = ClientPacket.Parse<CharacterDataPacket>(new byte[CharacterDataPacket.Length.Min]) with { TamerId = 1, Level = 10 };
         _cursor = new ItemCursor(() => _bags, () => _tamer, _fixture.Windows, Texts(), () => _inBattle, () => 1_000, _played.Add,
-            (text, _, _, _) => _said.Add(text), _sent.Add, () => _recounts++);
+            (text, _, _, _) => _said.Add(text), _sent.Add, () => _recounts++, DRPG.Client.Startup.ItemTable.Empty);
     }
 
     /// <summary>Every text the cursor prints reads "T" and its id in hex; the level text keeps its "%d".</summary>

@@ -285,7 +285,7 @@ public sealed class InventoryWindow : GameWindow
     /// <summary>
     /// ✅ <c>0x00b128c0</c>: the item bag with the counts ("T" for a timed item, stack above 1000), then for each slot: under the mouse,
     /// with an item and nothing held, the tooltip at its corner + (0x20, −4) unless a window above covers it (<c>0x00b13430</c>) and a
-    /// click picks the item up (<c>0x00b29b60</c>); with an item held, a press on the slot puts it down (<c>0x00add290</c>; not while the
+    /// click picks the item up (<c>0x00b29b60</c>) and the right button equips it (<see cref="ItemCursor.EquipFromBag"/>); with an item held, a press on the slot puts it down (<c>0x00add290</c>; not while the
     /// exchange window 0x16 is open) and the right button sends it back (<c>0x00b3f430</c>).
     /// </summary>
     private void DrawItems(IRenderer renderer, MouseState mouse, ItemData[] items)
@@ -313,6 +313,12 @@ public sealed class InventoryWindow : GameWindow
                 {
                     slot.ClearClick();
                     _cursor.PickFromBag(row, column);
+                }
+                // ✅ 0x00b128c0: the right button equips (0x00b2a130); ❓ 0x00b9a770 first offers it to the windows that take it
+                if (slot.RightClicked)
+                {
+                    slot.ClearClick();
+                    _cursor.EquipFromBag(row, column);
                 }
             }
             if (_cursor.Holding && slot.PressedOn && !_windows.IsOpen(ItemCursor.ExchangeWindow))

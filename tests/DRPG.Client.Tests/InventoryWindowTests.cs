@@ -63,7 +63,7 @@ public sealed class InventoryWindowTests : IDisposable
         var icons = new ItemIcons(items, _ui.Load);
         var texts = Texts();
         _cursor = new ItemCursor(() => _bags, () => _character, _fixture.Windows, texts, () => false, () => 1_000, _played.Add,
-            (text, _, _, _) => _said.Add(text), _sent.Add, () => { });
+            (text, _, _, _) => _said.Add(text), _sent.Add, () => { }, items);
         _window = new InventoryWindow(_fixture.Game, _ui, _fixture.Windows, tooltips, new ItemTooltip(_fixture.Game, _ui, items, icons, texts),
             icons, Cards(), texts, () => _character, () => _bags, () => 1_000, _cursor,
             new BagSorter(_fixture.Windows, texts, (text, _, _, _) => _said.Add(text), _sorts.Add));
@@ -348,6 +348,24 @@ public sealed class InventoryWindowTests : IDisposable
         Assert.False(_cursor.Holding);
         Assert.Equal(5u, _bags.Items[2].Uid);
         Assert.False(mouse.RightDown);                                       // ✅ +0x251 used
+    }
+
+    [Fact]
+    public void The_right_button_on_an_item_equips_it()
+    {
+        _character = Tamer() with { Level = 10, TamerClass = 1 };
+        _bags = Bags(items => items[2] = ItemCursorTests.Item(5, 100));
+        Open();
+        int x = _window.X + 102 + 5, y = _window.Y + 0x3c + 5;
+        Frame(x, y);
+        var mouse = _fixture.Game.Mouse;
+        mouse.Handle(new DRPG.Engine.Platform.RightButtonEvent(true), 0);
+        Frame(x, y);
+
+        // ✅ 0x00b2a130: the cap (type 20) goes to place 0x13 and the cursor does not draw it
+        Assert.Equal(new ItemMoveRoute(3, 0x13, 0, 2, 0, 0), Assert.Single(_sent).Route);
+        Assert.False(_cursor.Shown);
+        Assert.True(_cursor.Waiting);
     }
 
     public void Dispose() => _fixture.Dispose();

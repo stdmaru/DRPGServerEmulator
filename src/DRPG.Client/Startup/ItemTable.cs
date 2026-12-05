@@ -21,6 +21,9 @@ public sealed record ItemInfo(int Id, string Name, int Type, string Description,
     /// <summary>✅ Column 17 (<c>+0x4c</c>): the shop price.</summary>
     public int Price => Number(17);
 
+    /// <summary>✅ Column 19 (<c>+0x54</c>): the leader digimon's level <c>0x00b2a130</c> asks for (<c>0xac0</c>).</summary>
+    public int RequiredLeaderLevel => Number(19);
+
     /// <summary>✅ Column 20 (<c>+0x58</c>): "Tamer Level %d or higher".</summary>
     public int RequiredLevel => Number(20);
 
