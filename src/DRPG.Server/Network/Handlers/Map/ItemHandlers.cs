@@ -27,8 +27,16 @@ public sealed class CardMoveHandler(InteractionGuard guard) : PlayerHandler<Card
             case (ItemPlace.Ground, ItemPlace.Inventory):
             {
                 if (player.Zone is not { } zone || zone.FindDrop(uid) is not { IsCard: true } drop || drop.ItemId != cardId
-                    || !guard.CanPickUp(player, drop)) return;
-                if (cardBag.Add(drop.ItemId, 1) is not [.., var card]) return;
+                    || !guard.CanPickUp(player, drop))
+                {
+                    Refuse(player, header);
+                    return;
+                }
+                if (cardBag.Add(drop.ItemId, 1) is not [.., var card])
+                {
+                    Refuse(player, header);
+                    return;
+                }
                 zone.RemoveDrop(drop);
                 player.Character.Economy.RecordItems(Pickup(drop), [(drop.ItemId, 1)], cards: true);
                 player.RequestImmediateSave();
@@ -51,14 +59,26 @@ public sealed class CardMoveHandler(InteractionGuard guard) : PlayerHandler<Card
                 MoveCard(player, header, uid, cardId, cardSlots, CardSlotOf(header.FromA, header.FromB),
                     cardSlots, CardSlotOf(header.ToA, header.ToB));
                 break;
+            default:
+                Refuse(player, header);
+                break;
         }
     }
+
+    /// <summary>✅ Em batalha ou numa transferência o cliente também espera a resposta (<c>scene+0xcd3</c>).</summary>
+    protected override void OnRejected(Player player, CardMoveRequest request) => Refuse(player, request.Header);
+
+    private static void Refuse(Player player, ItemMoveHeader header) => player.Send(new CardMoveRefusedPacket(header));
 
     private static void MoveCard(Player player, ItemMoveHeader header, uint uid, uint cardId,
         Bag fromBag, int fromSlot, Bag toBag, int toSlot)
     {
-        if (fromBag[fromSlot] is not { } card || card.Uid != uid || card.ItemId != cardId) return;
-        if (!fromBag.MoveTo(fromSlot, toBag, toSlot, out var displaced)) return;
+        if (fromSlot < 0 || toSlot < 0 || fromBag[fromSlot] is not { } card || card.Uid != uid || card.ItemId != cardId
+            || !fromBag.MoveTo(fromSlot, toBag, toSlot, out var displaced))
+        {
+            Refuse(player, header);
+            return;
+        }
         player.MarkDirty();
         player.Send(new CardMovePacket(header, card, displaced));
     }

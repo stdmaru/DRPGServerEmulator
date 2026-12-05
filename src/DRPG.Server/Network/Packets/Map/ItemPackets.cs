@@ -284,6 +284,22 @@ public sealed class ItemMoveRefusedPacket(ItemMoveHeader header, InventoryItem? 
     }
 }
 
+/// <summary>
+/// 0x90 (172 bytes) de recusa: ✅ o cliente lê uid 0 no card como recusa (<c>0x00abe290</c>): diz <c>0xb90</c> "Cannot move items or
+/// cards." (<c>0xb8f</c> quando a origem é o chão), devolve o card à origem (<c>0x00b3f2d0</c>) e volta a aceitar outro movimento
+/// (<c>scene+0xcd3</c>); sem resposta ele fica esperando e não solta mais nenhum card.
+/// </summary>
+public sealed class CardMoveRefusedPacket(ItemMoveHeader header) : ServerPacket
+{
+    public override ushort Opcode => (ushort)MapOpcode.CardMove;
+
+    protected override void Write(PacketWriter w)
+    {
+        header.Write(w);
+        w.WriteZeros(2 * CardRecord.Length);
+    }
+}
+
 /// <summary>0xBD (240 bytes): ✅ item jogado no chão e destruído. Eco do cabeçalho e do registro, 108 zeros e u32 1.</summary>
 public sealed class ItemDestroyPacket(ItemMoveHeader header, InventoryItem item) : ServerPacket
 {

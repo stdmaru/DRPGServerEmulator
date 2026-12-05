@@ -16,6 +16,7 @@ using DRPG.Server.Game.Shop;
 using DRPG.Server.Game.World;
 using DRPG.Server.Network;
 using DRPG.Server.Network.Handlers;
+using DRPG.Server.Network.Packets.Map;
 using DRPG.Shared.Protocol;
 using DRPG.Server.Network.Traffic;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -183,6 +184,15 @@ internal static class TestSupport
         Assert.All(frames, f => Assert.Equal((ushort)MapOpcode.ItemDropGet, PacketHeader.Read(f).Opcode));
         Assert.All(frames, f => Assert.Equal(0u, BitConverter.ToUInt32(f, PacketHeader.Length + 20)));
         return frames.Select(f => BitConverter.ToUInt32(f, PacketHeader.Length + 24)).ToList();
+    }
+
+    /// <summary>The refusals of 0x90 sent (uid 0 in the card record, the whole body after the route zeros): how many.</summary>
+    public static int SentCardMoveRefusals(this Session session)
+    {
+        var frames = session.DrainOutgoing();
+        Assert.All(frames, f => Assert.Equal((ushort)MapOpcode.CardMove, PacketHeader.Read(f).Opcode));
+        Assert.All(frames, f => Assert.All(f[(PacketHeader.Length + ItemMoveHeader.Length)..], b => Assert.Equal(0, b)));
+        return frames.Count;
     }
 }
 

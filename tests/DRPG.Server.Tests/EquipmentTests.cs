@@ -203,8 +203,13 @@ public class EquipmentTests
         Assert.Equal(23, BinaryPrimitives.ReadInt32LittleEndian(p02.AsSpan(0x12E0 + 44)));   // Rookie's D-ark: "Card Slash 23 times"
 
         // S2C 0xB1 (1252 B)
+        player.Character.TotalWins = 7;
+        player.Character.TotalBattles = 11;
         var pb1 = new TamerExpPacket(player.Character).EncodePayload();
         Assert.Equal(1252, pb1.Length);
+        // ✅ 0x00b5c170: the client copies wins and battles over the 0x02's, so the 0xB1 repeats them
+        Assert.Equal(7, BinaryPrimitives.ReadInt32LittleEndian(pb1.AsSpan(16)));
+        Assert.Equal(11, BinaryPrimitives.ReadInt32LittleEndian(pb1.AsSpan(20)));
         Assert.Equal(c1.Uid, BinaryPrimitives.ReadUInt32LittleEndian(pb1.AsSpan(0x018)));
         Assert.Equal(e1.Uid, BinaryPrimitives.ReadUInt32LittleEndian(pb1.AsSpan(0x15C)));
         Assert.Equal(dark.Uid, BinaryPrimitives.ReadUInt32LittleEndian(pb1.AsSpan(0x2A0)));

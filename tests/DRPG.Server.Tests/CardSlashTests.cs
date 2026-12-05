@@ -129,7 +129,51 @@ public class CardSlashTests
         // row != 0 ou col >= 6 nos Card Slots são inválidos
         handler.Dispatch(session, new PacketReader(CardMovePayload(ItemPlace.Inventory, ItemPlace.CardSlots, 0, 0, 1, 0, drill.Uid, 74)));
         handler.Dispatch(session, new PacketReader(CardMovePayload(ItemPlace.Inventory, ItemPlace.CardSlots, 0, 0, 0, 6, drill.Uid, 74)));
-        Assert.Empty(session.DrainOutgoing());
+        Assert.Equal(2, session.SentCardMoveRefusals());                    // ✅ refused with an answer: the client waits for one
+        Assert.Same(drill, player.Character.Inventory.Battle[0]);
+    }
+
+    /// <summary>✅ Every refused 0x90 is answered with uid 0 (the client waits, scene+0xcd3, and sends the card back).</summary>
+    [Theory]
+    [InlineData(ItemPlace.Inventory, ItemPlace.Inventory, 0, 0, 4, 0, 0u, 74u)]       // target row outside the bag
+    [InlineData(ItemPlace.Inventory, ItemPlace.Inventory, 0, 0, 0, 6, 0u, 74u)]       // target column outside the bag
+    [InlineData(ItemPlace.Inventory, ItemPlace.CardSlots, -1, 0, 0, 1, 0u, 74u)]      // source outside the bag
+    [InlineData(ItemPlace.Inventory, ItemPlace.CardSlots, 0, 0, 0, 1, 999u, 74u)]     // forged uid
+    [InlineData(ItemPlace.Inventory, ItemPlace.CardSlots, 0, 0, 0, 1, 0u, 5u)]        // card id swapped
+    [InlineData(ItemPlace.Inventory, ItemPlace.CardSlots, 3, 5, 0, 1, 0u, 74u)]       // empty source
+    [InlineData(ItemPlace.CardSlots, ItemPlace.Inventory, 0, 0, 0, 1, 0u, 74u)]       // the card is not in that slot
+    [InlineData(ItemPlace.Inventory, (ItemPlace)0x3d, 0, 0, 0, 0, 0u, 74u)]           // a place the server does not handle
+    [InlineData((ItemPlace)0xff, (ItemPlace)0xff, 0, 0, 0, 0, 0u, 74u)]
+    public void A_refused_card_move_is_answered_and_moves_nothing(ItemPlace from, ItemPlace to, int fromA, int fromB, int toA, int toB,
+        uint uidOffset, uint cardId)
+    {
+        var (player, session) = NewPlayerWithCards();
+        var drill = player.Character.Inventory.Battle.Add(74, 10)[0];
+        new CardMoveHandler(TestSupport.Guard()).Dispatch(session,
+            new PacketReader(CardMovePayload(from, to, fromA, fromB, toA, toB, drill.Uid + uidOffset, cardId)));
+        Assert.Equal(1, session.SentCardMoveRefusals());
+        Assert.Same(drill, player.Character.Inventory.Battle[0]);
+        Assert.All(Enumerable.Range(0, 6), i => Assert.Null(player.Character.Inventory.CardSlots[i]));
+    }
+
+    [Fact]
+    public void A_card_pickup_of_a_missing_drop_is_answered()
+    {
+        var (_, session) = NewPlayerWithCards();
+        new CardMoveHandler(TestSupport.Guard()).Dispatch(session,
+            new PacketReader(CardMovePayload(ItemPlace.Ground, ItemPlace.Inventory, 0, 0, 0, 0, 12345, 74)));
+        Assert.Equal(1, session.SentCardMoveRefusals());
+    }
+
+    [Fact]
+    public void A_card_move_outside_the_idle_state_is_refused_with_an_answer()
+    {
+        var (player, session) = NewPlayerWithCards();
+        var drill = player.Character.Inventory.Battle.Add(74, 10)[0];
+        player.BeginTransfer();
+        new CardMoveHandler(TestSupport.Guard()).Dispatch(session,
+            new PacketReader(CardMovePayload(ItemPlace.Inventory, ItemPlace.CardSlots, 0, 0, 0, 0, drill.Uid, 74)));
+        Assert.Equal(1, session.SentCardMoveRefusals());
         Assert.Same(drill, player.Character.Inventory.Battle[0]);
     }
 
