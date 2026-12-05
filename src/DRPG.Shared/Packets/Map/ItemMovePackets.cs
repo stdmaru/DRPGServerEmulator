@@ -78,3 +78,80 @@ public sealed record ItemMovedPacket(ItemMoveRoute Route, ItemData Item, ItemDat
         Displaced.Write(w);
     }
 }
+
+/// <summary>
+/// ✅ C2S <c>0x90</c> (186 B, v322; <c>0x00ad6730</c>: <c>0x009b4ab0(0x90, buffer, 0xac)</c> and the 14 zero bytes): the route (the held
+/// card's place, row and column from <c>cursor+0x326/+0x328/+0x32a</c>; places 2 the card slots, 3 the card bag), the held card
+/// (<c>cursor+0x2d8</c>) and the card that was in the target (zeros for a card slot).
+/// </summary>
+public sealed record MoveCardRequest(ItemMoveRoute Route, CardData Card, CardData Target) : ITwoWayPacket<MoveCardRequest>
+{
+    public const int BodyLength = ItemMoveRoute.Length + 2 * CardData.Length;
+
+    public static ushort Opcode => (ushort)MapOpcode.CardMove;
+    public static PacketLength Length => PacketLength.Exact(BodyLength + 14);
+
+    public static MoveCardRequest Read(PacketReader r)
+    {
+        var route = ItemMoveRoute.Read(r);
+        var card = CardData.Read(r);
+        var target = CardData.Read(r);
+        r.Skip(14);
+        return new(route, card, target);
+    }
+
+    public void Write(PacketWriter w)
+    {
+        Route.Write(w);
+        Card.Write(w);
+        Target.Write(w);
+        w.WriteZeros(14);
+    }
+}
+
+/// <summary>
+/// ✅ S2C <c>0x90</c> (172 B, v322; <c>0x00abe290</c> → <c>0x00aed560</c>): the route, the card as it now is in the target and the card
+/// the target held before (zeros when it was empty; the client puts it in the cursor). A card uid of 0 is a refusal.
+/// </summary>
+public sealed record CardMovedPacket(ItemMoveRoute Route, CardData Card, CardData Displaced) : ITwoWayPacket<CardMovedPacket>
+{
+    public static ushort Opcode => (ushort)MapOpcode.CardMove;
+    public static PacketLength Length => PacketLength.Exact(MoveCardRequest.BodyLength);
+
+    public static CardMovedPacket Read(PacketReader r) => new(ItemMoveRoute.Read(r), CardData.Read(r), CardData.Read(r));
+
+    public void Write(PacketWriter w)
+    {
+        Route.Write(w);
+        Card.Write(w);
+        Displaced.Write(w);
+    }
+}
+
+/// <summary>
+/// ✅ C2S <c>0x148</c> (38 B, v322; <c>0x00ae3820</c>: <c>0x009b4ab0(0x148, request, 0x18)</c> and the 14 zero bytes): u16 0 (the
+/// inventory's sort; 1 is another caller's), 6 zero bytes, u16 the bag (<see cref="ItemBag"/> 1 or <see cref="CardBag"/> 2, from the
+/// inventory's tab in <c>0x00b12db0</c>) and 14 zero bytes.
+/// </summary>
+public sealed record SortBagRequest(ushort Bag) : ITwoWayPacket<SortBagRequest>
+{
+    public const ushort ItemBag = 1, CardBag = 2;
+
+    public static ushort Opcode => (ushort)MapOpcode.InventorySort;
+    public static PacketLength Length => PacketLength.Exact(0x18 + 14);
+
+    public static SortBagRequest Read(PacketReader r)
+    {
+        r.Skip(8);
+        var bag = r.ReadU16();
+        r.Skip(14 + 14);
+        return new(bag);
+    }
+
+    public void Write(PacketWriter w)
+    {
+        w.WriteZeros(8);
+        w.WriteU16(Bag);
+        w.WriteZeros(14 + 14);
+    }
+}

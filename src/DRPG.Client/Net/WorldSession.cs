@@ -221,11 +221,51 @@ public sealed class WorldSession(ClientSettings settings, GameCommandLine comman
         }
     }
 
-    /// <summary>Updates tamer level in the mirrored <see cref="Character"/> snapshot after <c>0xB1</c>.</summary>
-    public void UpdateTamerLevel(ushort level)
+    /// <summary>
+    /// ✅ <c>0x00b5c170</c>: the <c>0xB1</c> copied over the mirrored <see cref="Character"/>: class, level, fame, EXP, next, wins and
+    /// battles, the six primary records, the digivice, the D-ark card and the three spirits. ❓ The 40 bytes it copies to
+    /// <c>+0x15cc..+0x15ec</c> and <c>+0x1300..+0x1302</c> (<see cref="TamerRefreshPacket.Extra"/>) are not kept: nothing here reads them.
+    /// </summary>
+    public void UpdateTamer(TamerRefreshPacket refresh)
     {
-        if (Character is not null && level > 0)
-            Character = Character with { Level = level };
+        if (Character is not { } tamer)
+            return;
+        refresh.Primary.AsSpan(0, Math.Min(refresh.Primary.Length, tamer.PrimaryEquipment.Length)).CopyTo(tamer.PrimaryEquipment);
+        var tail = tamer.TailEquipment;
+        void Put(int slot, ItemData item)
+        {
+            if (slot < tail.Length)
+                tail[slot] = item;
+        }
+        Put(DigiviceTailSlot, refresh.Digivice);
+        Put(DarkCardTailSlot, refresh.DarkCard);
+        for (int i = 0; i < refresh.Spirits.Length; i++)
+            Put(FirstSpiritTailSlot + i, refresh.Spirits[i]);
+        Character = tamer with
+        {
+            TamerClass = refresh.TamerClass, Level = refresh.Level, Fame = refresh.Fame, Exp = refresh.Exp,
+            ExpToNextLevel = refresh.ExpToNext, TotalWins = refresh.Wins, TotalBattles = refresh.Battles,
+        };
+    }
+
+    /// <summary>✅ The tail slots the <c>0xB1</c> carries (<c>0x00b5c170</c>: <c>+0x3714</c>, <c>+0x3c2c</c>, <c>+0x3c98..+0x3d70</c>).</summary>
+    public const int DigiviceTailSlot = 1, DarkCardTailSlot = 13, FirstSpiritTailSlot = 14;
+
+    /// <summary>
+    /// ✅ <c>0x00af3860</c> (<c>S2C 0xFC</c>): the BITs (<c>tamer+0x12f0</c>) and both bags (<c>+0x17b8</c>) are replaced.
+    /// </summary>
+    public void UpdateInventory(InventoryRefreshS2CPacket refresh)
+    {
+        if (Character is not null)
+            Character = Character with { Bits = refresh.Bits };
+        Inventory = new InventoryDataPacket(refresh.Bags);
+    }
+
+    /// <summary>✅ <c>0x00afde90</c>: a digimon's battle BITs are added to the tamer's (<c>tamer+0x12f0</c>) when they are shown.</summary>
+    public void AddBits(double bits)
+    {
+        if (Character is not null)
+            Character = Character with { Bits = Character.Bits + bits };
     }
 
     /// <summary>✅ <c>0x00adfbad</c>: sends <c>C2S 0x91</c>, an item put down from the cursor.</summary>

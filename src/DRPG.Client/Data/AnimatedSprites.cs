@@ -79,9 +79,12 @@ public sealed class AnimatedSprites(PackArchive resource, SpriteStore sprites, A
     /// ✅ The tamer body <c>Sprite\a_%02d.ani</c> of <c>tamerId − 1</c> (<c>0x00b21cd0</c>) dressed by <paramref name="outfit"/> through the
     /// <c>Avatar</c> table (<see cref="TamerDresser"/>, <c>0x0099fb90</c>); the default outfit is <see cref="TamerLayers"/> of <c>tamerId</c>.
     /// </summary>
-    public TamerDoll? OpenTamer(int tamerId, TamerOutfit outfit = default)
+    public TamerDoll? OpenTamer(int tamerId, TamerOutfit outfit = default, SpriteAnimator? body = null)
     {
-        if (tamerId < 1 || Open($"Sprite\\a_{tamerId - 1:00}.ani") is not { } body)
+        if (tamerId < 1)
+            return null;
+        body ??= Open($"Sprite\\a_{tamerId - 1:00}.ani");
+        if (body is null)
             return null;
         var dressed = new TamerDresser(tamerId, avatars, OpenSprite).Dress(outfit);
         var decorations = new TamerEffects(effects, outfit.Emblem, outfit.Floating, outfit.Wings, outfit.RawCostume, dressed.Gloves, OpenSprite, Open);

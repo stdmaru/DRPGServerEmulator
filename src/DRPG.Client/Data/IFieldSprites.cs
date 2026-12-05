@@ -15,8 +15,12 @@ public interface IFieldSprites
     /// <summary>✅ <c>0x00b40d30</c>: the animation <c>Sprite\&lt;name&gt;.ani</c> of a table NPC.</summary>
     SpriteAnimator? OpenNpc(string spriteName);
 
-    /// <summary>✅ <c>0x00b21cd0</c> / <c>0x0099fb90</c>: a tamer body dressed by its outfit (the default clothes when it is empty).</summary>
-    TamerDoll? OpenTamer(int tamerId, TamerOutfit outfit = default);
+    /// <summary>
+    /// ✅ <c>0x00b21cd0</c> / <c>0x0099fb90</c>: a tamer body dressed by its outfit (the default clothes when it is empty). With
+    /// <paramref name="body"/> the doll is dressed again over that body (<c>0x00b5c170</c> only changes the outfit ids, the body and its
+    /// animation go on).
+    /// </summary>
+    TamerDoll? OpenTamer(int tamerId, TamerOutfit outfit = default, SpriteAnimator? body = null);
 
     /// <summary>The frames of an effect sprite (<c>Effect\*.spr</c>).</summary>
     IReadOnlyList<ITexture>? OpenEffect(string path);

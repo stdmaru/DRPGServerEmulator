@@ -698,4 +698,86 @@ public sealed class GameSceneTests : IDisposable
 
         Assert.Contains(_fixture.Log, line => line.StartsWith("game scene:"));
     }
+    /// <summary>Runs frames until <paramref name="done"/>, pumping the session.</summary>
+    private ulong FramesUntil(GameScene scene, ulong t, Func<bool> done)
+    {
+        for (int i = 0; i < 400 && !done(); i++)
+        {
+            _session!.Update();
+            scene.Frame(_fixture.Renderer, t += 33);
+        }
+        Assert.True(done(), "the condition did not come in time");
+        return t;
+    }
+
+    private static TamerRefreshPacket Refresh(ushort level, int exp, int wins, int battles, ItemData crest)
+    {
+        var refresh = TamerRefreshPacket.Of(level, exp, expToNext: 900, wins: wins, battles: battles);
+        refresh.Primary[0] = crest;
+        return refresh;
+    }
+
+    [Fact]
+    public void A_0xB1_on_the_field_is_copied_over_the_tamer_at_once()
+    {
+        UseData();
+        var (scene, t) = Enter();
+        using var owned = scene;
+        var crest = ItemData.Empty with { Uid = 31, ItemId = 107, Type = 1, Amount = 1 };
+
+        _map.Send(Refresh(13, 40, wins: 4, battles: 6, crest));
+        FramesUntil(scene, t, () => _session!.Character!.Level == 13);
+
+        // ✅ 0x00b5c170: level, EXP, next, wins, battles and the records
+        var tamer = _session!.Character!;
+        Assert.Equal((40, 900, 4, 6), (tamer.Exp, tamer.ExpToNextLevel, tamer.TotalWins, tamer.TotalBattles));
+        Assert.Equal((31u, 107u), (tamer.PrimaryEquipment[0].Uid, tamer.PrimaryEquipment[0].ItemId));
+    }
+
+    [Fact]
+    public void A_0xB1_in_a_battle_waits_for_the_return_to_the_field()
+    {
+        UseData();
+        var (scene, t) = Enter(WithLeader(3));
+        using var owned = scene;
+        var crest = ItemData.Empty with { Uid = 31, ItemId = 107, Type = 1, Amount = 1 };
+
+        // ✅ 0xabf5ed: in battle it is kept (scene+0x7b8) and 0x00afdd70 applies it on the way back
+        FightAndReturn(scene, t, species: 3, onBattle: () => Assert.Equal(12, _session!.Character!.Level),
+            beforeEnd: [TwoWayPacket.Encode(Refresh(13, 40, wins: 1, battles: 1, crest))]);
+
+        Assert.Equal(13, _session!.Character!.Level);
+        Assert.Equal(1, _session.Character.TotalWins);
+        Assert.Equal((31u, 107u), (_session.Character.PrimaryEquipment[0].Uid, _session.Character.PrimaryEquipment[0].ItemId));
+    }
+
+    [Fact]
+    public void The_battle_bits_are_added_to_the_tamer()
+    {
+        UseData();
+        var (scene, t) = Enter(WithLeader(3));
+        using var owned = scene;
+
+        // ✅ 0x00afde90: the BITs a digimon shows are added to tamer+0x12f0
+        FightAndReturn(scene, t, species: 3, beforeEnd: [TwoWayPacket.Encode(new BattleRewardBitExpS2CPacket(Leader, 10, 7.5))]);
+
+        Assert.Equal(7.5, _session!.Character!.Bits);
+    }
+
+    [Fact]
+    public void A_0xFC_replaces_the_bits_and_both_bags()
+    {
+        UseData();
+        var (scene, t) = Enter();
+        using var owned = scene;
+        var items = Enumerable.Repeat(ItemData.Empty, InventoryBags.Size).ToArray();
+        items[3] = ItemData.Empty with { Uid = 5, ItemId = 25, Amount = 2 };
+        var cards = Enumerable.Repeat(CardData.Empty, InventoryBags.Size).ToArray();
+
+        // ✅ 0x00af3860
+        _map.Send(new InventoryRefreshS2CPacket(1234, new InventoryBags(cards, items)));
+        FramesUntil(scene, t, () => _session!.Character!.Bits == 1234);
+
+        Assert.Equal(25u, _session!.Inventory!.Bags.Items[3].ItemId);
+    }
 }

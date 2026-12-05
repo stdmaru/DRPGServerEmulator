@@ -44,6 +44,8 @@ public static class MapDecoder
                 return ClientPacket.Parse<CharacterDataPacket>(frame.Payload);
             case (ushort)MapOpcode.InventoryData:
                 return ClientPacket.Parse<InventoryDataPacket>(frame.Payload);
+            case (ushort)MapOpcode.InventoryRefresh:
+                return ClientPacket.Parse<InventoryRefreshS2CPacket>(frame.Payload);
             case (ushort)MapOpcode.KeepAlive:
                 if (frame.Payload.Length != 0)
                     throw new PacketFormatException($"keep-alive with {frame.Payload.Length} B");
@@ -101,7 +103,7 @@ public static class MapDecoder
             case (ushort)MapOpcode.EvolutionList:
                 return ClientPacket.Parse<BattleEvolutionListS2CPacket>(frame.Payload);
             case (ushort)MapOpcode.TamerExp:
-                return ClientPacket.Parse<BattleTamerExpS2CPacket>(frame.Payload);
+                return ClientPacket.Parse<TamerRefreshPacket>(frame.Payload);
             case (ushort)MapOpcode.RefreshDigimonStatus:
                 return ClientPacket.Parse<DigimonRecoveryS2CPacket>(frame.Payload);
             case (ushort)MapOpcode.BattleCapture:

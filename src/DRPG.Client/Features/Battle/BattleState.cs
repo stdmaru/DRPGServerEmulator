@@ -392,7 +392,7 @@ public sealed class BattleState(IBattleAnimations animations, DigimonSkillTable 
 
     public long TotalExpGained { get; private set; }
     public double TotalBitsGained { get; private set; }
-    public BattleTamerExpS2CPacket? PendingTamerExp { get; private set; }
+    public TamerRefreshPacket? PendingTamerExp { get; private set; }
 
     /// <summary>✅ <c>0x00b4e550</c>: darkness 0..8 of the return fade (<c>0x00b55f10</c>).</summary>
     public int ReturnFadeDarkness { get; private set; }
@@ -683,7 +683,7 @@ public sealed class BattleState(IBattleAnimations animations, DigimonSkillTable 
         Find(status.Serial)?.KeepForm(status, BattleCombatant.FormEndStatus);
     }
 
-    public void RecordTamerExp(BattleTamerExpS2CPacket packet) => PendingTamerExp = packet;
+    public void RecordTamerExp(TamerRefreshPacket packet) => PendingTamerExp = packet;
 
     /// <summary>✅ <c>0x00a1b670</c>: starts an effect by id (<see cref="BattleEffectSprites"/>); ids with no known sprite are skipped.</summary>
     public void SpawnEffect(int effectId, int worldX, int worldY, Direction direction, BattleCombatant? owner = null) =>

@@ -137,7 +137,7 @@ public sealed class TamerAuraTests
     {
         public SpriteAnimator? OpenDigimon(int species) => null;
         public SpriteAnimator? OpenNpc(string spriteName) => null;
-        public TamerDoll? OpenTamer(int tamerId, TamerOutfit outfit = default) => null;
+        public TamerDoll? OpenTamer(int tamerId, TamerOutfit outfit = default, SpriteAnimator? body = null) => null;
         public IReadOnlyList<ITexture>? OpenEffect(string path) => Pack(2)(path);
     }
 }

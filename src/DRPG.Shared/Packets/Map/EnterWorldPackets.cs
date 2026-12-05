@@ -246,6 +246,24 @@ public sealed record InventoryBags(CardData[] Cards, ItemData[] Items)
     }
 }
 
+/// <summary>
+/// ✅ 0xFC S2C (4424 B, v322; <c>0xabf7ef</c> → <c>0x00af3860</c>): the BITs (f64, <c>+0x12f0</c>) and both bags as in the 0x03
+/// (<c>+0x17b8</c>, 0x1140 bytes). The server sends it after a sort, a received item and other bag changes.
+/// </summary>
+public sealed record InventoryRefreshS2CPacket(double Bits, InventoryBags Bags) : ITwoWayPacket<InventoryRefreshS2CPacket>
+{
+    public static ushort Opcode => (ushort)MapOpcode.InventoryRefresh;
+    public static PacketLength Length => PacketLength.Exact(8 + InventoryBags.Length);
+
+    public static InventoryRefreshS2CPacket Read(PacketReader r) => new(r.ReadF64(), InventoryBags.Read(r));
+
+    public void Write(PacketWriter w)
+    {
+        w.WriteF64(Bits);
+        Bags.Write(w);
+    }
+}
+
 /// <summary>✅ 0x03 S2C (4416 B, v322): the inventory on entering the map. Required to load the map.</summary>
 public sealed record InventoryDataPacket(InventoryBags Bags) : ITwoWayPacket<InventoryDataPacket>
 {

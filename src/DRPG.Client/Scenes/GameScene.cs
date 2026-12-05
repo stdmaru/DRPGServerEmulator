@@ -61,6 +61,8 @@ public sealed class GameScene(GameContext game, Random random) : IScene
     private MiniMapWindow? _miniMap;
     private readonly ChatLog _chat = new();
     private ChatHandlers? _chatHandlers;
+    private TamerHandlers _tamerHandlers = null!;              // set in Init
+    private TamerInfoWindow? _tamerInfo;
     private ChatActions _chatActions = null!;                  // set in Init
     private ExitWindow _exit = null!;                          // set in Init
     private QuestNoticeWindow? _questNotice;
@@ -150,17 +152,30 @@ public sealed class GameScene(GameContext game, Random random) : IScene
         long serverNow() => (DateTimeOffset.UtcNow + _clockOffset).ToUnixTimeSeconds();
         var itemTooltip = new ItemTooltip(game, _ui, Data.Items, icons, Data.Texts);
         var actions = new InventoryActions(session);
-        TamerInfoWindow? tamerInfo = null;
         _itemCursor = new ItemCursor(() => session.Inventory?.Bags, () => session.Character, _windows, Data.Texts, () => _battle.IsInBattle,
-            serverNow, game.Sounds.PlayEffect, _chat.AddSystem, actions.MoveItem, () => tamerInfo?.RecountPoints());
+            serverNow, game.Sounds.PlayEffect, _chat.AddSystem, actions.MoveItem, () => TamerChanged(session));
         _itemIcons = icons;
-        _inventoryHandlers = new InventoryHandlers(_itemCursor);
-        tamerInfo = new TamerInfoWindow(game, _ui, _windows, _tooltips, icons, itemTooltip, Data.Items, Data.Texts,
+        _inventoryHandlers = new InventoryHandlers(_itemCursor, session);
+        _tamerHandlers = new TamerHandlers(session, _battle, Data.Texts, _chat.AddSystem, () => TamerChanged(session));
+        var tamerInfo = new TamerInfoWindow(game, _ui, _windows, _tooltips, icons, itemTooltip, Data.Items, Data.Texts,
             () => session.Character, serverNow,
             animation => _state?.Party.TamerAnimation?.Switch(animation), _itemCursor);
+        _tamerInfo = tamerInfo;
         _windows.Register(tamerInfo);
         _windows.Register(new InventoryWindow(game, _ui, _windows, _tooltips, itemTooltip, icons, Data.Cards, Data.Texts,
             () => session.Character, () => session.Inventory?.Bags, serverNow, _itemCursor));
+    }
+
+    /// <summary>
+    /// The tamer's records changed (a <c>0x91</c> settled, a <c>0xB1</c> applied): ✅ the field reads the aura from tail slot 0 every
+    /// frame and <c>0x00b5c170</c> copies the outfit ids into the doll, so the tamer is dressed again; ✅ <c>0x00b10fb0</c>: the Tamer
+    /// Info window counts its equipment points again.
+    /// </summary>
+    private void TamerChanged(WorldSession session)
+    {
+        if (session.Character is { } character)
+            _state?.Party.Redress(character, _sprites);
+        _tamerInfo?.RecountPoints();
     }
 
     /// <summary>✅ <c>0x00b3e3d0</c>: the item held in the cursor is drawn at the mouse instead of the arrow, over everything.</summary>
@@ -377,7 +392,8 @@ public sealed class GameScene(GameContext game, Random random) : IScene
             else if (!_handlers!.Handle(packet)
                 && !(_battleHandlers?.Handle(packet) ?? false)
                 && !(_chatHandlers?.Handle(packet) ?? false)
-                && !_inventoryHandlers.Handle(packet))
+                && !_inventoryHandlers.Handle(packet)
+                && !_tamerHandlers.Handle(packet))
                 game.Log($"map: {packet.GetType().Name} has no handler");
         }
 
@@ -465,8 +481,9 @@ public sealed class GameScene(GameContext game, Random random) : IScene
         string exitMsg = game.Texts[0xd9e];
         if (!string.IsNullOrEmpty(exitMsg))
             _chat.AddSystem(exitMsg, 0xff, 0xff, 0x00);
-        if (_battle.PendingTamerExp is { } tamerExp)
-            session.UpdateTamerLevel(tamerExp.Level);
+        // ✅ 0x00afdd70: the 0xB1 kept during the battle (scene+0x7b8) is applied when its level is not 0
+        if (_battle.PendingTamerExp is { Level: not 0 } tamerRefresh)
+            _tamerHandlers.Apply(tamerRefresh);
         // ✅ 0x00866c30: the leader that fought is the field partner, so it keeps the form it ended with (F2)
         if (_state is { } field && _battle.FinalSpeciesOf(field.Party.PartnerSerial) is { } species)
             field.Party.ChangePartnerSpecies(species, _sprites);

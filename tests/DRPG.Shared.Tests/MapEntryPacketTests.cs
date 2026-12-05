@@ -362,4 +362,55 @@ public sealed class ItemMovePacketTests
         var back = ClientPacket.Parse<ItemMovedPacket>(new byte[236]);
         Assert.Equal(0u, back.Item.Uid);
     }
+    private static CardData Card(uint uid, uint id) => CardData.Empty with { Uid = uid, CardId = id, Amount = 2 };
+
+    [Fact]
+    public void The_card_request_is_the_route_the_two_cards_and_14_zeros()
+    {
+        var request = new MoveCardRequest(new ItemMoveRoute(3, 2, 1, 2, 0, 4), Card(7, 74), CardData.Empty);
+        var payload = TwoWayPacket.EncodePayload(request);
+        Assert.Equal(186, payload.Length);
+        Assert.Equal(new byte[] { 3, 2, 0, 0, 1, 0, 0, 0, 2, 0, 0, 0 }, payload[..12]);
+        Assert.Equal(7u, BitConverter.ToUInt32(payload, 20));
+        Assert.Equal(74u, BitConverter.ToUInt32(payload, 24));
+        Assert.All(payload[^14..], b => Assert.Equal(0, b));
+        Assert.Equal(payload, TwoWayPacket.EncodePayload(ClientPacket.Parse<MoveCardRequest>(payload)));
+    }
+
+    [Fact]
+    public void The_card_answer_is_172_bytes_and_reads_back_and_all_zeros_is_a_refusal()
+    {
+        var moved = new CardMovedPacket(new ItemMoveRoute(3, 2, 0, 0, 0, 1), Card(7, 74), Card(8, 5));
+        var payload = TwoWayPacket.EncodePayload(moved);
+        Assert.Equal(172, payload.Length);
+        var back = ClientPacket.Parse<CardMovedPacket>(payload);
+        Assert.Equal((moved.Route, 7u, 8u), (back.Route, back.Card.Uid, back.Displaced.Uid));
+        Assert.Equal(0u, ClientPacket.Parse<CardMovedPacket>(new byte[172]).Card.Uid);
+        Assert.Throws<PacketFormatException>(() => ClientPacket.Parse<CardMovedPacket>(new byte[186]));
+    }
+
+    [Theory]
+    [InlineData(SortBagRequest.ItemBag)]
+    [InlineData(SortBagRequest.CardBag)]
+    public void The_sort_request_is_38_bytes_with_the_bag_at_8(ushort bag)
+    {
+        var payload = TwoWayPacket.EncodePayload(new SortBagRequest(bag));
+        Assert.Equal(38, payload.Length);
+        Assert.Equal(bag, BitConverter.ToUInt16(payload, 8));
+        Assert.Equal(bag, ClientPacket.Parse<SortBagRequest>(payload).Bag);
+    }
+
+    [Fact]
+    public void The_bags_sent_again_are_the_bits_and_both_bags()
+    {
+        var items = Enumerable.Repeat(ItemData.Empty, InventoryBags.Size).ToArray();
+        items[4] = Item(9, 25);
+        var cards = Enumerable.Repeat(CardData.Empty, InventoryBags.Size).ToArray();
+        cards[1] = Card(10, 74);
+        var payload = TwoWayPacket.EncodePayload(new InventoryRefreshS2CPacket(1234.5, new InventoryBags(cards, items)));
+        Assert.Equal(4424, payload.Length);
+        Assert.Equal(1234.5, BitConverter.ToDouble(payload, 0));
+        var back = ClientPacket.Parse<InventoryRefreshS2CPacket>(payload);
+        Assert.Equal((1234.5, 25u, 74u), (back.Bits, back.Bags.Items[4].ItemId, back.Bags.Cards[1].CardId));
+    }
 }

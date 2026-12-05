@@ -584,32 +584,65 @@ public sealed record BattleCardUnequipC2SPacket(uint Slot) : ITwoWayPacket<Battl
     }
 }
 
-/// <summary>✅ <c>0xB1</c> S2C (1252 B, v322; <c>0x00b5c170</c>): tamer level and EXP update at battle end.</summary>
-public sealed record BattleTamerExpS2CPacket(ushort Level, int Exp, int ExpToNext) : ITwoWayPacket<BattleTamerExpS2CPacket>
+/// <summary>
+/// ✅ <c>0xB1</c> S2C (1252 B, v322; <c>0x00b5c170</c>): the tamer's record and eleven equipment records, at the end of a battle and after
+/// an equipment change. u8 class (<c>+0x12df</c>/<c>+0x1c9</c>), u8 0, u16 level (<c>+0x12e0</c>), i32 fame (<c>+0x12e4</c>), i32 EXP
+/// (<c>+0x12e8</c>), i32 next (<c>+0x12ec</c>), i32 wins (<c>+0x12f8</c>), i32 battles (<c>+0x12fc</c>), then 108-byte records: the six
+/// primary (0x18, 0x84, 0xf0, 0x15c, 0x1c8, 0x234), the digivice (0x2a0), the three spirits (0x30c, 0x378, 0x3e4), 40 bytes
+/// (<see cref="Extra"/>: nine i32 to <c>+0x15cc..+0x15ec</c> and three bytes to <c>+0x1300..+0x1302</c>; ❓ their meaning) and the
+/// D-ark card (0x478).
+/// </summary>
+public sealed record TamerRefreshPacket(byte TamerClass, ushort Level, int Fame, int Exp, int ExpToNext, int Wins, int Battles,
+    ItemData[] Primary, ItemData Digivice, ItemData[] Spirits, byte[] Extra, ItemData DarkCard) : ITwoWayPacket<TamerRefreshPacket>
 {
-    public const int TotalLength = 1252;
+    public const int TotalLength = 1252, ExtraLength = 40;
+
     public static ushort Opcode => (ushort)MapOpcode.TamerExp;
     public static PacketLength Length => PacketLength.Exact(TotalLength);
 
-    public static BattleTamerExpS2CPacket Read(PacketReader r)
+    /// <summary>A refresh with the header only and empty records.</summary>
+    public static TamerRefreshPacket Of(ushort level, int exp, int expToNext, byte tamerClass = 1, int fame = 0, int wins = 0, int battles = 0) =>
+        new(tamerClass, level, fame, exp, expToNext, wins, battles, Empties(CharacterDataPacket.PrimaryCount), ItemData.Empty,
+            Empties(3), new byte[ExtraLength], ItemData.Empty);
+
+    private static ItemData[] Empties(int count) => [.. Enumerable.Repeat(ItemData.Empty, count)];
+
+    public static TamerRefreshPacket Read(PacketReader r)
     {
-        r.ReadU16();
+        var tamerClass = r.ReadU8();
+        r.ReadU8();
         var level = r.ReadU16();
-        r.ReadU32();
-        var exp = r.ReadI32();
-        var expToNext = r.ReadI32();
-        r.Skip(TotalLength - 16);
-        return new(level, exp, expToNext);
+        int fame = r.ReadI32(), exp = r.ReadI32(), next = r.ReadI32(), wins = r.ReadI32(), battles = r.ReadI32();
+        var primary = new ItemData[CharacterDataPacket.PrimaryCount];
+        for (int i = 0; i < primary.Length; i++)
+            primary[i] = ItemData.Read(r);
+        var digivice = ItemData.Read(r);
+        var spirits = new ItemData[3];
+        for (int i = 0; i < spirits.Length; i++)
+            spirits[i] = ItemData.Read(r);
+        var extra = r.ReadBytes(ExtraLength);
+        return new(tamerClass, level, fame, exp, next, wins, battles, primary, digivice, spirits, extra, ItemData.Read(r));
     }
 
     public void Write(PacketWriter w)
     {
-        w.WriteU16(1);
+        if (Primary.Length != CharacterDataPacket.PrimaryCount || Spirits.Length != 3 || Extra.Length != ExtraLength)
+            throw new InvalidOperationException("0xB1 needs 6 primary records, 3 spirits and 40 extra bytes");
+        w.WriteU8(TamerClass);
+        w.WriteU8(0);
         w.WriteU16(Level);
-        w.WriteU32(0);
+        w.WriteI32(Fame);
         w.WriteI32(Exp);
         w.WriteI32(ExpToNext);
-        w.WriteZeros(TotalLength - 16);
+        w.WriteI32(Wins);
+        w.WriteI32(Battles);
+        foreach (var item in Primary)
+            item.Write(w);
+        Digivice.Write(w);
+        foreach (var item in Spirits)
+            item.Write(w);
+        w.WriteBytes(Extra);
+        DarkCard.Write(w);
     }
 }
 
