@@ -27,8 +27,16 @@ public sealed class CardMoveHandler(InteractionGuard guard) : PlayerHandler<Card
             case (ItemPlace.Ground, ItemPlace.Inventory):
             {
                 if (player.Zone is not { } zone || zone.FindDrop(uid) is not { IsCard: true } drop || drop.ItemId != cardId
-                    || !guard.CanPickUp(player, drop)) return;
-                if (cardBag.Add(drop.ItemId, 1) is not [.., var card]) return;
+                    || !guard.CanPickUp(player, drop))
+                {
+                    Refuse(player, header);
+                    return;
+                }
+                if (cardBag.Add(drop.ItemId, 1) is not [.., var card])
+                {
+                    Refuse(player, header);
+                    return;
+                }
                 zone.RemoveDrop(drop);
                 player.Character.Economy.RecordItems(Pickup(drop), [(drop.ItemId, 1)], cards: true);
                 player.RequestImmediateSave();
@@ -51,14 +59,26 @@ public sealed class CardMoveHandler(InteractionGuard guard) : PlayerHandler<Card
                 MoveCard(player, header, uid, cardId, cardSlots, CardSlotOf(header.FromA, header.FromB),
                     cardSlots, CardSlotOf(header.ToA, header.ToB));
                 break;
+            default:
+                Refuse(player, header);
+                break;
         }
     }
+
+    /// <summary>✅ Em batalha ou numa transferência o cliente também espera a resposta (<c>scene+0xcd3</c>).</summary>
+    protected override void OnRejected(Player player, CardMoveRequest request) => Refuse(player, request.Header);
+
+    private static void Refuse(Player player, ItemMoveHeader header) => player.Send(new CardMoveRefusedPacket(header));
 
     private static void MoveCard(Player player, ItemMoveHeader header, uint uid, uint cardId,
         Bag fromBag, int fromSlot, Bag toBag, int toSlot)
     {
-        if (fromBag[fromSlot] is not { } card || card.Uid != uid || card.ItemId != cardId) return;
-        if (!fromBag.MoveTo(fromSlot, toBag, toSlot, out var displaced)) return;
+        if (fromSlot < 0 || toSlot < 0 || fromBag[fromSlot] is not { } card || card.Uid != uid || card.ItemId != cardId
+            || !fromBag.MoveTo(fromSlot, toBag, toSlot, out var displaced))
+        {
+            Refuse(player, header);
+            return;
+        }
         player.MarkDirty();
         player.Send(new CardMovePacket(header, card, displaced));
     }
@@ -90,8 +110,16 @@ public sealed class ItemMoveHandler(InteractionGuard guard) : PlayerHandler<Item
         if (header.From == ItemPlace.Ground && header.To == ItemPlace.Inventory)
         {
             if (player.Zone is not { } zone || zone.FindDrop(uid) is not { IsCard: false } drop || drop.ItemId != itemId
-                || !guard.CanPickUp(player, drop)) return;
-            if (bag.Add(drop.ItemId, 1) is not [.., var item]) return;   // inventário cheio: fica no chão
+                || !guard.CanPickUp(player, drop))
+            {
+                Refuse(player, header);
+                return;
+            }
+            if (bag.Add(drop.ItemId, 1) is not [.., var item])            // inventário cheio: fica no chão
+            {
+                Refuse(player, header);
+                return;
+            }
             zone.RemoveDrop(drop);
             player.Character.Economy.RecordItems(CardMoveHandler.Pickup(drop), [(drop.ItemId, 1)], cards: false);
             player.RequestImmediateSave();
@@ -102,24 +130,36 @@ public sealed class ItemMoveHandler(InteractionGuard guard) : PlayerHandler<Item
         if (header.From == ItemPlace.Inventory && header.To == ItemPlace.Inventory)
         {
             int from = SlotOf(header.FromA, header.FromB), to = SlotOf(header.ToA, header.ToB);
-            if (bag[from] is not { } item || item.Uid != uid || item.ItemId != itemId || item.IsExpired(now)) return;
-            if (bag.Move(from, to, out var displaced))
+            if (bag[from] is not { } item || item.Uid != uid || item.ItemId != itemId || item.IsExpired(now)
+                || !bag.Move(from, to, out var displaced))
             {
-                player.MarkDirty();
-                player.Send(new ItemMovePacket(header, item, displaced));
+                Refuse(player, header);
+                return;
             }
+            player.MarkDirty();
+            player.Send(new ItemMovePacket(header, item, displaced));
             return;
         }
 
         // ✅ Equipar item: Inventário (3) → Slot de equipamento (4..9, 11, 12, 14..28, 81..86)
         if (header.From == ItemPlace.Inventory && EquipmentSlots.IsEquipmentPlace(header.To))
         {
-            if (header.ToA != 0 || header.ToB != 0) return;
             int fromSlot = SlotOf(header.FromA, header.FromB);
-            if (bag[fromSlot] is not { } item || item.Uid != uid || item.ItemId != itemId) return;
-            if (!EquipmentSlots.CanEquip(header.To, item, player.Character.Level, now)) return;
-
-            if (!bag.MoveTo(fromSlot, equipment, (int)header.To, out var displaced)) return;
+            if (header.ToA != 0 || header.ToB != 0 || bag[fromSlot] is not { } item || item.Uid != uid || item.ItemId != itemId)
+            {
+                Refuse(player, header);
+                return;
+            }
+            if (!EquipmentSlots.CanEquip(header.To, item, player.Character.Level, now))
+            {
+                Refuse(player, header, LevelOrTime(item, player.Character.Level, now));
+                return;
+            }
+            if (!bag.MoveTo(fromSlot, equipment, (int)header.To, out var displaced))
+            {
+                Refuse(player, header);
+                return;
+            }
             ApplyEquipmentChange(player, header, item, displaced);
             return;
         }
@@ -127,16 +167,25 @@ public sealed class ItemMoveHandler(InteractionGuard guard) : PlayerHandler<Item
         // ✅ Desequipar item: Slot de equipamento → Inventário (3)
         if (EquipmentSlots.IsEquipmentPlace(header.From) && header.To == ItemPlace.Inventory)
         {
-            if (header.FromA != 0 || header.FromB != 0) return;
             int toSlot = SlotOf(header.ToA, header.ToB);
-            if (toSlot < 0) return;
-            if (equipment[(int)header.From] is not { } item || item.Uid != uid || item.ItemId != itemId) return;
+            if (header.FromA != 0 || header.FromB != 0 || toSlot < 0
+                || equipment[(int)header.From] is not { } item || item.Uid != uid || item.ItemId != itemId)
+            {
+                Refuse(player, header);
+                return;
+            }
 
             // Se o slot de destino no inventário já está ocupado, só permite troca se o item deslocado puder ir para o slot de equipamento
             if (bag[toSlot] is { } existing && !EquipmentSlots.CanEquip(header.From, existing, player.Character.Level, now))
+            {
+                Refuse(player, header, LevelOrTime(existing, player.Character.Level, now));
                 return;
-
-            if (!equipment.MoveTo((int)header.From, bag, toSlot, out var displaced)) return;
+            }
+            if (!equipment.MoveTo((int)header.From, bag, toSlot, out var displaced))
+            {
+                Refuse(player, header);
+                return;
+            }
             ApplyEquipmentChange(player, header, item, displaced);
             return;
         }
@@ -144,16 +193,47 @@ public sealed class ItemMoveHandler(InteractionGuard guard) : PlayerHandler<Item
         // ✅ Mover/trocar entre dois slots de equipamento compatíveis (ex.: Crest 1 ↔ Crest 2, Digimental 1 ↔ 3)
         if (EquipmentSlots.IsEquipmentPlace(header.From) && EquipmentSlots.IsEquipmentPlace(header.To))
         {
-            if (header.From == header.To || header.FromA != 0 || header.FromB != 0 || header.ToA != 0 || header.ToB != 0) return;
-            if (equipment[(int)header.From] is not { } item || item.Uid != uid || item.ItemId != itemId) return;
-            if (!EquipmentSlots.CanEquip(header.To, item, player.Character.Level, now)) return;
-            if (equipment[(int)header.To] is { } existing && !EquipmentSlots.CanEquip(header.From, existing, player.Character.Level, now))
+            if (header.From == header.To || header.FromA != 0 || header.FromB != 0 || header.ToA != 0 || header.ToB != 0
+                || equipment[(int)header.From] is not { } item || item.Uid != uid || item.ItemId != itemId)
+            {
+                Refuse(player, header);
                 return;
-
-            if (!equipment.Move((int)header.From, (int)header.To, out var displaced)) return;
+            }
+            if (!EquipmentSlots.CanEquip(header.To, item, player.Character.Level, now))
+            {
+                Refuse(player, header, LevelOrTime(item, player.Character.Level, now));
+                return;
+            }
+            if (equipment[(int)header.To] is { } existing && !EquipmentSlots.CanEquip(header.From, existing, player.Character.Level, now))
+            {
+                Refuse(player, header, LevelOrTime(existing, player.Character.Level, now));
+                return;
+            }
+            if (!equipment.Move((int)header.From, (int)header.To, out var displaced))
+            {
+                Refuse(player, header);
+                return;
+            }
             ApplyEquipmentChange(player, header, item, displaced);
+            return;
         }
+
+        Refuse(player, header);                                          // lugar que o servidor não move
     }
+
+    /// <summary>Fora do estado (em batalha, numa troca…) o pedido também é recusado com resposta, sem mexer em nada.</summary>
+    protected override void OnRejected(Player player, ItemMoveRequest request) => Refuse(player, request.Header);
+
+    /// <summary>
+    /// ✅ Toda recusa responde: sem o <c>0x91</c> o cliente fica esperando (<c>scene+0xcd4</c>) e não solta nem devolve mais nada.
+    /// </summary>
+    private static void Refuse(Player player, ItemMoveHeader header, InventoryItem? reason = null) =>
+        player.Send(new ItemMoveRefusedPacket(header, reason));
+
+    /// <summary>O item, quando a recusa é pelo nível ou pelo prazo dele (o cliente diz o motivo pelo registro); senão null.</summary>
+    private static InventoryItem? LevelOrTime(InventoryItem item, ushort tamerLevel, long now) =>
+        item.IsExpired(now) || item.Info is { Level: > 1 } info && tamerLevel < info.Level ? item : null;
+
 
     private static void ApplyEquipmentChange(Player player, ItemMoveHeader header, InventoryItem moved, InventoryItem? displaced)
     {

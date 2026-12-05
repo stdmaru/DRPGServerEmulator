@@ -266,6 +266,40 @@ public sealed class ItemMovePacket(ItemMoveHeader header, InventoryItem item, In
     }
 }
 
+/// <summary>
+/// 0x91 (236 bytes) de recusa: ✅ o cliente lê uid 0 no registro como recusa (<c>0x00abe34a</c>), diz o motivo pelo id, tipo e nível
+/// do registro e devolve o item ao slot de origem; sem resposta ele fica esperando (<c>scene+0xcd4</c>) e não solta mais nada.
+/// ❓ O registro que o oficial manda não foi capturado: aqui vai zerado (o cliente diz <c>0xb90</c> "Cannot move items or cards.") ou,
+/// quando o motivo é o nível ou o prazo do item, o registro dele com uid 0 (<c>0xabf</c> "Tamer level is low." / <c>0xb91</c>).
+/// </summary>
+public sealed class ItemMoveRefusedPacket(ItemMoveHeader header, InventoryItem? reason = null) : ServerPacket
+{
+    public override ushort Opcode => (ushort)MapOpcode.ItemDropGet;
+
+    protected override void Write(PacketWriter w)
+    {
+        header.Write(w);
+        (reason is null ? ItemData.Empty : ItemRecord.Of(reason) with { Uid = 0 }).Write(w);
+        w.WriteZeros(ItemRecord.Length);
+    }
+}
+
+/// <summary>
+/// 0x90 (172 bytes) de recusa: ✅ o cliente lê uid 0 no card como recusa (<c>0x00abe290</c>): diz <c>0xb90</c> "Cannot move items or
+/// cards." (<c>0xb8f</c> quando a origem é o chão), devolve o card à origem (<c>0x00b3f2d0</c>) e volta a aceitar outro movimento
+/// (<c>scene+0xcd3</c>); sem resposta ele fica esperando e não solta mais nenhum card.
+/// </summary>
+public sealed class CardMoveRefusedPacket(ItemMoveHeader header) : ServerPacket
+{
+    public override ushort Opcode => (ushort)MapOpcode.CardMove;
+
+    protected override void Write(PacketWriter w)
+    {
+        header.Write(w);
+        w.WriteZeros(2 * CardRecord.Length);
+    }
+}
+
 /// <summary>0xBD (240 bytes): ✅ item jogado no chão e destruído. Eco do cabeçalho e do registro, 108 zeros e u32 1.</summary>
 public sealed class ItemDestroyPacket(ItemMoveHeader header, InventoryItem item) : ServerPacket
 {

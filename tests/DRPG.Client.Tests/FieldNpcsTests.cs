@@ -161,7 +161,7 @@ public sealed class FieldNpcsTests
             });
             var pack = PackArchive.Open(packPath);
             using var renderer = new FakeRenderer();
-            var sprites = new AnimatedSprites(pack, new DRPG.Engine.Assets.SpriteStore(pack, renderer), _ => { });
+            var sprites = new AnimatedSprites(pack, new DRPG.Engine.Assets.SpriteStore(pack, renderer), _ => { }, DRPG.Client.Startup.AvatarTable.Empty, OutfitEffectTable.Empty);
 
             var animator = sprites.OpenNpc("npc_princemamemon");
 

@@ -12,6 +12,8 @@ public sealed record QuitEvent : InputEvent;
 public sealed record MouseMoveEvent(int X, int Y, int? WorldX = null, int? WorldY = null, int? NativeX = null, int? NativeY = null) : InputEvent;
 public sealed record MouseLeaveEvent : InputEvent;
 public sealed record MouseButtonEvent(int X, int Y, bool Down, int? WorldX = null, int? WorldY = null, int? NativeX = null, int? NativeY = null) : InputEvent;
+/// <summary>The right button went down or up (only its state is read: <c>WM_RBUTTONDOWN</c>/<c>WM_RBUTTONUP</c>).</summary>
+public sealed record RightButtonEvent(bool Down) : InputEvent;
 public sealed record MouseWheelEvent(int Delta) : InputEvent;
 public sealed record KeyEvent(GameKey Key, bool Ctrl = false, bool Shift = false) : InputEvent;
 public sealed record TextEvent(string Text) : InputEvent;
@@ -105,6 +107,9 @@ public sealed unsafe class SdlPlatform : IDisplayMode, IDisposable
                     var (ui, world, native) = _renderer.MapMouse(e.button.x, e.button.y);
                     events.Add(new MouseButtonEvent(ui.X, ui.Y, e.button.down, world.X, world.Y, native.X, native.Y));
                 }
+                    break;
+                case SDL_EventType.SDL_EVENT_MOUSE_BUTTON_DOWN or SDL_EventType.SDL_EVENT_MOUSE_BUTTON_UP when e.button.button == 3:
+                    events.Add(new RightButtonEvent(e.button.down));
                     break;
                 case SDL_EventType.SDL_EVENT_MOUSE_WHEEL:
                     if (e.wheel.y > 0)

@@ -18,6 +18,7 @@ public sealed class MouseState
 
     private readonly MouseState? _root;
     private object? _hot;
+    private bool _rightDown;
     private ulong? _lastPressMs;
     private int _lastPressX, _lastPressY;
 
@@ -36,6 +37,7 @@ public sealed class MouseState
         Pressed = root.Pressed;
         Released = root.Released;
         DoubleClicked = root.DoubleClicked;
+        RightPressed = root.RightPressed;
     }
 
     public int X { get; private set; } = -1;
@@ -46,6 +48,24 @@ public sealed class MouseState
     public int WorldY { get; private set; } = -1;
 
     public bool Down { get; private set; }
+
+    /// <summary>
+    /// ✅ <c>cursor+0x251</c>: the right button is held (set by <c>WM_RBUTTONDOWN</c>, <c>0x00aa3c70</c> case 0x204; cleared by its release,
+    /// <c>LAB_00aa418b</c>). A held item goes back to its slot while it is down (<c>0x00b128c0</c>).
+    /// </summary>
+    public bool RightDown => _root?.RightDown ?? _rightDown;
+
+    /// <summary>✅ <c>cursor+0x251 = 0</c>: the press is used (<c>0x00b128c0</c>); the next one needs a new right press.</summary>
+    public void UseRight()
+    {
+        if (_root is not null)
+            _root.UseRight();
+        else
+            _rightDown = false;
+    }
+
+    /// <summary>✅ The right button went down since the last frame (<c>WM_RBUTTONDOWN</c> → the hot control's <c>0x009b7460(1)</c>).</summary>
+    public bool RightPressed { get; private set; }
 
     /// <summary>The button went down since the last frame.</summary>
     public bool Pressed { get; private set; }
@@ -122,6 +142,7 @@ public sealed class MouseState
                 (X, Y) = (-1, -1);
                 (WorldX, WorldY) = (-1, -1);
                 Down = false;
+                _rightDown = false;
                 break;
             case MouseButtonEvent { Down: true } press:
                 (X, Y) = (press.X, press.Y);
@@ -140,6 +161,10 @@ public sealed class MouseState
                 Down = false;
                 Released = true;
                 break;
+            case RightButtonEvent right:
+                _rightDown = right.Down;
+                RightPressed |= right.Down;
+                break;
         }
     }
 
@@ -147,6 +172,7 @@ public sealed class MouseState
     {
         Pressed = false;
         Released = false;
+        RightPressed = false;
         DoubleClicked = false;
         Hot = null;
     }

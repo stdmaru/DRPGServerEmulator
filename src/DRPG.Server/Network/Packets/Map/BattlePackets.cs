@@ -280,7 +280,7 @@ public sealed class BattleDigimonStatusPacket(Digimon digimon) : ServerPacket
 /// <summary>
 /// 0xB1 (1252 bytes): nível, EXP e equipamentos do tamer (fim de batalha e equipar/desequipar).
 /// ✅ Layout confirmado em <c>DigimonRPG.bin @ 0x00B5C170</c> e <c>captures.db (conn=234/428)</c>:
-/// 0..23 cabeçalho (u16 1, u16 nível, u32 0, i32 EXP, i32 EXP próx., 8 zeros), seguido de 11 registros de
+/// 0..23 cabeçalho (u8 classe, u8 0, u16 nível, i32 fama, i32 EXP, i32 EXP próx., i32 vitórias, i32 batalhas), seguido de 11 registros de
 /// equipamento de 108 B (Crests 4..6, Digimentals 7..9, D-ark 12, Spirits 26..28 e D-ark Card 25).
 /// </summary>
 public sealed class TamerExpPacket(Character character) : ServerPacket
@@ -291,12 +291,16 @@ public sealed class TamerExpPacket(Character character) : ServerPacket
 
     protected override void Write(PacketWriter w)
     {
-        w.WriteU16(1);
+        // ✅ 0x00b5c170: o cliente copia estes campos por cima dos do 0x02 (classe, nível, fama, EXP, próximo, vitórias, batalhas),
+        // então eles repetem o que o 0x02 manda
+        w.WriteU8(1);                           // classe do tamer ❓ como sobe (1 no 0x02)
+        w.WriteU8(0);
         w.WriteU16(character.Level);
-        w.WriteU32(0);
+        w.WriteI32(0);                          // fama (0 no 0x02)
         w.WriteI32(0);                          // EXP do tamer ❓ não persistido (igual ao 0x02)
         w.WriteI32((int)Game.Stats.ExpFormulas.TamerExpToNext(character.Level));
-        w.WriteZeros(8);                        // 16..23
+        w.WriteI32(character.TotalWins);        // 16
+        w.WriteI32(character.TotalBattles);     // 20
 
         int cursor = 24;
         foreach (var (place, offset) in EquipmentSlots.TamerRefreshSlots)

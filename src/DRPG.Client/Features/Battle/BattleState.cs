@@ -266,6 +266,7 @@ public sealed class BattleState(IBattleAnimations animations, DigimonSkillTable 
     private readonly ushort[] _evolutionOptions = new ushort[3];
     private PendingCaptureOutcome? _pendingCapture;
     private BattleEffect? _captureBeam;
+    private BattleEffect? _captureOutcome;
     private readonly Func<int> roll = rollSource ?? (() => Random.Shared.Next(2));
 
     public IBattleAnimations Animations => animations;
@@ -392,7 +393,7 @@ public sealed class BattleState(IBattleAnimations animations, DigimonSkillTable 
 
     public long TotalExpGained { get; private set; }
     public double TotalBitsGained { get; private set; }
-    public BattleTamerExpS2CPacket? PendingTamerExp { get; private set; }
+    public TamerRefreshPacket? PendingTamerExp { get; private set; }
 
     /// <summary>✅ <c>0x00b4e550</c>: darkness 0..8 of the return fade (<c>0x00b55f10</c>).</summary>
     public int ReturnFadeDarkness { get; private set; }
@@ -452,6 +453,7 @@ public sealed class BattleState(IBattleAnimations animations, DigimonSkillTable 
         _pendingSounds.Clear();
         _pendingCapture = null;
         _captureBeam = null;
+        _captureOutcome = null;
         Array.Clear(_equippedCards);
         Array.Fill(_equippedCardSourceSlots, -1);
         Array.Clear(_evolutionOptions);
@@ -487,6 +489,14 @@ public sealed class BattleState(IBattleAnimations animations, DigimonSkillTable 
 
     public void AcknowledgeBattleMapLoaded() => PendingBattleMapLoad = false;
     public void AcknowledgeReadySent() => NeedsReadyPacket = false;
+
+    /// <summary>
+    /// The species <paramref name="serial"/> ends the battle with: its current form, or the block still kept on it (<c>+0x528</c>)
+    /// when the battle closes before it stood again. Null when it did not fight. ❓ The original keeps that block on the object and
+    /// applies it (effect 1, sound 6) once it stands on the map; here the map takes the species at once.
+    /// </summary>
+    public int? FinalSpeciesOf(Serial serial) =>
+        Find(serial) is { } c ? c.PendingForm?.SpeciesId ?? c.Status.SpeciesId : null;
 
     public BattleCombatant? Find(Serial serial)
     {
@@ -606,7 +616,8 @@ public sealed class BattleState(IBattleAnimations animations, DigimonSkillTable 
 
     /// <summary>
     /// ✅ <c>0x00af9a30</c>: the local tamer's attempt counts; the target shows the capture ring (0x7a) and beam (0x79); the
-    /// actor's gauge empties; sound 0x12. The outcome fires on frame 0x15 of the beam (<c>0x00a4b1a3</c>). No <c>C2S 0x69</c>.
+    /// actor's gauge empties; sound 0x12. The outcome fires on frame 0x15 of the beam (<c>0x00a4b1a3</c>). This function sends no
+    /// <c>C2S 0x69</c>: the outcome effect does when it ends (<see cref="FireCaptureOutcome"/>).
     /// </summary>
     public void RecordCaptureResult(bool success, Serial targetSerial, Serial actorSerial, bool isLocalTamer)
     {
@@ -624,6 +635,8 @@ public sealed class BattleState(IBattleAnimations animations, DigimonSkillTable 
             if (success)
                 target.MarkLethal();
             _pendingCapture = new PendingCaptureOutcome(success, target.Serial, target.WorldX, target.WorldY);
+            if (_captureBeam is null)
+                FireCaptureOutcome(_pendingCapture);              // no beam sprite: the outcome (and its 0x69) at once
         }
         PlaySound(0x12);
     }
@@ -675,7 +688,7 @@ public sealed class BattleState(IBattleAnimations animations, DigimonSkillTable 
         Find(status.Serial)?.KeepForm(status, BattleCombatant.FormEndStatus);
     }
 
-    public void RecordTamerExp(BattleTamerExpS2CPacket packet) => PendingTamerExp = packet;
+    public void RecordTamerExp(TamerRefreshPacket packet) => PendingTamerExp = packet;
 
     /// <summary>✅ <c>0x00a1b670</c>: starts an effect by id (<see cref="BattleEffectSprites"/>); ids with no known sprite are skipped.</summary>
     public void SpawnEffect(int effectId, int worldX, int worldY, Direction direction, BattleCombatant? owner = null) =>
@@ -849,6 +862,7 @@ public sealed class BattleState(IBattleAnimations animations, DigimonSkillTable 
         _endStatuses.Clear();
         _pendingCapture = null;
         _captureBeam = null;
+        _captureOutcome = null;
         ResultMark = null;
         ScreenDimOn = false;
         ScreenDimLevel = 0;
@@ -915,6 +929,11 @@ public sealed class BattleState(IBattleAnimations animations, DigimonSkillTable 
             effect.Step();
             if (effect == _captureBeam && _pendingCapture is { } pending && effect.FrameIndex >= 0x15)
                 FireCaptureOutcome(pending);
+            if (effect == _captureOutcome && effect.Finished)
+            {
+                _captureOutcome = null;
+                SendReady();                                          // ✅ 0xa4b409: the end of 0x7b/0x7c sends C2S 0x69
+            }
             if (effect.Finished)
                 _effects.RemoveAt(i);
         }
@@ -924,7 +943,10 @@ public sealed class BattleState(IBattleAnimations animations, DigimonSkillTable 
 
     /// <summary>
     /// ✅ <c>0x00a4b1a3</c> (frame 0x15 of effect 0x79): failure shows 0x7c, "Taming failure", a 0 popup and sound 0x16; success
-    /// shows 0x7b, "Taming success", sound 0x11 and the digimon fades out (<c>+0x208 = 7</c>).
+    /// shows 0x7b, "Taming success", sound 0x11 and the digimon fades out (<c>+0x208 = 7</c>). ✅ When 0x7b or 0x7c ends (the effect
+    /// loop <c>0x00a49b10</c>, jump table <c>0xa9f7ec</c> entries 0x7b/0x7c → <c>0xa4b2f4</c>, frame ≥ the frame count → <c>0xa4b409</c>)
+    /// <c>C2S 0x69</c> goes out (captures.db conn 108: 2.36 s after a failed <c>0xB3</c>); the server resumes the bars only then. Without
+    /// the effect's sprite it goes out at once.
     /// </summary>
     private void FireCaptureOutcome(PendingCaptureOutcome pending)
     {
@@ -932,18 +954,20 @@ public sealed class BattleState(IBattleAnimations animations, DigimonSkillTable 
         var target = FindEnemy(pending.TargetSerial);
         if (pending.Success)
         {
-            StartEffect(BattleEffectSprites.CaptureSuccess, pending.WorldX, pending.WorldY);
+            _captureOutcome = StartEffect(BattleEffectSprites.CaptureSuccess, pending.WorldX, pending.WorldY);
             target?.StartCapturedFade();
             AddChat("Taming success", 0xff, 0xff, 0x00);
             PlaySound(0x11);
         }
         else
         {
-            StartEffect(BattleEffectSprites.CaptureFail, pending.WorldX, pending.WorldY);
+            _captureOutcome = StartEffect(BattleEffectSprites.CaptureFail, pending.WorldX, pending.WorldY);
             AddChat("Taming failure", 0xff, 0xff, 0x00);
             target?.ShowPopup(0, DamageKind.Hit);
             PlaySound(0x16);
         }
+        if (_captureOutcome is null)
+            SendReady();
     }
 
     /// <summary>

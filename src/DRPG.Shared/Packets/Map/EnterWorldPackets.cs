@@ -48,6 +48,15 @@ public sealed record CharacterDataPacket(
     /// <summary>✅ <c>+0x4078</c>: the tamer's buffs (at most <see cref="BuffCount"/>; the rest is sent empty).</summary>
     public TamerBuff[] Buffs { get; init; } = [];
 
+    /// <summary>✅ The pet sits 216 bytes into the tail (payload 4940), between the Digivice and the socks: type, then HP.</summary>
+    private const int PetOffset = 216;
+
+    /// <summary>✅ Payload 4940 → <c>tamer+0x1dc</c> (<c>0x00b5bb50</c>): the pet the Tamer Info window shows, 1..5 (0 = none).</summary>
+    public uint PetType { get; init; }
+
+    /// <summary>✅ Payload 4944 → <c>tamer+0x1e0</c>: the pet's HP, out of 5000 (<c>0x00b0ff20</c>).</summary>
+    public uint PetHp { get; init; }
+
     public static ushort Opcode => (ushort)MapOpcode.CharacterData;
     public static PacketLength Length => PacketLength.Exact(7600);
 
@@ -88,10 +97,17 @@ public sealed record CharacterDataPacket(
         ushort medals = 0, coins = 0;
         uint time = 0;
         var buffs = new TamerBuff[BuffCount];
+        uint petType = 0, petHp = 0;
         int cursor = 0;
         bool currencies = false;
         for (int i = 0; i < tail.Length; i++)
         {
+            if (cursor == PetOffset)
+            {
+                petType = r.ReadU32();
+                petHp = r.ReadU32();
+                cursor += 8;
+            }
             if (!currencies && TailOffsets[i] > CurrencyOffset)
             {
                 r.Skip(CurrencyOffset - cursor);
@@ -119,6 +135,8 @@ public sealed record CharacterDataPacket(
             rankedWins, rankedBattles, rankedPoints, rank, ladder, primary, cards, party, x, y, tail, medals, coins, time)
         {
             Buffs = buffs,
+            PetType = petType,
+            PetHp = petHp,
         };
     }
 
@@ -163,6 +181,12 @@ public sealed record CharacterDataPacket(
         bool currencies = false;
         for (int i = 0; i < TailOffsets.Length; i++)            // 4724..7599
         {
+            if (cursor == PetOffset)                            // 4940
+            {
+                w.WriteU32(PetType);
+                w.WriteU32(PetHp);
+                cursor += 8;
+            }
             if (!currencies && TailOffsets[i] > CurrencyOffset)
             {
                 w.WriteZeros(CurrencyOffset - cursor);
@@ -219,6 +243,24 @@ public sealed record InventoryBags(CardData[] Cards, ItemData[] Items)
             throw new InvalidOperationException($"bags need {Size} cards and {Size} items, not {Cards.Length} and {Items.Length}");
         foreach (var card in Cards) card.Write(w);
         foreach (var item in Items) item.Write(w);
+    }
+}
+
+/// <summary>
+/// ✅ 0xFC S2C (4424 B, v322; <c>0xabf7ef</c> → <c>0x00af3860</c>): the BITs (f64, <c>+0x12f0</c>) and both bags as in the 0x03
+/// (<c>+0x17b8</c>, 0x1140 bytes). The server sends it after a sort, a received item and other bag changes.
+/// </summary>
+public sealed record InventoryRefreshS2CPacket(double Bits, InventoryBags Bags) : ITwoWayPacket<InventoryRefreshS2CPacket>
+{
+    public static ushort Opcode => (ushort)MapOpcode.InventoryRefresh;
+    public static PacketLength Length => PacketLength.Exact(8 + InventoryBags.Length);
+
+    public static InventoryRefreshS2CPacket Read(PacketReader r) => new(r.ReadF64(), InventoryBags.Read(r));
+
+    public void Write(PacketWriter w)
+    {
+        w.WriteF64(Bits);
+        Bags.Write(w);
     }
 }
 

@@ -24,6 +24,9 @@ public sealed record ItemData(
 
     public bool IsEmpty => Uid == 0 && ItemId == 0;
 
+    /// <summary>❓ Byte 105 (<c>+0x69</c>): ≠ 0 draws the icon blended (<c>0x00b258c0</c>); 0 in everything the server sends.</summary>
+    public byte Byte105 { get; init; }
+
     public static ItemData Read(PacketReader r)
     {
         var uid = r.ReadU32();
@@ -52,11 +55,13 @@ public sealed record ItemData(
         r.ReadU8();                             // 0
         var col32 = r.ReadU8();
         var check = r.ReadU32();
-        r.Skip(4);
+        r.Skip(1);
+        var byte105 = r.ReadU8();
+        r.Skip(2);
         if (check != unchecked(uid + itemId))
             throw new PacketFormatException($"item record {uid}/{itemId}: check {check}");
         return new(uid, itemId, type, subType, amount, stack, buy, sell, unknown28, level, effects.ToArray(),
-            unknown88, coin, ladder, col23, col24, col32);
+            unknown88, coin, ladder, col23, col24, col32) { Byte105 = byte105 };
     }
 
     public void Write(PacketWriter w)
@@ -89,7 +94,9 @@ public sealed record ItemData(
         w.WriteU8(0);
         w.WriteU8(Column32);
         w.WriteU32(unchecked(Uid + ItemId));    // 100 check
-        w.WriteU32(0);                          // 104
+        w.WriteU8(0);                           // 104
+        w.WriteU8(Byte105);                     // 105
+        w.WriteU16(0);
     }
 }
 

@@ -73,12 +73,12 @@ public sealed class FieldState
     /// ✅ <c>0x00b4d290</c>: local prediction of a ground click, as the original: the tamer walks at once when the first step toward
     /// <paramref name="target"/> exists and is not the blocked target itself. False when it does not walk.
     /// </summary>
-    public bool TryWalkTo(Cell target)
+    public bool TryWalkTo(Cell target, MoveState state = MoveState.Run)
     {
         var tamer = Party.Tamer;
         if (!Area.Contains(target) || Area.Pathfinder.ResolveStep(tamer.Cell, target) is not { BlockedAtTarget: false })
             return false;
-        tamer.SetDestination(target);
+        tamer.SetDestination(target, state);
         return true;
     }
 

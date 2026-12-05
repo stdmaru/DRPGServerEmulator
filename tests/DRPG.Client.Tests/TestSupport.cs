@@ -13,6 +13,10 @@ internal sealed class FakeTexture(int width, int height) : ITexture
 {
     public int Width { get; } = width;
     public int Height { get; } = height;
+
+    /// <summary>The line of a <see cref="RecordingFont"/> texture.</summary>
+    public string? Label { get; init; }
+
     public void Dispose()
     {
     }
@@ -21,7 +25,7 @@ internal sealed class FakeTexture(int width, int height) : ITexture
 /// <summary>An <see cref="IRenderer"/> that records the draw calls of a frame.</summary>
 internal sealed class FakeRenderer : IRenderer
 {
-    public sealed record DrawCall(FakeTexture Texture, int X, int Y, int? PartWidth = null, int Alpha = IRenderer.OpaqueAlpha, int? PartHeight = null, bool Halved = false, bool Additive = false);
+    public sealed record DrawCall(FakeTexture Texture, int X, int Y, int? PartWidth = null, int Alpha = IRenderer.OpaqueAlpha, int? PartHeight = null, bool Halved = false, bool Additive = false, int InverseMultiply = 0);
 
     private bool _inWorld;
     private UiGroup _uiGroup = UiGroup.TopLeft;
@@ -84,6 +88,12 @@ internal sealed class FakeRenderer : IRenderer
     {
         var (rx, ry) = Resolve(x, y);
         Draws.Add(new DrawCall((FakeTexture)texture, rx, ry, Additive: true));
+    }
+
+    public void DrawInverseMultiply(ITexture texture, int x, int y, byte strength = 255)
+    {
+        var (rx, ry) = Resolve(x, y);
+        Draws.Add(new DrawCall((FakeTexture)texture, rx, ry, InverseMultiply: strength));
     }
 
     public List<int> Darkens { get; } = [];
@@ -200,6 +210,26 @@ internal sealed class FakeInstall : IDisposable
             ("gui\\dr2_sub_001_003_eng.spr", Sprite(90, 30, 3)),
             ("gui\\dr2_sub_001_004_eng.spr", Sprite(90, 30, 3)),
             ("gui\\dr2_sub_001_005_eng.spr", Sprite(90, 30, 4)),
+            // the Tamer Info window: background, EXP and pet HP bars, title button, rank icons, a pet icon, item icons and overlays
+            ("gui\\dr2_sub_000_000.spr", Sprite(256, 420, 2)),
+            ("gui\\dr2_sub_000_001.spr", Sprite(101, 8)),
+            ("gui\\dr2_sub_000_002.spr", Sprite(51, 6)),
+            ("gui\\dr_title_000.spr", Sprite(40, 15, 3)),
+            ("interface\\draw_Tamer_class_Digi.spr", Sprite(14, 16, 6)),
+            ("sprite\\peticon_001.spr", Sprite(31, 31, 3)),
+            ("sprite\\ni_001.spr", Sprite(30, 30, 4)),
+            ("sprite\\BuildupColor.spr", Sprite(29, 29, 8)),
+            ("sprite\\BuildupCount.spr", Sprite(28, 28, 10)),
+            // the inventory: background, tabs, sort button, medal and coin icons, card icons; the item tooltip's panel and box
+            ("gui\\dr2_sub_005_000.spr", Sprite(260, 340, 2)),
+            ("gui\\dr2_sub_005_001.spr", Sprite(60, 20, 4)),
+            ("gui\\dr2_sub_005_002.spr", Sprite(61, 20, 4)),
+            ("gui\\Inven_Arrangement_Btn.spr", Sprite(21, 21, 4)),
+            ("sprite\\ni_010.spr", Sprite(22, 22)),
+            ("sprite\\ni_011.spr", Sprite(23, 23)),
+            ("sprite\\nc_001.spr", Sprite(33, 33, 4)),
+            ("gui\\dr2_sub_007_015_ENG.spr", Sprite(250, 220)),
+            ("gui\\dr2_in_000_009.spr", Sprite(4, 4, 9)),
             // EXP bonus, bell and quest notice panels
             ("sprite\\exp_bonus.spr", Sprite(80, 22, 81)),
             ("sprite\\exp_bonus_hot.spr", Sprite(80, 22, 81)),
@@ -408,13 +438,13 @@ internal sealed class SceneFixture : IDisposable
     public GameContext Game { get; }
     public FakeDisplay Display { get; } = new();
 
-    public SceneFixture(ClientSettings? settings = null, float volume = 1f)
+    public SceneFixture(ClientSettings? settings = null, float volume = 1f, IFont? font = null)
     {
         var install = GameInstall.Find(Install.Directory)!;
         Resource = PackArchive.Open(install.ResourcePath);
         Sprites = new SpriteStore(Resource, Renderer);
         Sounds = new SoundBank(Audio, install.SoundDirectory, volume, volume, Log.Add);
-        Game = new GameContext(install, Resource, Sprites, new UiText(null), Sounds, new GameCommandLine("tamer", "0123456789ABCDEF0123456789ABCDEF01234567"),
+        Game = new GameContext(install, Resource, Sprites, new UiText(font), Sounds, new GameCommandLine("tamer", "0123456789ABCDEF0123456789ABCDEF01234567"),
             settings ?? ClientSettings.Local, SpriteOptions.Default, GameOptions.From(new Dictionary<string, string>()), Display, Log.Add);
         Game.Scenes = new SceneManager(_ => throw new InvalidOperationException("no scene is created in these tests"));
     }
@@ -460,6 +490,27 @@ public sealed class NoFieldSprites : DRPG.Client.Data.IFieldSprites
 
     public DRPG.Client.Ui.SpriteAnimator? OpenDigimon(int species) => null;
     public DRPG.Client.Ui.SpriteAnimator? OpenNpc(string spriteName) => null;
-    public DRPG.Client.Data.TamerDoll? OpenTamer(int tamerId) => null;
+    public DRPG.Client.Data.TamerDoll? OpenTamer(int tamerId, DRPG.Client.Data.TamerOutfit outfit = default,
+        DRPG.Client.Ui.SpriteAnimator? body = null) => null;
     public IReadOnlyList<DRPG.Engine.Rendering.ITexture>? OpenEffect(string path) => null;
+}
+
+/// <summary>A font that keeps every line it renders, 6 px a character and 12 px high.</summary>
+internal sealed class RecordingFont : IFont
+{
+    public List<(string Text, uint Rgba)> Lines { get; } = [];
+
+    public int LineHeight => 12;
+
+    public int Ascent => 10;
+
+    public ITexture Render(IRenderer renderer, string text, uint rgba)
+    {
+        Lines.Add((text, rgba));
+        return new FakeTexture(text.Length * 6, 12) { Label = text };
+    }
+
+    public void Dispose()
+    {
+    }
 }

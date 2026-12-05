@@ -203,8 +203,13 @@ public class EquipmentTests
         Assert.Equal(23, BinaryPrimitives.ReadInt32LittleEndian(p02.AsSpan(0x12E0 + 44)));   // Rookie's D-ark: "Card Slash 23 times"
 
         // S2C 0xB1 (1252 B)
+        player.Character.TotalWins = 7;
+        player.Character.TotalBattles = 11;
         var pb1 = new TamerExpPacket(player.Character).EncodePayload();
         Assert.Equal(1252, pb1.Length);
+        // ✅ 0x00b5c170: the client copies wins and battles over the 0x02's, so the 0xB1 repeats them
+        Assert.Equal(7, BinaryPrimitives.ReadInt32LittleEndian(pb1.AsSpan(16)));
+        Assert.Equal(11, BinaryPrimitives.ReadInt32LittleEndian(pb1.AsSpan(20)));
         Assert.Equal(c1.Uid, BinaryPrimitives.ReadUInt32LittleEndian(pb1.AsSpan(0x018)));
         Assert.Equal(e1.Uid, BinaryPrimitives.ReadUInt32LittleEndian(pb1.AsSpan(0x15C)));
         Assert.Equal(dark.Uid, BinaryPrimitives.ReadUInt32LittleEndian(pb1.AsSpan(0x2A0)));
@@ -236,24 +241,28 @@ public class EquipmentTests
         // Tipo incompatível: Digimental (Type 2) em Crest1 (aceita só Type 1)
         handler.Dispatch(session, MovePacket(ItemPlace.Inventory, ItemPlace.Crest1, egg.Row, egg.Column, 0, 0, egg.Uid, 215));
         Assert.Null(inv.EquippedAt(ItemPlace.Crest1));
-        Assert.Empty(session.SentOpcodes());
+        Assert.Equal([0u], session.SentMoveRefusals());
 
         // Consumível em slot de equipamento
         handler.Dispatch(session, MovePacket(ItemPlace.Inventory, ItemPlace.Ring, bread.Row, bread.Column, 0, 0, bread.Uid, 25));
         Assert.Null(inv.EquippedAt(ItemPlace.Ring));
+        Assert.Equal([0u], session.SentMoveRefusals());
 
         // Nível insuficiente (Tamer L5 vs Ring L30)
         handler.Dispatch(session, MovePacket(ItemPlace.Inventory, ItemPlace.Ring, ring.Row, ring.Column, 0, 0, ring.Uid, 668));
         Assert.Null(inv.EquippedAt(ItemPlace.Ring));
+        Assert.Equal([668u], session.SentMoveRefusals());                  // the level is the reason: its record with uid 0
 
         // UID forjado / ItemId trocado
         handler.Dispatch(session, MovePacket(ItemPlace.Inventory, ItemPlace.Crest1, crest.Row, crest.Column, 0, 0, crest.Uid + 999, 107));
         handler.Dispatch(session, MovePacket(ItemPlace.Inventory, ItemPlace.Crest1, crest.Row, crest.Column, 0, 0, crest.Uid, 215));
         Assert.Null(inv.EquippedAt(ItemPlace.Crest1));
+        Assert.Equal([0u, 0u], session.SentMoveRefusals());
 
         // Coordenadas não-zero no slot de equipamento
         handler.Dispatch(session, MovePacket(ItemPlace.Inventory, ItemPlace.Crest1, crest.Row, crest.Column, 1, 0, crest.Uid, 107));
         Assert.Null(inv.EquippedAt(ItemPlace.Crest1));
+        Assert.Equal([0u], session.SentMoveRefusals());
 
         // Equipar válido e tentar desequipar em cima do pão (troca inválida: pão não pode ir para Crest1)
         handler.Dispatch(session, MovePacket(ItemPlace.Inventory, ItemPlace.Crest1, crest.Row, crest.Column, 0, 0, crest.Uid, 107));
@@ -263,7 +272,54 @@ public class EquipmentTests
         handler.Dispatch(session, MovePacket(ItemPlace.Crest1, ItemPlace.Inventory, 0, 0, bread.Row, bread.Column, crest.Uid, 107));
         Assert.Equal(crest, inv.EquippedAt(ItemPlace.Crest1));
         Assert.Equal(bread, inv.Main[bread.Slot]);
-        Assert.Empty(session.SentOpcodes());
+        Assert.Equal([0u], session.SentMoveRefusals());
+    }
+
+    /// <summary>✅ Every refused 0x91 is answered with uid 0 (the client waits for an answer, scene+0xcd4, and sends the item back).</summary>
+    [Theory]
+    [InlineData(0, 0, 4, 0, 0)]          // target row outside the bag
+    [InlineData(0, 0, 0, 6, 0)]          // target column outside the bag
+    [InlineData(-1, 0, 0, 1, 0)]         // source outside the bag
+    [InlineData(0, 0, 0, 1, 999)]        // forged uid
+    [InlineData(3, 5, 0, 1, 0)]          // empty source
+    public void A_refused_bag_move_is_answered_and_moves_nothing(int fromRow, int fromColumn, int toRow, int toColumn, uint uidOffset)
+    {
+        var (player, session) = MakePlayer();
+        var inv = player.Character.Inventory;
+        var crest = inv.Add(107, 1)!;
+        session.DrainOutgoing();
+        new ItemMoveHandler(TestSupport.Guard()).Dispatch(session,
+            MovePacket(ItemPlace.Inventory, ItemPlace.Inventory, fromRow, fromColumn, toRow, toColumn, crest.Uid + uidOffset, 107));
+        Assert.Equal([0u], session.SentMoveRefusals());
+        Assert.Same(crest, inv.Main[crest.Slot]);
+    }
+
+    [Theory]
+    [InlineData(ItemPlace.Inventory, (ItemPlace)0x3d)]
+    [InlineData((ItemPlace)0, ItemPlace.Inventory)]
+    [InlineData(ItemPlace.CardSlots, ItemPlace.Inventory)]
+    [InlineData((ItemPlace)0xff, (ItemPlace)0xff)]
+    public void A_move_between_places_the_server_does_not_handle_is_refused(ItemPlace from, ItemPlace to)
+    {
+        var (player, session) = MakePlayer();
+        var crest = player.Character.Inventory.Add(107, 1)!;
+        session.DrainOutgoing();
+        new ItemMoveHandler(TestSupport.Guard()).Dispatch(session, MovePacket(from, to, 0, 0, 0, 0, crest.Uid, 107));
+        Assert.Equal([0u], session.SentMoveRefusals());
+        Assert.Same(crest, player.Character.Inventory.Main[crest.Slot]);
+    }
+
+    [Fact]
+    public void A_move_outside_the_idle_state_is_refused_with_an_answer()
+    {
+        var (player, session) = MakePlayer();
+        var crest = player.Character.Inventory.Add(107, 1)!;
+        session.DrainOutgoing();
+        player.BeginTransfer();
+        new ItemMoveHandler(TestSupport.Guard()).Dispatch(session,
+            MovePacket(ItemPlace.Inventory, ItemPlace.Crest1, crest.Row, crest.Column, 0, 0, crest.Uid, 107));
+        Assert.Equal([0u], session.SentMoveRefusals());
+        Assert.Null(player.Character.Inventory.EquippedAt(ItemPlace.Crest1));
     }
 
     [Fact]

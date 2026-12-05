@@ -38,6 +38,17 @@ public sealed class EntityDrawer(SpriteOptions options, int mapId)
     }
 
     /// <summary>
+    /// ✅ <c>0x00abade0</c>: adds the tamer's <paramref name="aura"/> at the screen point (<paramref name="x"/>, <paramref name="y"/>) of
+    /// the tamer, sorted by <see cref="TamerAura.SortY"/>; queue it before the tamer so a tie leaves it behind. <paramref name="step"/> is
+    /// the tamer's step in its animation (<c>+0x182</c>), read when drawn.
+    /// </summary>
+    public void QueueAura(List<DrawItem> queue, TamerAura aura, int x, int y, Func<int> step)
+    {
+        var options = _options;
+        queue.Add(new DrawItem(TamerAura.SortY(aura.Item, y), null, x, y, (r, drawX, drawY) => aura.Draw(r, drawX, drawY, step(), options)));
+    }
+
+    /// <summary>
     /// Adds <paramref name="sprite"/> at the screen point (<paramref name="x"/>, <paramref name="y"/>) of its entity to the
     /// y-sorted queue. <paramref name="species"/> is 0 for a sprite that is not a digimon. <paramref name="alpha"/> is the
     /// 0..32 blend level (<see cref="IRenderer.OpaqueAlpha"/> = opaque; dead digimons fade down to 10/32, ✅ <c>0x007e79d0</c>).

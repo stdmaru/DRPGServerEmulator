@@ -49,6 +49,51 @@ public sealed class ButtonTests
     }
 
     [Fact]
+    public void A_press_inside_marks_the_button_until_the_release_or_a_clear()
+    {
+        var mouse = new MouseState();
+        var button = NewButton();
+        mouse.Press(105, 105);
+        button.Update(mouse);
+        Assert.True(button.PressedOn);                                     // ✅ +0x24
+        mouse.EndFrame();
+        button.Update(mouse);
+        Assert.True(button.PressedOn);
+        button.ClearClick();                                               // ✅ 0x009b7550
+        Assert.False(button.PressedOn);
+        mouse.Release(105, 105);
+        button.Update(mouse);
+        Assert.False(button.Clicked);                                      // the press was forgotten
+
+        mouse.EndFrame();
+        mouse.Press(10, 10);
+        button.Update(mouse);
+        Assert.False(button.PressedOn);                                    // a press elsewhere never reaches it
+        mouse.EndFrame();
+        mouse.Move(105, 105);
+        button.Update(mouse);
+        Assert.False(button.PressedOn);
+    }
+
+    [Fact]
+    public void The_right_button_is_held_until_released_used_or_the_mouse_leaves()
+    {
+        var mouse = new MouseState();
+        mouse.Handle(new RightButtonEvent(true), 0);
+        Assert.True(mouse.RightDown);
+        mouse.EndFrame();
+        Assert.True(mouse.RightDown);
+        mouse.Handle(new RightButtonEvent(false), 0);
+        Assert.False(mouse.RightDown);
+        mouse.Handle(new RightButtonEvent(true), 0);
+        mouse.UseRight();
+        Assert.False(mouse.RightDown);
+        mouse.Handle(new RightButtonEvent(true), 0);
+        mouse.Handle(new MouseLeaveEvent(), 0);
+        Assert.False(mouse.RightDown);
+    }
+
+    [Fact]
     public void Held_down_over_the_button_after_a_press_elsewhere_it_keeps_its_state_and_is_not_clicked()
     {
         var mouse = new MouseState();

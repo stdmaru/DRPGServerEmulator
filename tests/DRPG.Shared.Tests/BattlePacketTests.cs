@@ -152,10 +152,28 @@ public sealed class BattlePacketTests
         var evoList = RoundTrip(new BattleEvolutionListS2CPacket(11, 22, 33), 8);
         Assert.Equal((11, 22, 33), (evoList.Form1, evoList.Form2, evoList.Form3));
 
-        var tamerExp = RoundTrip(new BattleTamerExpS2CPacket(15, 40, 80), 1252);
+        var tamerExp = RoundTrip(TamerRefreshPacket.Of(15, 40, 80), 1252);
         Assert.Equal(15, tamerExp.Level);
         Assert.Equal(40, tamerExp.Exp);
         Assert.Equal(80, tamerExp.ExpToNext);
+
+        // ✅ 0x00b5c170: u8 class, u8 0, u16 level, fame, EXP, next, wins, battles, then the records at 0x18 … 0x478
+        var full = TamerRefreshPacket.Of(15, 40, 80, tamerClass: 2, fame: 7, wins: 3, battles: 5);
+        full.Primary[1] = ItemData.Empty with { Uid = 21, ItemId = 107 };
+        full = full with { Digivice = ItemData.Empty with { Uid = 22, ItemId = 442 }, DarkCard = ItemData.Empty with { Uid = 23, ItemId = 9 } };
+        full.Spirits[2] = ItemData.Empty with { Uid = 24, ItemId = 24507 };
+        var payload = TwoWayPacket.EncodePayload(full);
+        Assert.Equal(2, payload[0]);
+        Assert.Equal(15, BitConverter.ToUInt16(payload, 2));
+        Assert.Equal((7, 40, 80, 3, 5), (BitConverter.ToInt32(payload, 4), BitConverter.ToInt32(payload, 8), BitConverter.ToInt32(payload, 12),
+            BitConverter.ToInt32(payload, 16), BitConverter.ToInt32(payload, 20)));
+        Assert.Equal(21u, BitConverter.ToUInt32(payload, 0x84));
+        Assert.Equal(22u, BitConverter.ToUInt32(payload, 0x2a0));
+        Assert.Equal(24u, BitConverter.ToUInt32(payload, 0x3e4));
+        Assert.Equal(23u, BitConverter.ToUInt32(payload, 0x478));
+        var back = RoundTrip(full, 1252);
+        Assert.Equal((2, 7, 3, 5, 107u, 442u, 24507u, 9u), (back.TamerClass, back.Fame, back.Wins, back.Battles, back.Primary[1].ItemId,
+            back.Digivice.ItemId, back.Spirits[2].ItemId, back.DarkCard.ItemId));
     }
 
     [Fact]

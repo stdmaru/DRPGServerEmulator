@@ -136,7 +136,7 @@ public class InteractionGuardTests
 
         Assert.Same(drop, zone.FindDrop(drop.Uid));
         Assert.Equal(0u, player.Character.Inventory.Main.Count(41));
-        Assert.Empty(player.Session.DrainOutgoing());
+        Assert.Equal([0u], player.Session.SentMoveRefusals());               // ✅ refused with an answer: the client waits for one
     }
 
     [Fact]

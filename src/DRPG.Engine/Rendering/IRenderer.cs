@@ -101,6 +101,14 @@ public interface IRenderer : IDisposable
     void DrawAdditive(ITexture texture, int x, int y);
 
     /// <summary>
+    /// Darkens what is already in the frame by the colours of <paramref name="texture"/>: <c>dst · (1 − src · strength/255)</c>
+    /// per channel (✅ v322 mode 2 of <c>0x00876a30</c>, the lookup table <c>row · (32 − col) / 32</c> with the frame as the row,
+    /// <paramref name="strength"/> = 255; mode 15 is this at 0.3 followed by <see cref="DrawAdditive"/>). Transparent pixels
+    /// (RGB 0) leave the frame alone.
+    /// </summary>
+    void DrawInverseMultiply(ITexture texture, int x, int y, byte strength = 255);
+
+    /// <summary>
     /// Subtracts <paramref name="amount"/> (0..255) from every colour channel of what is already in the frame, never
     /// below 0: the fade to black of the scene changes (✅ v322 <c>FUN_00b55f10</c>).
     /// </summary>

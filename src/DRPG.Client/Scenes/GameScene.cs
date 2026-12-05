@@ -3,7 +3,9 @@ using DRPG.Client.Features.Battle;
 using DRPG.Client.Features.Chat;
 using DRPG.Client.Features.Exit;
 using DRPG.Client.Features.Options;
+using DRPG.Client.Features.Tamer;
 using DRPG.Client.Features.Field;
+using DRPG.Client.Features.Inventory;
 using DRPG.Client.Net;
 using DRPG.Client.Startup;
 using DRPG.Client.Ui;
@@ -51,13 +53,20 @@ public sealed class GameScene(GameContext game, Random random) : IScene
     private AnimatedSprites _sprites = null!;                  // set in Init
     private FieldHud _hud = null!;                             // set in Init
     private WindowManager _windows = null!;                    // set in Init
+    private ItemCursor _itemCursor = null!;                    // set in Init
+    private ItemIcons _itemIcons = null!;                      // set in Init
+    private CardIcons _cardIcons = null!;                      // set in Init
+    private InventoryHandlers _inventoryHandlers = null!;      // set in Init
     private UiSprites _ui = null!;                             // set in Init
     private Tooltips _tooltips = null!;                        // set in Init
     private MiniMapWindow? _miniMap;
     private readonly ChatLog _chat = new();
     private ChatHandlers? _chatHandlers;
+    private TamerHandlers _tamerHandlers = null!;              // set in Init
+    private TamerInfoWindow? _tamerInfo;
     private ChatActions _chatActions = null!;                  // set in Init
     private ExitWindow _exit = null!;                          // set in Init
+    private QuestNoticeWindow? _questNotice;
     private MessageBox _box = null!;                           // set in Init
     private LoadingScreen _screen = null!;                     // set in Init
     private WorldLoading _loading = null!;                     // set in Init
@@ -95,7 +104,7 @@ public sealed class GameScene(GameContext game, Random random) : IScene
     internal WorldLoading Loading => _loading;
 
     /// <summary>✅ The loading thread does not draw the cursor (no <c>0x00b3e3d0</c>).</summary>
-    public bool ShowCursor => _aborted || !_loading.Showing;
+    public bool ShowCursor => _aborted || (!_loading.Showing && !(_itemCursor is { Holding: true, Item.Uid: not 0 }));
 
     /// <summary>✅ <c>0x00b4e550</c> + <c>0x00b3e3d0</c> case 10: <c>cursor_door.spr</c> over portal cells.</summary>
     public CursorKind Cursor => _cursor;
@@ -111,7 +120,7 @@ public sealed class GameScene(GameContext game, Random random) : IScene
             game.Scenes.Switch(SceneId.Server);
             return;
         }
-        _sprites = new AnimatedSprites(game.Resource, game.Sprites, game.Log);
+        _sprites = new AnimatedSprites(game.Resource, game.Sprites, game.Log, Data.Avatars, OutfitEffectTable.V322);
         _view = new FieldView(_sprites, game.SpriteOptions);
         _windows = new WindowManager(game.Sounds);
         _ui = new UiSprites(game);
@@ -140,12 +149,47 @@ public sealed class GameScene(GameContext game, Random random) : IScene
             _ui.Load("gui\\dr2_sub_007_005.spr"), _ui.Gui("dr2_sub_007_001"));
         _windows.Register(_exit);
         _windows.Register(new OptionsWindow(game, _ui, _windows, _chat));
+        var icons = new ItemIcons(Data.Items, _ui.Load);
+        long serverNow() => (DateTimeOffset.UtcNow + _clockOffset).ToUnixTimeSeconds();
+        var itemTooltip = new ItemTooltip(game, _ui, Data.Items, icons, Data.Texts);
+        var actions = new InventoryActions(session);
+        _itemCursor = new ItemCursor(() => session.Inventory?.Bags, () => session.Character, _windows, Data.Texts, () => _battle.IsInBattle,
+            serverNow, game.Sounds.PlayEffect, _chat.AddSystem, actions.MoveItem, () => TamerChanged(session), Data.Items,
+            Data.Cards, actions.MoveCard);
+        _itemIcons = icons;
+        _cardIcons = new CardIcons(Data.Cards, _ui.Load(CardIcons.Sprite));
+        _inventoryHandlers = new InventoryHandlers(_itemCursor, session);
+        _tamerHandlers = new TamerHandlers(session, _battle, Data.Texts, _chat.AddSystem, () => TamerChanged(session));
+        var tamerInfo = new TamerInfoWindow(game, _ui, _windows, _tooltips, icons, itemTooltip, Data.Items, Data.Texts,
+            () => session.Character, serverNow,
+            animation => _state?.Party.TamerAnimation?.Switch(animation), _itemCursor);
+        _tamerInfo = tamerInfo;
+        _windows.Register(tamerInfo);
+        _windows.Register(new InventoryWindow(game, _ui, _windows, _tooltips, itemTooltip, icons, Data.Cards, Data.Texts,
+            () => session.Character, () => session.Inventory?.Bags, serverNow, _itemCursor,
+            new BagSorter(_windows, Data.Texts, _chat.AddSystem, actions.SortBag)));
     }
+
+    /// <summary>
+    /// The tamer's records changed (a <c>0x91</c> settled, a <c>0xB1</c> applied): ✅ the field reads the aura from tail slot 0 every
+    /// frame and <c>0x00b5c170</c> copies the outfit ids into the doll, so the tamer is dressed again; ✅ <c>0x00b10fb0</c>: the Tamer
+    /// Info window counts its equipment points again.
+    /// </summary>
+    private void TamerChanged(WorldSession session)
+    {
+        if (session.Character is { } character)
+            _state?.Party.Redress(character, _sprites);
+        _tamerInfo?.RecountPoints();
+    }
+
+    /// <summary>✅ <c>0x00b3e3d0</c>: the item held in the cursor is drawn at the mouse instead of the arrow, over everything.</summary>
+    private void DrawHeldItem(IRenderer renderer) => _itemCursor.Draw(renderer, _itemIcons, _cardIcons, game.Mouse, game.SpriteOptions);
 
     /// <summary>
     /// ✅ <c>0x00b4c080</c>, the scene's key: nothing while the exit window counts down (<c>+0x3eb0</c>). Escape in the field closes the
     /// topmost window (<c>0x00b93030</c>) or, with none, opens the exit window (6) with the text <c>0xecc</c>. ❓ The window hotkeys
-    /// (<c>0x00b9a8d0</c>) wait for their windows.
+    /// (<c>0x00b9a8d0</c>) wait for their windows. ✅ Only in field mode (<c>+0x80 == 1</c>): in a battle (mode 2) Escape neither
+    /// closes a window nor opens the exit window, so the game cannot be left from a battle.
     /// </summary>
     public void Handle(InputEvent input)
     {
@@ -157,7 +201,7 @@ public sealed class GameScene(GameContext game, Random random) : IScene
             return;
         if (_battle.IsInBattle && input is KeyEvent battleKey && (_battleHud?.HandleKey(battleKey) ?? false))
             return;
-        if (input is not KeyEvent { Key: GameKey.Escape })
+        if (input is not KeyEvent { Key: GameKey.Escape } || _battle.IsInBattle)
             return;
         if (!_windows.CloseTopmost())
             _windows.Open(WindowManager.ExitWindow);
@@ -260,7 +304,8 @@ public sealed class GameScene(GameContext game, Random random) : IScene
         // ✅ the server clock: the offset of the server's time from the local clock (0x00abbd50)
         _clockOffset = DateTimeOffset.FromUnixTimeSeconds(character.ServerUnixTime) - DateTimeOffset.UtcNow;
         var state = new FieldState(area, FieldParty.Of(character, _sprites, random), _sprites);
-        var actions = new FieldActions(session, state);
+        var actions = new FieldActions(session, state,
+            () => TamerSpeed.StateFor(session.Character!, (DateTimeOffset.UtcNow + _clockOffset).ToUnixTimeSeconds()));
         _state = state;
         _actions = actions;
         _handlers = new FieldHandlers(state, actions, Data.Npcs);
@@ -276,6 +321,7 @@ public sealed class GameScene(GameContext game, Random random) : IScene
         _windows.Open(MiniMapWindow.WindowId);
         // ✅ 0x00abbd04 → 0x0098bed0: quest notice panels (window 0x17B) open when the player holds any Pop-UpWindow item
         var questNotice = new QuestNoticeWindow(game, _ui, _tooltips, Data.PopUpWindows);
+        _questNotice = questNotice;
         _windows.Register(questNotice);
         if (questNotice.Refresh(session.Inventory))
             _windows.Open(QuestNoticeWindow.WindowId);
@@ -349,7 +395,9 @@ public sealed class GameScene(GameContext game, Random random) : IScene
                 _exit.AllowExit();                                                 // ✅ 0xabe26d: window 6, 0x00b816e0(1)
             else if (!_handlers!.Handle(packet)
                 && !(_battleHandlers?.Handle(packet) ?? false)
-                && !(_chatHandlers?.Handle(packet) ?? false))
+                && !(_chatHandlers?.Handle(packet) ?? false)
+                && !_inventoryHandlers.Handle(packet)
+                && !_tamerHandlers.Handle(packet))
                 game.Log($"map: {packet.GetType().Name} has no handler");
         }
 
@@ -428,14 +476,21 @@ public sealed class GameScene(GameContext game, Random random) : IScene
         game.Sounds.PlayMusic(BattleBgm.TrackFor(mapId, leadEnemySpecies, hasBoss));
     }
 
-    /// <summary>✅ <c>0x00afdd70</c> + <c>0x00aba0e0</c> mode 1: prints text 0xd9e, sends <c>0xB4</c> blocks, restores field BGM and re-opens minimap.</summary>
+    /// <summary>
+    /// ✅ <c>0x00afdd70</c> + <c>0x00aba0e0</c> mode 1: prints text 0xd9e, sends <c>0xB4</c> blocks, restores field BGM and re-opens
+    /// the minimap (5) and the quest panels (0x17b) that mode 2 closed; outside the BATTLE ZONE (<c>[DAT_0135a2fc]+6 == 0</c>).
+    /// </summary>
     private void ExitBattleMode(WorldSession session)
     {
         string exitMsg = game.Texts[0xd9e];
         if (!string.IsNullOrEmpty(exitMsg))
             _chat.AddSystem(exitMsg, 0xff, 0xff, 0x00);
-        if (_battle.PendingTamerExp is { } tamerExp)
-            session.UpdateTamerLevel(tamerExp.Level);
+        // ✅ 0x00afdd70: the 0xB1 kept during the battle (scene+0x7b8) is applied when its level is not 0
+        if (_battle.PendingTamerExp is { Level: not 0 } tamerRefresh)
+            _tamerHandlers.Apply(tamerRefresh);
+        // ✅ 0x00866c30: the leader that fought is the field partner, so it keeps the form it ended with (F2)
+        if (_state is { } field && _battle.FinalSpeciesOf(field.Party.PartnerSerial) is { } species)
+            field.Party.ChangePartnerSpecies(species, _sprites);
         var snapshots = _battle.CompleteReturnToField();
         _battleActions?.ReturnDigimonStatuses(snapshots);
         _battleView.Clear();
@@ -452,6 +507,8 @@ public sealed class GameScene(GameContext game, Random random) : IScene
                 game.Sounds.StopMusic();
         }
         _windows.Open(MiniMapWindow.WindowId);
+        if (_questNotice?.Refresh(session.Inventory) ?? false)
+            _windows.Open(QuestNoticeWindow.WindowId);
     }
 
     /// <summary>✅ <c>0x00b4c1a0</c> lines 102-144: hover and left-click handling on the battlefield.</summary>
@@ -575,6 +632,7 @@ public sealed class GameScene(GameContext game, Random random) : IScene
             tamer.X, tamer.Y, leader.IsEmpty ? null : leader, DateTime.UtcNow + _clockOffset, _miniMap is { ShowsMap: true, Collapsed: false },
             session.ExpEvent), game.Mouse, nowMs);
         _windows.Frame(renderer, game.Mouse, nowMs);
+        DrawHeldItem(renderer);
         if (_exit.LeaveRequested)
             LeaveWorld();
     }
@@ -602,6 +660,7 @@ public sealed class GameScene(GameContext game, Random random) : IScene
         _battleHud?.Frame(renderer, game.Mouse);
         _battleView.DrawResultEffect(renderer, _battle);
         _windows.Frame(renderer, game.Mouse, nowMs);
+        DrawHeldItem(renderer);
         if (_exit.LeaveRequested)
             LeaveWorld();
     }

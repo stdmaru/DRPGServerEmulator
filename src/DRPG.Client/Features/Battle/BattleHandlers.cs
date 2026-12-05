@@ -119,9 +119,6 @@ public sealed class BattleHandlers(
                 state.RecordEndStatus(endStatus.Digimon);
                 session.UpdatePartyDigimon(endStatus.Digimon);
                 return true;
-            case BattleTamerExpS2CPacket tamerExp:
-                state.RecordTamerExp(tamerExp);
-                return true;
             case BattleEndS2CPacket end:
                 OnBattleEnd(end);
                 return true;
@@ -436,7 +433,8 @@ public sealed class BattleHandlers(
     /// <summary>
     /// ✅ <c>0x00afde90</c> lines 57-60: the BITs a digimon shows once it stands with no action step: text 0xafa
     /// (<c>"%.f BITs gained."</c>) in gray (0xa0, 0xa0, 0xa0) and BIT_Ringing (0x0d). ❓ The original prints only with
-    /// <c>[DAT_01158508]+0x1a8 == 1</c> (an option not identified yet); here always.
+    /// <c>[DAT_01158508]+0x1a8 == 1</c> (an option not identified yet); here always. The BITs are added to the tamer's
+    /// (<c>tamer+0x12f0</c>) with or without the message.
     /// </summary>
     public void ShowRewards()
     {
@@ -445,6 +443,7 @@ public sealed class BattleHandlers(
             AddOfficialFormatted(TextBitsGained, Math.Round(bits).ToString(System.Globalization.CultureInfo.InvariantCulture),
                 0xa0, 0xa0, 0xa0);
             state.PlaySound(SoundBitRinging);
+            session.AddBits(bits);
         }
     }
 
